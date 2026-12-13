@@ -152,11 +152,13 @@ g++ -std=c++17 -fPIC -o "$work/epub" \
   $qt_core_flags -lz
 "$work/epub" "$work/pride-and-prejudice-pg1342-noimages.epub"
 
+# zstd: pkg-config where it knows libzstd (Homebrew, most Linux), else the plain library name.
+zstd_flags="$(pkg-config --cflags --libs libzstd 2>/dev/null || echo -lzstd)"
 # shellcheck disable=SC2086
 g++ -std=c++17 -fPIC -o "$work/lez_file" \
   -I"$repo/core/src" \
   "$here/lez_file.cpp" \
-  $qt_core_network_flags -lzstd
+  $qt_core_network_flags $zstd_flags
 "$work/lez_file"
 
 export QML2_IMPORT_PATH="$repo/src/qml:$repo/tests${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"

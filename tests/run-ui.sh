@@ -41,6 +41,7 @@ qt6_cflags_libs() {
 
 qt_core_flags="$(qt6_cflags_libs Qt6Core)"
 qt_core_gui_flags="$(qt6_cflags_libs Qt6Core Qt6Gui)"
+qt_core_network_flags="$(qt6_cflags_libs Qt6Core Qt6Network)"
 
 plugin_dir="$repo/tests/TestFileBytes"
 (cd "$plugin_dir" && "$qmake_bin" FileBytes.pro && make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)")
@@ -150,6 +151,13 @@ g++ -std=c++17 -fPIC -o "$work/epub" \
   "$here/epub.cpp" \
   $qt_core_flags -lz
 "$work/epub" "$work/pride-and-prejudice-pg1342-noimages.epub"
+
+# shellcheck disable=SC2086
+g++ -std=c++17 -fPIC -o "$work/lez_file" \
+  -I"$repo/core/src" \
+  "$here/lez_file.cpp" \
+  $qt_core_network_flags -lzstd
+"$work/lez_file"
 
 export QML2_IMPORT_PATH="$repo/src/qml:$repo/tests${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
 export QML_IMPORT_PATH="$QML2_IMPORT_PATH"

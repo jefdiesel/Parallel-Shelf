@@ -20,12 +20,10 @@ Item {
     property bool namesInstalled: true
     property bool lnsBrowserCoreInstalled: true
     property var lnsRecords: ({})                   // optional test map: name -> resolve object or null
-    property var lezBlobs: ({})                     // optional test map: cid -> { path?, base64?, sha256?, content_type, filename, source? }
+    property var lezBlobs: ({})                     // optional test map: cid -> { path?, base64?, sha256?, contentType?, content_type?, filename, source?, error? }
     property bool hangDownloadToUrl: false          // downloadToUrl returns ok but never sends progress/done
     property string lastDownloadToUrlDest: ""       // dest path of the most recent downloadToUrl call
-    property bool holdChainCalls: false             // hold names.resolve / fetch_cid_blob until flushChainCalls()
-    property bool lnsBrowserCoreNotStarted: false   // installed but its app not opened: calls never answer (as in Basecamp)
-    property int lnsBrowserCoreTimeouts: 0          // fail first N lns_browser_core calls with timeout after timeoutMs
+    property bool holdChainCalls: false             // hold names.resolve / fetchLezToDir until flushChainCalls()
     property var heldChainSteps: []
     readonly property string defaultPdfChainCid: "zz3MgqSM57Y167qWgdmpmtomg2zAiBd3uhVXBfaiUNC3NKHyZLjC2"
     readonly property string defaultEpubChainCid: Catalog.cidFromLezChunkHash("cb0d439ee71c4a14f18249759ad5bf1f753b201a298ccb0b10b53536bf5818b6")
@@ -210,22 +208,12 @@ Item {
 
     function callModuleAsync(module, method, args, callback, timeoutMs) {
         calls = calls.concat([{ module: module, method: method, args: args }])
-        if (module === "lns_browser_core" && (fake.lnsBrowserCoreNotStarted || fake.lnsBrowserCoreTimeouts > 0)) {
-            if (!fake.lnsBrowserCoreNotStarted && fake.lnsBrowserCoreTimeouts > 0)
-                fake.lnsBrowserCoreTimeouts--
-            // Basecamp answers a call to a module that never started (or is busy) with "timeout" once the wait runs out.
-            var t = Qt.createQmlObject("import QtQuick; Timer { repeat: false }", fake)
-            t.interval = timeoutMs > 0 ? timeoutMs : 30000
-            t.triggered.connect(function () { callback(JSON.stringify(failed("timeout"))); t.destroy() })
-            t.start()
-            return
-        }
-        if ((module === "names" || module === "lns_browser_core") && fake.holdChainCalls
-                && !(module === "lns_browser_core" && method === "config_get")) {
+        if (((module === "names") || (module === "parallel_shelf_core" && method === "fetchLezToDir"))
+                && fake.holdChainCalls) {
             heldChainSteps = heldChainSteps.concat([function () {
                 var ans
                 if (module === "names" && namesInstalled) ans = namesModule(method, args)
-                else if (module === "lns_browser_core" && lnsBrowserCoreInstalled) ans = lnsBrowserCore(method, args)
+                else if (module === "parallel_shelf_core") ans = shelfCore(method, args)
                 else ans = failed("module not loaded: " + module)
                 callback(JSON.stringify(ans))
             }])
@@ -550,6 +538,47 @@ Item {
         if (method === "takeIncoming") {
             if (wrong(method, args, [])) return failed("bad arguments")
             return JSON.parse(TestFileBytes.takeIncoming())
+        }
+        if (method === "fetchLezToDir") {
+            if (wrong(method, args, ["string", "string", "number"])) return failed("bad arguments")
+            var lezCid = String(args[0] || "")
+            var expectedSha = String(args[1] || "").replace(/^\s+|\s+$/g, "").toLowerCase()
+            var maxBytes = Number(args[2])
+            if (!Catalog.lezChunkHashFromCid(lezCid))
+                return failed("This file failed its check on LEZ: invalid lez-chunk CID")
+            var entry = Object.prototype.hasOwnProperty.call(fake.lezBlobs || {}, lezCid)
+                ? fake.lezBlobs[lezCid]
+                : defaultLezBlob(lezCid)
+            if (!entry) return failed("This file failed its check on LEZ: transaction not found on LEZ")
+            if (entry.error) return failed(String(entry.error))
+            var ct = String(entry.contentType || entry.content_type || "")
+            var stageName = Catalog.resolveFetchedFilename(entry.filename || "", ct, "") || "lez-fetch.pdf"
+            var staged = TestFileBytes.stageDest(stageName)
+            if (!staged || staged.charAt(0) !== "/") return failed("Could not prepare a staging file.")
+            if (typeof entry.base64 === "string") {
+                var wroteEnd = TestFileBytes.writeBase64Piece(staged, 0, entry.base64)
+                if (!(wroteEnd > 0)) return failed("Could not write the file from LEZ.")
+            } else if (entry.path) {
+                if (!TestFileBytes.copyFile(entry.path, staged))
+                    return failed("Could not stage test file for " + lezCid)
+            } else {
+                return failed("could not read test blob for " + lezCid)
+            }
+            var sz = TestFileBytes.fileSize(staged)
+            if (!(sz > 0)) return failed("Could not read staged LEZ file.")
+            if (maxBytes > 0 && sz > maxBytes)
+                return failed("This file failed its check on LEZ: file size (" + sz + " bytes) exceeds the " + maxBytes + "-byte limit")
+            var sha = entry.sha256 ? String(entry.sha256).toLowerCase() : TestFileBytes.sha256File(staged)
+            if (expectedSha && sha !== expectedSha)
+                return failed("This file failed its check on LEZ: file SHA-256 mismatch")
+            return ok({
+                path: staged,
+                size: sz,
+                sha256: sha,
+                filename: String(entry.filename || ""),
+                contentType: ct,
+                source: String(entry.source || "LEZ")
+            })
         }
         network.mistake("parallel_shelf_core has no method " + method)
         return failed("no such method")
@@ -1019,39 +1048,9 @@ Item {
     }
 
     function lnsBrowserCore(method, args) {
-        if (method === "config_get") {
+        if (method === "shelf_inbox_take") {
             if (wrong(method, args, [])) return failed("bad arguments")
-            return ok(JSON.stringify({ storage_backend: "http" }))
-        }
-        if (method === "fetch_cid_blob") {
-            if (wrong(method, args, ["string", "string", "string", "string"])) return failed("bad arguments")
-            var cid = String(args[0] || "")
-            var maxBytes = Number(args[2])
-            if (!(maxBytes > 0)) {
-                network.mistake("fetch_cid_blob max_bytes must be a positive numeric string, got " + args[2])
-                return failed("bad max_bytes")
-            }
-            var entry = Object.prototype.hasOwnProperty.call(fake.lezBlobs || {}, cid)
-                ? fake.lezBlobs[cid]
-                : defaultLezBlob(cid)
-            if (!entry) return failed("CID not found on LEZ")
-            if (entry.error) return failed(String(entry.error))
-            var b64 = ""
-            var sha = entry.sha256 ? String(entry.sha256) : ""
-            if (typeof entry.base64 === "string") {
-                b64 = entry.base64
-            } else if (entry.path) {
-                b64 = TestFileBytes.readBase64(entry.path)
-                if (!sha) sha = TestFileBytes.sha256File(entry.path)
-            }
-            if (!b64) return failed("could not read test blob for " + cid)
-            return ok(JSON.stringify({
-                base64: b64,
-                sha256: sha,
-                content_type: String(entry.content_type || ""),
-                filename: String(entry.filename || ""),
-                source: String(entry.source || "LEZ")
-            }))
+            return ok(JSON.stringify({ empty: true }))
         }
         network.mistake("lns_browser_core has no method " + method)
         return failed("no such method")

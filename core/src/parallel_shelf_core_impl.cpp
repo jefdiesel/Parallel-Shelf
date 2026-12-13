@@ -3,6 +3,7 @@
 #include "file_meta.h"
 #include "file_read.h"
 #include "incoming.h"
+#include "lez_file.h"
 #include "page_render.h"
 #include "path_guard.h"
 #include "pdf_text.h"
@@ -409,5 +410,20 @@ std::string ParallelShelfCoreImpl::takeIncoming()
     const QJsonObject res = parallelShelfTakeIncoming(&err);
     if (res.isEmpty())
         return reply(false, QJsonValue(), err.isEmpty() ? QStringLiteral("Could not read inbox.") : err);
+    return reply(true, QJsonValue(res), QString());
+}
+
+std::string ParallelShelfCoreImpl::fetchLezToDir(const std::string& cid,
+                                                 const std::string& expectedSha256,
+                                                 int64_t maxBytes)
+{
+    QString err;
+    const QJsonObject res = parallelShelfFetchLezToDir(
+        QString::fromStdString(cid),
+        QString::fromStdString(expectedSha256),
+        static_cast<qint64>(maxBytes),
+        &err);
+    if (res.isEmpty())
+        return reply(false, QJsonValue(), err.isEmpty() ? QStringLiteral("Could not fetch from LEZ.") : err);
     return reply(true, QJsonValue(res), QString());
 }

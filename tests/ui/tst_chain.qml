@@ -94,7 +94,7 @@ Item {
         }
 
         function test_add_by_cid_pdf_shows_mark_and_stop_sharing_text() {
-            var ana = install({ sandboxImagesEnabled: true, holdChainCalls: true })
+            var ana = install({ sandboxImagesEnabled: true, holdChainCalls: true, lnsBrowserCoreInstalled: false })
             running(ana)
             openAddDialog(ana)
 
@@ -104,7 +104,7 @@ Item {
             waitForRendering(up.fetchChainButton)
             mouseClick(up.fetchChainButton)
 
-            // Immediate feedback, then the LEZ fetch once the LNS Browser answers.
+            // Immediate feedback while parallel_shelf_core fetches from LEZ.
             compare(up.fetchingChain, true)
             compare(up.fetchChainButton.enabled, false)
             tryVerify(function () { return up.noteLabel.text === "Fetching from LEZ… (verified piece by piece)" }, 3000)
@@ -119,15 +119,18 @@ Item {
             compare(up.chainCid, pdfCid)
             compare(up.chainName, "")
 
-            // Verify fetch_cid_blob contract args.
-            var blobCalls = ana.basecamp.calls.filter(function (c) {
-                return c.module === "lns_browser_core" && c.method === "fetch_cid_blob"
+            // Verify parallel_shelf_core.fetchLezToDir contract args (no lns_browser_core fetch).
+            var lezCalls = ana.basecamp.calls.filter(function (c) {
+                return c.module === "parallel_shelf_core" && c.method === "fetchLezToDir"
             })
-            compare(blobCalls.length, 1)
-            compare(blobCalls[0].args[0], pdfCid)
-            compare(blobCalls[0].args[1], "")
-            compare(blobCalls[0].args[2], String(Catalog.FILE_BYTES_MAX))
-            compare(blobCalls[0].args[3], "")
+            compare(lezCalls.length, 1)
+            compare(lezCalls[0].args[0], pdfCid)
+            compare(lezCalls[0].args[1], "")
+            compare(lezCalls[0].args[2], Catalog.FILE_BYTES_MAX)
+            var browserFetchCalls = ana.basecamp.calls.filter(function (c) {
+                return c.module === "lns_browser_core" && c.method !== "shelf_inbox_take"
+            })
+            compare(browserFetchCalls.length, 0, "LEZ fetch never calls lns_browser_core")
 
             // Share onto the shelf.
             waitForRendering(up.shareButton)
@@ -218,49 +221,27 @@ Item {
             compare(work.author, "Jane Austen")
         }
 
-        function test_browser_not_open_says_so_within_seconds() {
-            var ana = install({ lnsBrowserCoreNotStarted: true })
-            running(ana)
-            openAddDialog(ana)
-            ana.shelf.library.chainProbeTimeoutMs = 1000
-            var up = ana.shelf.uploadPanel
-            up.chainInput.text = ana.basecamp.defaultPdfChainCid
-            waitForRendering(up.fetchChainButton)
-            mouseClick(up.fetchChainButton)
-            compare(up.fetchingChain, true)
-            compare(up.noteLabel.text, "Checking the LNS Browser…")
-            tryVerify(function () { return !up.fetchingChain }, 10000, "gives up within the probe wait, not the long fetch wait")
-            compare(up.noteLabel.text, Catalog.BROWSER_NOT_OPEN)
-            compare(up.fetchChainButton.enabled, true)
-            var fetches = ana.basecamp.calls.filter(function (c) { return c.method === "fetch_cid_blob" })
-            compare(fetches.length, 0, "no long fetch is started")
-        }
-
-        function test_busy_browser_core_is_waited_for() {
-            var ana = install({ lnsBrowserCoreTimeouts: 1 })
-            running(ana)
-            openAddDialog(ana)
-            ana.shelf.library.chainProbeTimeoutMs = 500
-            var up = ana.shelf.uploadPanel
-            var sawWaiting = false
-            var sawNotOpen = false
-            up.noteLabel.textChanged.connect(function () {
-                if (up.noteLabel.text.indexOf("Waiting for the LNS Browser") >= 0)
-                    sawWaiting = true
-                if (up.noteLabel.text === Catalog.BROWSER_NOT_OPEN)
-                    sawNotOpen = true
+        function test_lez_fetch_failure_shows_plain_message() {
+            var badCid = Catalog.cidFromLezChunkHash("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+            var ana = install({
+                lnsBrowserCoreInstalled: false,
+                lezBlobs: (function () {
+                    var m = {}
+                    m[badCid] = { error: "This file failed its check on LEZ: Merkle root mismatch" }
+                    return m
+                })()
             })
-            up.chainInput.text = ana.basecamp.defaultPdfChainCid
+            running(ana)
+            openAddDialog(ana)
+            var up = ana.shelf.uploadPanel
+            up.chainInput.text = badCid
             waitForRendering(up.fetchChainButton)
             mouseClick(up.fetchChainButton)
-            tryVerify(function () { return sawWaiting }, 5000,
-                      "shows waiting status while retrying probe")
             tryVerify(function () {
-                return !up.fetchingChain && up.pathInput.text.length > 0
-            }, 10000, "busy browser core is waited for and fetch completes")
-            compare(countCalls(ana, "lns_browser_core", "fetch_cid_blob"), 1)
-            compare(sawNotOpen, false, "never showed BROWSER_NOT_OPEN while browser core was busy")
-            verify(up.noteLabel.text !== Catalog.BROWSER_NOT_OPEN)
+                return !up.fetchingChain && up.note.indexOf("This file failed its check on LEZ") === 0
+            }, 5000, "failed LEZ fetch shows plain error message")
+            compare(up.fetchChainButton.enabled, true)
+            compare(countCalls(ana, "parallel_shelf_core", "fetchLezToDir"), 1)
         }
 
         function test_add_by_name_errors_for_missing_cid_unregistered_and_lapsed() {
@@ -298,7 +279,7 @@ Item {
                 return !up.fetchingChain && up.note.indexOf("not registered") >= 0
             }, 5000, "unregistered name gives plain message")
 
-            compare(countCalls(ana, "lns_browser_core", "fetch_cid_blob"), 0)
+            compare(countCalls(ana, "parallel_shelf_core", "fetchLezToDir"), 0)
             compare(ana.shelf.library.works.length, 0)
         }
 
@@ -327,8 +308,8 @@ Item {
                 return !up.fetchingChain && up.pathInput.text.length > 0
             }, 10000, "non-lez CID from LNS name downloaded via Storage")
 
-            compare(countCalls(ana, "lns_browser_core", "fetch_cid_blob"), 0,
-                    "non-lez CID never calls fetch_cid_blob")
+            compare(countCalls(ana, "parallel_shelf_core", "fetchLezToDir"), 0,
+                    "non-lez CID never calls fetchLezToDir")
             verify(countCalls(ana, "storage_module", "downloadToUrl") >= 1,
                    "non-lez CID uses Storage downloadToUrl path")
             compare(up.chainCid, "")
@@ -359,8 +340,8 @@ Item {
             }, 10000, "direct Storage CID downloaded via Storage")
             compare(countCalls(ana, "names", "resolve"), namesBefore,
                     "direct Storage CID skips names.resolve")
-            compare(countCalls(ana, "lns_browser_core", "fetch_cid_blob"), 0,
-                    "direct Storage CID skips fetch_cid_blob")
+            compare(countCalls(ana, "parallel_shelf_core", "fetchLezToDir"), 0,
+                    "direct Storage CID skips fetchLezToDir")
             verify(countCalls(ana, "storage_module", "downloadToUrl") > dlBefore)
         }
 
@@ -377,11 +358,13 @@ Item {
                 return !up.fetchingChain && up.note === Catalog.CHAIN_MODULES_MISSING
             }, 5000, "missing names module shows plain message")
 
+            // Direct LEZ CID fetch works without LNS Browser installed.
             up.chainInput.text = ana.basecamp.defaultPdfChainCid
             mouseClick(up.fetchChainButton)
             tryVerify(function () {
-                return !up.fetchingChain && up.note === Catalog.CHAIN_MODULES_MISSING
-            }, 5000, "missing lns_browser_core module shows plain message")
+                return !up.fetchingChain && up.pathInput.text.length > 0 && up.titleInput.text.length > 0
+            }, 20000, "LEZ CID fetch succeeds without lns_browser_core")
+            compare(countCalls(ana, "parallel_shelf_core", "fetchLezToDir"), 1)
 
             // Normal local file sharing stays completely unblocked.
             var localFile = file("still-works.txt", "Parallel Shelf works without optional modules.")
@@ -395,8 +378,8 @@ Item {
         }
 
         function test_open_chain_work_falls_back_to_lez_when_storage_fails_and_keeps_hold() {
-            var ana = install({ sandboxImagesEnabled: true })
-            var ben = install({ sandboxImagesEnabled: true })
+            var ana = install({ sandboxImagesEnabled: true, lnsBrowserCoreInstalled: false })
+            var ben = install({ sandboxImagesEnabled: true, lnsBrowserCoreInstalled: false })
             ben.visible = false
             running(ana)
             running(ben)
@@ -421,6 +404,7 @@ Item {
             ben.visible = true
             var benWork = ben.shelf.shownOthers[0]
             compare(benWork.chain, ana.basecamp.defaultPdfChainCid)
+            compare(benWork.cid, ana.basecamp.defaultPdfChainCid)
 
             // Ben's card shows the "on LEZ" mark.
             var rightCase = findChild(ben.shelf, "rightCase")
@@ -430,8 +414,7 @@ Item {
                 return benCardMark !== null && benCardMark.visible
             }, 5000, "Ben's card shows on LEZ mark")
 
-            // Remove the file from Logos Storage AND clear the shared test-process hold
-            // so Ben genuinely misses both local hold and Storage and must fall back to LEZ.
+            // Clear the shared test-process hold so Ben must fetch the LEZ-only book from LEZ.
             delete network.files[benWork.cid]
             var forgot = false
             ben.shelf.library.files.forgetHold(benWork.cid, function () { forgot = true })
@@ -444,13 +427,11 @@ Item {
             ben.shelf.open(benWork)
             tryVerify(function () {
                 return ben.shelf.readingPages.length === 381
-            }, 25000, "Ben opens Farewell via LEZ fallback when Storage fails")
+            }, 25000, "Ben opens LEZ-only book via parallel_shelf_core.fetchLezToDir")
 
             compare(ben.shelf.library.lastFetchFrom, "lez")
-            verify(countCalls(ben, "storage_module", "downloadToUrl") >= 1,
-                   "Storage was tried before falling back to LEZ")
-            compare(countCalls(ben, "lns_browser_core", "fetch_cid_blob"), 1,
-                    "LEZ fetch_cid_blob ran as fallback")
+            compare(countCalls(ben, "parallel_shelf_core", "fetchLezToDir"), 1,
+                    "LEZ fetchLezToDir ran to open LEZ-only book")
             verify(String(ben.basecamp.holdMap[benWork.cid] || "").length > 0,
                    "LEZ bytes are kept as the local hold")
 
@@ -458,7 +439,7 @@ Item {
             verify(benReaderMark !== null && benReaderMark.visible,
                    "Ben's reader header shows on LEZ mark")
 
-            // Re-opening uses the local hold without calling fetch_cid_blob again.
+            // Re-opening uses the local hold without calling fetchLezToDir again.
             ben.shelf.closeReader()
             ben.shelf.library.lastShare = ({})
             ben.shelf.library.lastShareBytes = ""
@@ -466,14 +447,14 @@ Item {
             tryVerify(function () {
                 return ben.shelf.readingPages.length === 381
             }, 20000, "second open succeeds from local hold")
-            compare(countCalls(ben, "lns_browser_core", "fetch_cid_blob"), 1,
+            compare(countCalls(ben, "parallel_shelf_core", "fetchLezToDir"), 1,
                     "second open uses local hold without re-fetching from LEZ")
             ben.shelf.closeReader()
         }
 
         function test_open_chain_work_falls_back_on_storage_stall_and_rejects_bad_sha256() {
             // Part A: Storage accepts downloadToUrl but makes no progress -> falls back after chainFallbackMs.
-            var ben = install({ sandboxImagesEnabled: true, hangDownloadToUrl: true })
+            var ben = install({ sandboxImagesEnabled: true, hangDownloadToUrl: true, lnsBrowserCoreInstalled: false })
             running(ben)
             ben.shelf.library.chainFallbackMs = 250
 
@@ -504,7 +485,7 @@ Item {
                         && ben.shelf.readingEpubInfo.chapters.length > 0
             }, 20000, "stalled Storage download falls back to LEZ and opens EPUB")
             compare(ben.shelf.library.lastFetchFrom, "lez")
-            compare(countCalls(ben, "lns_browser_core", "fetch_cid_blob"), 1)
+            compare(countCalls(ben, "parallel_shelf_core", "fetchLezToDir"), 1)
             ben.shelf.closeReader()
 
             // Part B: Tampered SHA-256 from LEZ is rejected and never kept as a hold.

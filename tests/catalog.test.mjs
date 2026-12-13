@@ -1092,18 +1092,18 @@ test("takeWork keeps valid chain and name, drops invalid ones, and old clients p
   assert.equal(oldAnn.works[0].name, undefined)
 })
 
-test("LNS resolve, fetch_cid_blob parsing, missing-module detection, and type checks", () => {
+test("LNS resolve, readLezFile parsing, missing-module detection, and type checks", () => {
   assert.equal(c.isModuleMissingError("module not loaded: names"), true)
-  assert.equal(c.isModuleMissingError("lns_browser_core.fetch_cid_blob: module not found"), true)
+  assert.equal(c.isModuleMissingError("names.resolve: module not found"), true)
   assert.equal(c.isModuleMissingError("CID not found on LEZ"), false)
 
   const missing = c.readNameResolve({ ok: false, value: null, error: "module not loaded: names" }, "my-book")
   assert.equal(missing.ok, false)
   assert.equal(missing.error, c.CHAIN_MODULES_MISSING)
 
-  const slowBlob = c.readCidBlob({ ok: false, value: null, error: "timeout" })
-  assert.equal(slowBlob.ok, false)
-  assert.equal(slowBlob.error, c.BROWSER_SLOW)
+  const slowLez = c.readLezFile({ ok: false, value: null, error: "timeout" })
+  assert.equal(slowLez.ok, false)
+  assert.equal(slowLez.error, c.LEZ_SLOW)
 
   const unreg = c.readNameResolve({ ok: true, value: "null", error: "" }, "ghost")
   assert.equal(unreg.ok, false)
@@ -1578,24 +1578,35 @@ test("a work listed by its LEZ chunk CID is on LEZ only, and survives a catalog 
   assert.equal(c.isChainOnlyWork(merged[0]), true)
 })
 
-test("a reader opening a LEZ book with the LNS Browser closed is told to open it", () => {
-  const missing = c.readCidBlob({ ok: false, error: "module not loaded: lns_browser_core" })
-  assert.equal(c.readerChainError(missing.error), c.BOOK_NEEDS_BROWSER)
-  assert.equal(c.readerChainError(c.BROWSER_SLOW), c.BOOK_NEEDS_BROWSER)
-  assert.equal(c.readerChainError("This file failed its SHA-256 check."), "This file failed its SHA-256 check.")
-})
-
-test("fetch_cid_to_dir replies: a file on disk, or fall back, or stop", () => {
+test("fetchLezToDir replies: a verified file on disk, or a plain error", () => {
   const sha = "6814f64427f035faaf789ebe6e7754cd6d06f9b61cf250c4649b1d53036ae58a"
-  const good = c.readCidFile({ ok: true, value: JSON.stringify({ path: "/x/stage-1/lan-issue-03.pdf", sha256: sha.toUpperCase(), size: 26598171, filename: "lan-issue-03.pdf", content_type: "application/pdf", source: "LEZ" }) })
+  const good = c.readLezFile({
+    ok: true,
+    value: {
+      path: "/x/stage-1/lan-issue-03.pdf",
+      sha256: sha.toUpperCase(),
+      size: 26598171,
+      filename: "lan-issue-03.pdf",
+      contentType: "application/pdf",
+      source: "LEZ",
+    },
+  })
   assert.equal(good.ok, true)
   assert.equal(good.sha256, sha)
   assert.equal(good.size, 26598171)
-  const oldCore = c.readCidFile({ ok: false, error: "Method fetch_cid_to_dir not found" })
-  assert.equal(oldCore.ok, false)
-  assert.equal(oldCore.final, false)
-  const gone = c.readCidFile({ ok: false, error: "module not loaded: lns_browser_core" })
-  assert.equal(gone.final, true)
-  assert.equal(c.readCidFile({ ok: true, value: JSON.stringify({ path: "relative.pdf", sha256: sha, size: 1 }) }).ok, false)
-  assert.equal(c.readCidFile({ ok: true, value: JSON.stringify({ path: "/a/../b.pdf", sha256: sha, size: 1 }) }).ok, false)
+  assert.equal(good.contentType, "application/pdf")
+  assert.equal(good.source, "LEZ")
+
+  const checkFail = c.readLezFile({ ok: false, error: "This file failed its check on LEZ: Merkle root mismatch" })
+  assert.equal(checkFail.ok, false)
+  assert.equal(checkFail.error, "This file failed its check on LEZ: Merkle root mismatch")
+
+  const timedOut = c.readLezFile({ ok: false, error: "timeout" })
+  assert.equal(timedOut.ok, false)
+  assert.equal(timedOut.error, c.LEZ_SLOW)
+
+  assert.equal(c.readLezFile({ ok: true, value: { path: "relative.pdf", sha256: sha, size: 1 } }).ok, false)
+  assert.equal(c.readLezFile({ ok: true, value: { path: "/a/../b.pdf", sha256: sha, size: 1 } }).ok, false)
+  assert.equal(c.readLezFile({ ok: true, value: { path: "/x/a.pdf", sha256: "not-hex", size: 1 } }).ok, false)
+  assert.equal(c.readLezFile({ ok: true, value: { path: "/x/a.pdf", sha256: sha, size: 0 } }).ok, false)
 })

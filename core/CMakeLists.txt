@@ -13,6 +13,24 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/metadata.json" METADATA_JSON)
 string(JSON MODULE_NAME GET ${METADATA_JSON} name)
 
 find_package(ZLIB REQUIRED)
+find_package(Qt6Network REQUIRED)
+find_package(zstd QUIET)
+if(TARGET zstd::libzstd_shared)
+    set(PARALLELSHELF_ZSTD_TARGET zstd::libzstd_shared)
+elseif(TARGET zstd::libzstd_static)
+    set(PARALLELSHELF_ZSTD_TARGET zstd::libzstd_static)
+elseif(TARGET zstd::libzstd)
+    set(PARALLELSHELF_ZSTD_TARGET zstd::libzstd)
+else()
+    find_path(ZSTD_INCLUDE_DIR zstd.h REQUIRED)
+    find_library(ZSTD_LIBRARY NAMES zstd libzstd REQUIRED)
+    add_library(parallelshelf_zstd UNKNOWN IMPORTED)
+    set_target_properties(parallelshelf_zstd PROPERTIES
+        IMPORTED_LOCATION "${ZSTD_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${ZSTD_INCLUDE_DIR}"
+    )
+    set(PARALLELSHELF_ZSTD_TARGET parallelshelf_zstd)
+endif()
 
 logos_module(
     NAME ${MODULE_NAME}
@@ -22,6 +40,7 @@ logos_module(
         src/path_guard.h
         src/file_read.h
         src/incoming.h
+        src/lez_file.h
         src/page_render.h
         src/epub.h
         src/pdf_text.h
@@ -30,9 +49,9 @@ logos_module(
 )
 
 if(TARGET ${MODULE_NAME}_plugin)
-    target_link_libraries(${MODULE_NAME}_plugin PRIVATE ZLIB::ZLIB)
+    target_link_libraries(${MODULE_NAME}_plugin PRIVATE ZLIB::ZLIB Qt6::Network ${PARALLELSHELF_ZSTD_TARGET})
 elseif(TARGET ${MODULE_NAME})
-    target_link_libraries(${MODULE_NAME} PRIVATE ZLIB::ZLIB)
+    target_link_libraries(${MODULE_NAME} PRIVATE ZLIB::ZLIB Qt6::Network ${PARALLELSHELF_ZSTD_TARGET})
 endif()
 
 # Do not find_package Qt6 Pdf or WebEngine. Linking those into this

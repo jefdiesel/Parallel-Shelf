@@ -41,6 +41,10 @@ public:
     std::string queueIncoming(const std::string& source, const std::string& title);
     // Pop and return the oldest pending inbox item ({source, title, queued_at}), or {empty: true}.
     std::string takeIncoming();
+    // Fetch and verify a lez-chunk file from LEZ into core's own staging folder.
+    std::string fetchLezToDir(const std::string& cid,
+                              const std::string& expectedSha256,
+                              int64_t maxBytes);
 
 protected:
     void onContextReady() override;

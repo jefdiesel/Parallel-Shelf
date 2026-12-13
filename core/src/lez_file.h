@@ -1,6 +1,7 @@
 #pragma once
 
 #include "file_read.h"
+#include "lez_network.h"
 #include "path_guard.h"
 
 #include <QByteArray>
@@ -1842,14 +1843,12 @@ inline QJsonObject parallelShelfFetchLezToDir(const QString &cid,
                                               qint64 maxBytes,
                                               QString *errOut = nullptr)
 {
+    const ParallelShelfLezNetwork net = parallelShelfLezNetwork();
     return parallelShelfFetchLezToDirWithRpc(
         cid,
         expectedSha256,
         maxBytes,
-        QStringLiteral("https://testnet.lez.logos.co/"),
-        QStringList{
-            QStringLiteral("G6P3usoP91WiTi8ZnvtMLfPgayK5z8wCtoXqC4uJmCHE"),
-            QStringLiteral("Gh1qTEPBjXcSTrWFuyG5vH3WqtKYesMCHoALGCjKCRVb")
-        },
+        net.rpcUrl,
+        net.lezChunkPrograms,
         errOut);
 }

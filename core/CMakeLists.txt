@@ -40,6 +40,7 @@ logos_module(
         src/path_guard.h
         src/file_read.h
         src/incoming.h
+        src/lez_network.h
         src/lez_file.h
         src/page_render.h
         src/epub.h

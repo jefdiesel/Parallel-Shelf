@@ -2,7 +2,7 @@
 
 A public library that runs in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). Anyone can add books and audiobooks.
 
-It starts empty. There are no sample books in the app or in this repository. The published packages are **0.2.0** (view and core) and require **Logos Basecamp 0.4.1 or newer**. Settings epoch stays `parallel_shelf_v1` / `1.0.0` so existing shelves are not wiped. Files live on Logos Storage (readers re-share files they download so books stay available across machines). Logos Delivery shares the catalog.
+It starts empty. There are no sample books in the app or in this repository. The published packages are **0.2.0** (view and core) and require **Logos Basecamp 0.4.1 or newer**. Settings epoch stays `parallel_shelf_v1` / `1.0.0` so existing shelves are not wiped. Files live on Logos Storage (readers re-share files they download so books stay available across machines). Logos Delivery shares the catalog. Parallel Shelf reads LEZ files itself; the LNS Browser is no longer needed.
 
 The room has two shelves:
 

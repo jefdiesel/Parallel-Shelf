@@ -452,6 +452,7 @@ Item {
                 || s.indexOf("parallel_shelf_core.commitVerifiedFile") === 0
                 || s.indexOf("parallel_shelf_core.takeIncoming") === 0
                 || s.indexOf("parallel_shelf_core.queueIncoming") === 0
+                || s.indexOf("parallel_shelf_core.fetchLezToDir") === 0
                 || s.indexOf("names.") === 0
                 || s.indexOf("lns_browser_core.") === 0)
             return
@@ -3887,68 +3888,31 @@ Item {
         }
     }
 
-    // Gets a LEZ file into a new file in our staging folder. With LNS Browser core 0.4.10+
-    // (fetch_cid_to_dir) the browser core writes the verified file there itself, so the bytes
-    // never cross IPC (a 26.6 MB PDF took about a minute as base64). Older cores: fetch_cid_blob
-    // and writeBase64All. done(error, tempPath, size, sha256, filename, contentType, source);
+    // Gets a LEZ file into a new file in our staging folder via parallel_shelf_core.
+    // done(error, tempPath, size, sha256, filename, contentType, source);
     // the caller's commitVerifiedFile checks the SHA-256 and gives the file its final name.
     function lezToTempFile(cid, done) {
-        if (!files || typeof files.stageDest !== "function"
-                || typeof files.writeBase64All !== "function"
-                || typeof files.commitVerifiedFile !== "function"
+        if (!files || typeof files.commitVerifiedFile !== "function"
                 || typeof files.caller !== "function") {
             done("Could not save the file from LEZ.")
             return
         }
-        files.stageDest("lez-fetch.pdf", function (stagedPath) {
-            var slash = stagedPath ? stagedPath.lastIndexOf("/") : -1
-            if (slash <= 0) {
-                done("Could not prepare a staging file.")
+        call("parallel_shelf_core", "fetchLezToDir",
+             [cid, "", Catalog.FILE_BYTES_MAX], function (r) {
+            var f = Catalog.readLezFile(r)
+            if (!f.ok) {
+                done(f.error)
                 return
             }
-            var dir = stagedPath.substring(0, slash)
-            call("lns_browser_core", "fetch_cid_to_dir",
-                 [cid, "", String(Catalog.FILE_BYTES_MAX), "", dir], function (r) {
-                var f = Catalog.readCidFile(r)
-                if (f.ok) {
-                    if (f.path.indexOf(dir + "/") !== 0 || f.size > Catalog.FILE_BYTES_MAX) {
-                        done("Could not save the file from LEZ.")
-                        return
-                    }
-                    files.remember(f.path, f.size)
-                    done("", f.path, f.size, f.sha256, f.filename, f.contentType, f.source)
-                    return
-                }
-                if (f.final) {
-                    done(f.error)
-                    return
-                }
-                log("fetch_cid_to_dir: " + f.error + " (using fetch_cid_blob)")
-                call("lns_browser_core", "fetch_cid_blob",
-                     [cid, "", String(Catalog.FILE_BYTES_MAX), ""], function (r2) {
-                    var blob = Catalog.readCidBlob(r2)
-                    if (!blob.ok) {
-                        done(blob.error)
-                        return
-                    }
-                    if (!Catalog.isSha256Hex(blob.sha256)) {
-                        done("The copy on LEZ did not include a valid SHA-256 checksum.")
-                        return
-                    }
-                    files.writeBase64All(stagedPath, blob.base64, function (wrote, byteLen) {
-                        if (!wrote || !(byteLen > 0)) {
-                            done("Could not decode the file from LEZ.")
-                            return
-                        }
-                        if (byteLen > Catalog.FILE_BYTES_MAX) {
-                            done("It is larger than Parallel Shelf will open.")
-                            return
-                        }
-                        done("", stagedPath, byteLen, blob.sha256, blob.filename, blob.contentType, blob.source)
-                    })
-                }, 120000)
-            }, 120000)
-        })
+            if (f.size > Catalog.FILE_BYTES_MAX || isForbiddenWritePath(f.path) || Catalog.isGlobalTmp(f.path)) {
+                done("Could not save the file from LEZ.")
+                return
+            }
+            if (typeof files.rememberCoreDataDir === "function")
+                files.rememberCoreDataDir(f.path)
+            files.remember(f.path, f.size)
+            done("", f.path, f.size, f.sha256, f.filename, f.contentType, f.source)
+        }, 180000)
     }
 
     function fetchFromChain(work, mode, saveDest) {
@@ -3999,7 +3963,7 @@ Item {
         lezToTempFile(chainCid, function (lezErr, tempPath, byteLen, lezSha) {
             if (stale()) return
             if (lezErr) {
-                failChain(Catalog.readerChainError(lezErr))
+                failChain(lezErr)
                 return
             }
             var blob = { sha256: lezSha }
@@ -4188,52 +4152,7 @@ Item {
         })
     }
 
-    // Basecamp starts lns_browser_core only with the LNS Browser app; a call to it before then never
-    // answers, and a busy core during startup can also time out. Probe up to chainProbeAttempts times.
-    property int chainProbeTimeoutMs: 6000
-    property int chainProbeAttempts: 3
-    function probeBrowserCore(done) {
-        var gen = chainFetchGen
-        var maxAttempts = Math.max(1, Number(chainProbeAttempts) || 1)
-        function attempt(n) {
-            if (gen !== chainFetchGen || !fetchingChain) return
-            call("lns_browser_core", "config_get", [], function (r) {
-                if (gen !== chainFetchGen || !fetchingChain) return
-                var err = r && !r.ok ? String(r.error || "") : ""
-                if (Catalog.isModuleMissingError(err)) {
-                    done(Catalog.CHAIN_MODULES_MISSING)
-                    return
-                }
-                if (Catalog.isNoAnswerError(err)) {
-                    if (n < maxAttempts) {
-                        chainFetchStatus = "Waiting for the LNS Browser to answer…"
-                        attempt(n + 1)
-                    } else {
-                        done(Catalog.BROWSER_NOT_OPEN)
-                    }
-                    return
-                }
-                done("")
-            }, chainProbeTimeoutMs)
-        }
-        attempt(1)
-    }
-
     function fetchLezForAdd(gen, lezCid, lnsName) {
-        if (gen !== chainFetchGen || !fetchingChain) return
-        chainFetchStatus = "Checking the LNS Browser…"
-        chainFetchProgress = 0.1
-        probeBrowserCore(function (problem) {
-            if (gen !== chainFetchGen || !fetchingChain) return
-            if (problem) {
-                failAddFetch(problem)
-                return
-            }
-            fetchLezForAddNow(gen, lezCid, lnsName)
-        })
-    }
-
-    function fetchLezForAddNow(gen, lezCid, lnsName) {
         if (gen !== chainFetchGen || !fetchingChain) return
         chainFetchStatus = "Fetching from LEZ… (verified piece by piece)"
         chainFetchProgress = 0.2

@@ -32,11 +32,9 @@ var SHA256_RE = /^[0-9a-f]{64}$/
 var B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 // lez-chunk CIDv1 prefix: varint(1) || varint(0x300c01) || sha2-256 (0x12, 0x20)
 var LEZ_CHUNK_CID_PREFIX = [0x01, 0x81, 0x98, 0xc0, 0x01, 0x12, 0x20]
-var CHAIN_MODULES_MISSING = "Adding from a name or CID needs the Names and LNS Browser apps in Basecamp."
-var BROWSER_NOT_OPEN = "The LNS Browser did not answer. If it is closed, open the LNS Browser app once in Basecamp; if it is still starting, wait a moment. Then press Fetch again."
-var BROWSER_SLOW = "The LNS Browser did not answer in time. Press Fetch again."
-var BOOK_NEEDS_BROWSER = "This book is on LEZ. Open the LNS Browser app once in Basecamp, then open the book again."
+var CHAIN_MODULES_MISSING = "Looking up a name needs the Names Wallet app in Basecamp."
 var NAMES_NOT_OPEN = "Looking up a name goes through Names Wallet. Open Names Wallet once in Basecamp, then press Fetch again."
+var LEZ_SLOW = "LEZ did not answer in time. Try again."
 var INCOMING_POLL_MS = 5000
 var INCOMING_TITLE_MAX = 200
 var INCOMING_STATUS = "Sent from LNS Browser"
@@ -1872,7 +1870,7 @@ function validChainCid(raw) {
 }
 
 // A work whose CID is itself a LEZ chunk CID lives on LEZ only (shared from
-// LEZ without a Logos Storage upload); fetch it through the LNS Browser core.
+// LEZ without a Logos Storage upload); fetch it through parallel_shelf_core.
 function isChainOnlyWork(work) {
     return !!(work && typeof work === "object" && validChainCid(work.cid))
 }
@@ -2028,67 +2026,31 @@ function isNameStillLoading(err) {
     return t.indexOf("still reading") >= 0 || t.indexOf("updates in a moment") >= 0
 }
 
-// A reader opening a book that lives on LEZ: the "Fetch" wording of the Add
-// form does not apply, so a missing or silent LNS Browser gets one plain line.
-function readerChainError(error) {
-    var e = String(error || "")
-    if (e === CHAIN_MODULES_MISSING || e === BROWSER_SLOW || e === BROWSER_NOT_OPEN)
-        return BOOK_NEEDS_BROWSER
-    return e
-}
-
-// LNS Browser core 0.4.10+ fetch_cid_to_dir: the verified file is already on disk.
-// final: true means do not retry with fetch_cid_blob (no answer, or no LNS Browser).
-function readCidFile(result) {
+// parallel_shelf_core.fetchLezToDir: the verified file is already on disk in
+// core's own staging folder.
+function readLezFile(result) {
     if (!result || !result.ok) {
         var err = result && result.error ? String(result.error) : ""
-        if (isModuleMissingError(err))
-            return { ok: false, final: true, error: CHAIN_MODULES_MISSING }
         if (isNoAnswerError(err))
-            return { ok: false, final: true, error: BROWSER_SLOW }
-        return { ok: false, final: false, error: err || "fetch_cid_to_dir failed" }
+            return { ok: false, error: LEZ_SLOW }
+        return { ok: false, error: err || "Could not fetch from LEZ." }
     }
     var val = unwrapJson(result.value)
-    var sha = val && typeof val === "object" ? String(val.sha256 || "").replace(/^\s+|\s+$/g, "").toLowerCase() : ""
-    var path = val && typeof val === "object" && typeof val.path === "string" ? val.path : ""
-    var size = val && typeof val === "object" ? Number(val.size) : 0
+    if (!val || typeof val !== "object")
+        return { ok: false, error: "Could not fetch from LEZ." }
+    if (val.error && !val.path)
+        return { ok: false, error: String(val.error) }
+    var sha = String(val.sha256 || "").replace(/^\s+|\s+$/g, "").toLowerCase()
+    var path = typeof val.path === "string" ? val.path : ""
+    var size = Number(val.size)
     if (!path || path.charAt(0) !== "/" || path.indexOf("/../") >= 0 || !isSha256Hex(sha) || !(size > 0))
-        return { ok: false, final: false, error: "fetch_cid_to_dir gave no file" }
+        return { ok: false, error: "Could not save the file from LEZ." }
     return {
         ok: true,
         path: path,
         size: size,
         sha256: sha,
-        contentType: String(val.content_type || "").replace(/^\s+|\s+$/g, ""),
-        filename: String(val.filename || "").replace(/^\s+|\s+$/g, ""),
-        source: String(val.source || "LEZ").replace(/^\s+|\s+$/g, "")
-    }
-}
-
-function readCidBlob(result) {
-    if (!result || !result.ok) {
-        var err = result && result.error ? String(result.error) : ""
-        if (isModuleMissingError(err))
-            return { ok: false, error: CHAIN_MODULES_MISSING }
-        if (isNoAnswerError(err))
-            return { ok: false, error: BROWSER_SLOW }
-        return { ok: false, error: err || "Could not fetch from LEZ." }
-    }
-    var val = unwrapJson(result.value)
-    if (!val || typeof val !== "object")
-        return { ok: false, error: "Could not fetch from LEZ: empty reply." }
-    if (val.ok === false || (val.error && typeof val.base64 !== "string")) {
-        if (isModuleMissingError(val.error))
-            return { ok: false, error: CHAIN_MODULES_MISSING }
-        return { ok: false, error: String(val.error || "Could not fetch from LEZ.") }
-    }
-    if (typeof val.base64 !== "string" || !val.base64.length)
-        return { ok: false, error: "Could not fetch from LEZ: empty reply." }
-    return {
-        ok: true,
-        base64: val.base64,
-        sha256: String(val.sha256 || "").replace(/^\s+|\s+$/g, "").toLowerCase(),
-        contentType: String(val.content_type || "").replace(/^\s+|\s+$/g, ""),
+        contentType: String(val.contentType || val.content_type || "").replace(/^\s+|\s+$/g, ""),
         filename: String(val.filename || "").replace(/^\s+|\s+$/g, ""),
         source: String(val.source || "LEZ").replace(/^\s+|\s+$/g, "")
     }

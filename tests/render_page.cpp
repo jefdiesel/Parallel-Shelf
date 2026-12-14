@@ -46,7 +46,14 @@ int main(int argc, char **argv)
     app.setOrganizationName(QStringLiteral("parallel-shelf-tests"));
     app.setApplicationName(QStringLiteral("parallel-shelf-tests"));
 
-    QTemporaryDir tmpHome;
+    // Linux QDir::tempPath() is /tmp, and Shelf never paints a file under a
+    // global tmp folder (parallelShelfSkipPaintPath). Keep the fake HOME
+    // inside the real home there, as on Mac where TMPDIR is per user.
+    const QString tmpRoot = parallelShelfIsGlobalTmp(QDir::tempPath())
+            ? QDir::homePath() + QStringLiteral("/.cache")
+            : QDir::tempPath();
+    QDir().mkpath(tmpRoot);
+    QTemporaryDir tmpHome(tmpRoot + QStringLiteral("/parallel-shelf-render-XXXXXX"));
     if (!tmpHome.isValid()) {
         std::fprintf(stderr, "RENDER_FAIL could not create temporary HOME\n");
         return 1;

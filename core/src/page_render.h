@@ -582,7 +582,10 @@ inline QString parallelShelfRenderPage(const QString &rawCid, int page, int widt
             return QString();
     }
 
+    const bool rdbg = !qgetenv("PARALLEL_SHELF_RENDER_DEBUG").isEmpty();
     const QString cached = parallelShelfPagePngPath(cid, page);
+    if (rdbg) std::fprintf(stderr, "RDBG cached='%s' appdata='%s'\n", qPrintable(cached),
+            qPrintable(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)));
     if (cached.isEmpty())
         return QString();
 
@@ -591,6 +594,7 @@ inline QString parallelShelfRenderPage(const QString &rawCid, int page, int widt
         readyCache = cached;
     } else {
         const QString pdf = parallelShelfPdfForCid(cid);
+        if (rdbg) std::fprintf(stderr, "RDBG pdfForCid='%s'\n", qPrintable(pdf));
         if (pdf.isEmpty())
             return QString();
         readyCache = parallelShelfRasterPng(cid, pdf, page, qBound(400, width, 800));

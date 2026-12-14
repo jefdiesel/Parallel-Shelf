@@ -243,6 +243,7 @@ int main(int argc, char **argv)
     qputenv("PARALLEL_SHELF_NO_PDFTOPPM", QByteArray());
     qunsetenv("PARALLEL_SHELF_NO_PDFTOPPM");
 
+    qputenv("PARALLEL_SHELF_RENDER_DEBUG", "1");
     const QString path = parallelShelfRenderPage(cid, pageToRender, 800);
     if (path.isEmpty() || path.at(0) != QLatin1Char('/')
             || !path.endsWith(QLatin1String(".png"))

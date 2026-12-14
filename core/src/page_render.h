@@ -15,6 +15,7 @@
 #include <QStringList>
 
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 
 #if defined(Q_OS_UNIX)
@@ -415,14 +416,22 @@ inline void parallelShelfKillProc(QProcess *proc)
 inline QString parallelShelfRasterPng(const QString &cid, const QString &pdf, int page, int width)
 {
     Q_UNUSED(width);
-    if (!parallelShelfAllowDiskRead(pdf))
+    const bool dbg = !qgetenv("PARALLEL_SHELF_RENDER_DEBUG").isEmpty();
+    if (!parallelShelfAllowDiskRead(pdf)) {
+        if (dbg) std::fprintf(stderr, "RDBG read refused %s\n", qPrintable(pdf));
         return QString();
+    }
     const QString resolvedPdf = parallelShelfResolvePath(pdf);
-    if (resolvedPdf.isEmpty())
+    if (resolvedPdf.isEmpty()) {
+        if (dbg) std::fprintf(stderr, "RDBG resolve empty %s\n", qPrintable(pdf));
         return QString();
+    }
     const QString dest = parallelShelfPagePngPath(cid, page);
-    if (dest.isEmpty() || !parallelShelfAllowDiskWrite(dest))
+    if (dest.isEmpty() || !parallelShelfAllowDiskWrite(dest)) {
+        if (dbg) std::fprintf(stderr, "RDBG dest refused '%s'\n", qPrintable(dest));
         return QString();
+    }
+    if (dbg) std::fprintf(stderr, "RDBG pdf=%s dest=%s\n", qPrintable(resolvedPdf), qPrintable(dest));
     if (parallelShelfPngReady(dest))
         return dest;
 
@@ -490,8 +499,11 @@ inline QString parallelShelfRasterPng(const QString &cid, const QString &pdf, in
             parallelShelfKillProc(&proc);
             return false;
         }
+        if (dbg) std::fprintf(stderr, "RDBG run %s single=%d status=%d code=%d err=%s\n", qPrintable(bin), int(single),
+                int(proc.exitStatus()), proc.exitCode(), qPrintable(QString::fromLocal8Bit(proc.readAllStandardError()).left(300).simplified()));
         return proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
     };
+    if (dbg) std::fprintf(stderr, "RDBG present=%s\n", qPrintable(present.join(QLatin1Char(' '))));
     bool ran = false;
     for (const QString &raw : present) {
         if (run(raw, true) || run(raw, false)) {

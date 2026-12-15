@@ -171,6 +171,22 @@ Item {
             compare(ben.shelf.library.works[0].title, "Survives Restart")
         }
 
+        function test_empty_catalog_pointer_does_not_drop_later_share() {
+            var ben = install()
+            running(ben)
+            compare(ben.shelf.library.works.length, 0, "0.3.0 launch catalog is empty")
+            network.send(null, Catalog.TOPIC, Catalog.catalogPointer("zDvEmptyLaunch030"))
+            wait(80)
+            compare(ben.shelf.library.works.length, 0, "empty pointer does not pin books")
+
+            var ana = install()
+            running(ana)
+            share(ana, "First 0.3.0 Book", "Ana", file("f11-empty-then-share.txt", "Must reach Ben."))
+            tryVerify(function () { return ben.shelf.library.works.length === 1 }, 5000,
+                      "Ben sees Ana's Share after an empty catalog pointer")
+            compare(ben.shelf.library.works[0].title, "First 0.3.0 Book")
+        }
+
         function test_periodic_reannounce_fires_only_when_sharing_own_books() {
             var ana = install()
             running(ana)

@@ -34,8 +34,10 @@ import "catalog.js" as Catalog
 // title-card cover when the PDF has pages.
 // Your Shelf is books this install Shared. Parallel Shelf is books
 // other people Shared, from Logos Delivery catalogs. Settings stay
-// parallel_shelf_v1 / 1.0.0 so this install’s shelf is not wiped.
-// persistShelf stores only mine. Incoming catalogs merge without
+// parallel_shelf_v1 with Settings.location in module_data. Delivery
+// catalog epoch/topic is 0.3.0 / /parallel-shelf/3/catalog/json so
+// 0.2.x catalogs are not merged. persistShelf stores only mine and
+// never blanks an existing shelf. Incoming catalogs merge without
 // mine. Open of others fetches from Storage. Page count is a relative
 // count-<cid>.png (width = pages), never file:// listing.
 // The card CID is storageUploadDone's; manifests() never replaces it.
@@ -206,7 +208,7 @@ Item {
     property var sharePullFinish: null
     property var byCid: ({})
     property var destById: ({})
-    readonly property string shelfEpoch: "1.0.0"
+    readonly property string shelfEpoch: "0.3.0"
     property var openingWork: null
     property var pendingUpload: null
     property bool holdLoading: false
@@ -831,8 +833,8 @@ Item {
         storageState = "running"
         restoreShelf()
         readvertiseLocalCids()
-        if (saved.catalog && (readDownloaded().indexOf(saved.catalog) >= 0
-                || Catalog.cleanText(saved.catalog, 200) === Catalog.CLEAN_CATALOG_CID))
+        if (saved.catalog && readDownloaded().indexOf(saved.catalog) >= 0
+                && Catalog.cleanText(saved.catalog, 200) !== Catalog.CLEAN_CATALOG_CID)
             wantCatalog(saved.catalog)
         next()
     }
@@ -857,10 +859,9 @@ Item {
 
     function forgetOldShelf() {
         if (saved.epoch === shelfEpoch) return
+        // Drop 0.2.x public catalog and kept others. Do not blank Your Shelf
+        // (saved.shelf / locals / holds); persistShelf + restoreShelf keep mine.
         saved.catalog = ""
-        saved.shelf = ""
-        saved.locals = ""
-        saved.holds = ""
         saved.kept = ""
         saved.epoch = shelfEpoch
         announceRetry.stop()
@@ -1121,8 +1122,8 @@ Item {
     function restoreShelf() {
         pinSettingsToDataFolder()
         forgetOldShelf()
-        if (!Catalog.cleanText(saved.catalog, 200))
-            saved.catalog = Catalog.CLEAN_CATALOG_CID
+        if (Catalog.cleanText(saved.catalog, 200) === Catalog.CLEAN_CATALOG_CID)
+            saved.catalog = ""
         var keptList = Catalog.filterWithdrawn(readKeptList(), saved.withdrawn)
         if (works.length) {
             var owned = 0
@@ -1679,7 +1680,13 @@ Item {
 
     function applyCatalogList(listed, cid, deliveredAt) {
         if (!listed) return
+        if (Catalog.cleanText(cid, 200) === Catalog.CLEAN_CATALOG_CID)
+            return
         listed = Catalog.filterWithdrawn(listed, saved.withdrawn)
+        // Empty listed is a no-op. Do not pin saved.catalog to an empty
+        // launch CID or later Share catalogs are harder to become current.
+        if (!listed.length)
+            return
         if (listed.length >= largestCatalog) {
             largestCatalog = listed.length
             if (cid) saved.catalog = cid

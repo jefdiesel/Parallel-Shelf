@@ -78,8 +78,11 @@ test("a fetched file name is <id>.<ext> under AppData/parallel-shelf", () => {
   assert.equal(c.destPath({ id: "ok", filename: "scan.pdf" }, "/private/var/tmp"), "")
   assert.equal(c.destPath({ id: "ok", filename: "scan.pdf" }, ""), "")
   assert.equal(c.CLEAN_CATALOG_CID, "zDvZRwzm9nEbZSUGB9hkYJ3ZVffew3yvjhJpK6o2RqU9m7gzEnYL")
-  assert.equal(c.isStaleHistoryCatalog(c.CLEAN_CATALOG_CID, c.CLEAN_CATALOG_CID), false)
-  assert.equal(c.isStaleHistoryCatalog("zDvZRwzm7QZzVZuAvRKnjdxb1jKHqJME2UUNiLKB6MVrdrQi6kFC", c.CLEAN_CATALOG_CID), true)
+  assert.equal(c.isStaleHistoryCatalog(c.CLEAN_CATALOG_CID, c.CLEAN_CATALOG_CID), true)
+  assert.equal(c.isStaleHistoryCatalog(c.CLEAN_CATALOG_CID, ""), true)
+  assert.equal(c.isStaleHistoryCatalog("zDvLaterShare", ""), false)
+  assert.equal(c.isStaleHistoryCatalog("zDvLaterShare", "zDvEmptyLaunch"), false)
+  assert.equal(c.isStaleHistoryCatalog("zDvLaterShare", c.CLEAN_CATALOG_CID), false)
   assert.equal(c.isStaleHistoryCatalog("zDvZRwzm7QZzVZuAvRKnjdxb1jKHqJME2UUNiLKB6MVrdrQi6kFC", "zDvZRwzm7QZzVZuAvRKnjdxb1jKHqJME2UUNiLKB6MVrdrQi6kFC"), false)
   assert.equal(c.isStaleHistoryCatalog("", c.CLEAN_CATALOG_CID), false)
   assert.equal(c.installRootFromQml("/Users/ana/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/qml/Library.qml"),
@@ -849,10 +852,10 @@ test("picker lists an Apple Books .epub folder as a book", () => {
 })
 
 test("test runs can move the catalog to a test topic, nothing else", () => {
-  assert.equal(c.topicFor(""), "/parallel-shelf/1/catalog/json")
+  assert.equal(c.topicFor(""), "/parallel-shelf/3/catalog/json")
   assert.equal(c.topicFor("/parallel-shelf-test/mini/catalog/json"), "/parallel-shelf-test/mini/catalog/json")
-  assert.equal(c.topicFor("/other/1/catalog/json"), "/parallel-shelf/1/catalog/json")
-  assert.equal(c.topicFor("/parallel-shelf-test/../catalog/json"), "/parallel-shelf/1/catalog/json")
+  assert.equal(c.topicFor("/other/1/catalog/json"), "/parallel-shelf/3/catalog/json")
+  assert.equal(c.topicFor("/parallel-shelf-test/../catalog/json"), "/parallel-shelf/3/catalog/json")
 })
 
 test("titleFromFilename cleans filenames, drops Gutenberg noise, and Title Cases only all-lowercase", () => {

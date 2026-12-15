@@ -242,7 +242,6 @@ Item {
                     return false
                 }
                 readonly property bool cardLoading: !card.openReady
-                        || card.fetchPending || card.rasterPending
                 readonly property real loadPct: {
                     var lib = bay.library
                     var _rev = lib ? lib.cidProgressRev : 0
@@ -739,7 +738,7 @@ Item {
                         height: 8
                         radius: 3
                         color: "#99071018"
-                        visible: card.fetchPending && !cardSaveBar.visible
+                        visible: !card.openReady && card.fetchPending && !cardSaveBar.visible
 
                         Rectangle {
                             objectName: "cardFetchFill"

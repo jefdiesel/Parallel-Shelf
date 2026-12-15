@@ -2,7 +2,7 @@
 
 A public library in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). People add books and audiobooks; other people can open them.
 
-You need **Logos Basecamp 0.4.1 or newer**. The published packages are **0.2.6** (the app and Parallel Shelf Core).
+You need **Logos Basecamp 0.4.1 or newer**. The published packages are **0.2.7** (the app and Parallel Shelf Core).
 
 There are two shelves:
 
@@ -37,6 +37,10 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 **LEZ.** Books stored as LEZ files open in Parallel Shelf. You do not need the LNS Browser for that.
 
 **Audiobooks.** Basecamp 0.4.1 cannot play audio in the app. Use **Download** and play the file with a player on your computer.
+
+## 0.2.7
+
+Your Shelf is stored in the module data folder (`module_data/parallel_shelf_core`), even before the core plugin reports that path. Restarting no longer binds an empty INI next to LogosBasecamp and no longer blanks Your Shelf when the catalog list is applied. Updating to 0.2.7 does not reset catalogs or empty the shelf.
 
 ## 0.2.6
 

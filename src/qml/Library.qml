@@ -847,11 +847,12 @@ Item {
             return
         saved.epoch = shelfEpoch
         var mine = Catalog.uniqueCid(onlyMine(works))
-        if (!mine.length) {
-            saved.shelf = ""
+        // Catalog cards are not-mine. Do not blank an existing Your Shelf
+        // when works is temporarily catalog-only (Mac restart wipe).
+        if (!mine.length)
             return
-        }
         saved.shelf = Catalog.shelfDocument(mine)
+        try { saved.sync() } catch (e) {}
     }
 
     function forgetOldShelf() {
@@ -1691,8 +1692,13 @@ Item {
                     listed[i].addedAt = at
             }
         }
+        var seed = Catalog.filterWithdrawn(Catalog.merge(
+            onlyMine(Catalog.readCatalog(saved.shelf, true) || []),
+            readKeptList()
+        ), saved.withdrawn)
         var before = works.length
-        works = stampLocals(Catalog.filterWithdrawn(Catalog.merge(works, listed), saved.withdrawn))
+        works = stampLocals(Catalog.filterWithdrawn(
+            Catalog.merge(Catalog.merge(seed, works), listed), saved.withdrawn))
         var names = []
         for (i = 0; i < listed.length; i++) {
             if (listed[i] && listed[i].title)
@@ -1735,20 +1741,49 @@ Item {
         return ""
     }
 
-    function destRoot() {
-        // Core's module_data folder first (same order as parallelShelfWorkDir),
-        // then StandardPaths. Never anything derived from the QML file's
-        // location (Catalog.installRootFromQml is not used as a writable
-        // fallback).
+    // AppData/module_data/parallel_shelf_core even before FileBytes.coreDataDir
+    // exists. Settings { location } runs destRoot() at startup; holdRoot /
+    // AppDataLocation is LogosBasecamp, which made a second empty INI at
+    // LogosBasecamp/parallel-shelf/ and hid the real shelf.
+    function moduleDataShelfDir() {
         if (files && files.coreDataDir) {
             var coreRoot = String(files.coreDataDir).replace(/\/+$/, "")
             if (coreRoot && coreRoot.charAt(0) === "/" && !Catalog.isGlobalTmp(coreRoot)
                     && !isForbiddenWritePath(coreRoot))
                 return coreRoot
         }
+        if (ignoreStandardPaths) return ""
+        var app = ""
+        try { app = tryLocation(StandardPaths.AppDataLocation) } catch (e) {}
+        if (!app) {
+            try { app = tryLocation(StandardPaths.AppLocalDataLocation) } catch (e2) {}
+        }
+        if (!app) {
+            try { app = tryLocation(StandardPaths.GenericDataLocation) } catch (e3) {}
+        }
+        app = Catalog.pathOf(app).replace(/\/+$/, "")
+        if (!app || app.charAt(0) !== "/" || Catalog.isGlobalTmp(app)
+                || isForbiddenWritePath(app))
+            return ""
+        if (app.indexOf("/module_data/parallel_shelf_core") >= 0)
+            return app
+        var dir = app + "/module_data/parallel_shelf_core"
+        if (isForbiddenWritePath(dir) || Catalog.isGlobalTmp(dir))
+            return ""
+        return dir
+    }
+
+    function destRoot() {
+        // Core's module_data folder first (same order as parallelShelfWorkDir),
+        // even before FileBytes exists. Never the AppData sibling
+        // LogosBasecamp/parallel-shelf/. Never anything derived from the QML
+        // file's location (Catalog.installRootFromQml is not a writable fallback).
+        var data = moduleDataShelfDir()
+        if (data) return data
         if (files && typeof files.holdRoot === "function") {
             var heldFirst = files.holdRoot() || ""
             if (heldFirst && heldFirst.charAt(0) === "/" && !Catalog.isGlobalTmp(heldFirst)
+                    && heldFirst.indexOf("/module_data/parallel_shelf_core") >= 0
                     && !isForbiddenWritePath(heldFirst))
                 return heldFirst
         }
@@ -1764,10 +1799,15 @@ Item {
             try { keys.push(StandardPaths.DocumentsLocation) } catch (e) {}
             try { keys.push(StandardPaths.DesktopLocation) } catch (e) {}
             try { keys.push(StandardPaths.HomeLocation) } catch (e) {}
-            var i, root
+            var i, root, nested
             for (i = 0; i < keys.length; i++) {
                 root = tryLocation(keys[i])
-                if (root) return root
+                if (!root) continue
+                if (root.indexOf("/module_data/parallel_shelf_core") >= 0)
+                    return root
+                nested = root + "/module_data/parallel_shelf_core"
+                if (!Catalog.isGlobalTmp(nested) && !isForbiddenWritePath(nested))
+                    return nested
             }
         }
         return ""
@@ -5133,5 +5173,10 @@ Item {
                 }
             }, Math.max(200, lib.stopRemoveTimeoutMs))
         })
+    }
+
+    Component.onCompleted: {
+        pinSettingsToDataFolder()
+        restoreShelf()
     }
 }

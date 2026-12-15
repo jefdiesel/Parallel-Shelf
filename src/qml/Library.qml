@@ -246,6 +246,8 @@ Item {
     Settings {
         id: saved
         category: "parallel_shelf_v1"
+        // Qt 6.5 sandbox Settings has location (QUrl), not fileName.
+        location: settingsLocationUrl()
         property string catalog: ""
         property string shelf: ""
         property string locals: ""
@@ -829,7 +831,8 @@ Item {
         storageState = "running"
         restoreShelf()
         readvertiseLocalCids()
-        if (saved.catalog && readDownloaded().indexOf(saved.catalog) >= 0)
+        if (saved.catalog && (readDownloaded().indexOf(saved.catalog) >= 0
+                || Catalog.cleanText(saved.catalog, 200) === Catalog.CLEAN_CATALOG_CID))
             wantCatalog(saved.catalog)
         next()
     }
@@ -839,6 +842,9 @@ Item {
 
     function persistShelf() {
         if (freezePersist) return
+        pinSettingsToDataFolder()
+        if (!isSettingsTestOrg() && !settingsIniPath(destRoot()))
+            return
         saved.epoch = shelfEpoch
         var mine = Catalog.uniqueCid(onlyMine(works))
         if (!mine.length) {
@@ -1112,7 +1118,10 @@ Item {
     }
 
     function restoreShelf() {
+        pinSettingsToDataFolder()
         forgetOldShelf()
+        if (!Catalog.cleanText(saved.catalog, 200))
+            saved.catalog = Catalog.CLEAN_CATALOG_CID
         var keptList = Catalog.filterWithdrawn(readKeptList(), saved.withdrawn)
         if (works.length) {
             var owned = 0
@@ -1496,9 +1505,11 @@ Item {
         if (changed) queue = kept
     }
 
-    function applyDeliveryBody(body, timestamp) {
+    function applyDeliveryBody(body, timestamp, source) {
         var ann = Catalog.readAnnouncement(body)
         if (!ann) return
+        if (source === "history" && Catalog.isStaleHistoryCatalog(ann.cid, saved.catalog))
+            return
         if (ann.works && ann.works.length) {
             if (ann.cid) {
                 rememberFetchedCatalog(ann.cid)
@@ -1525,7 +1536,7 @@ Item {
             if (seenMessages[hash]) return
             rememberSeenMessage(hash)
         }
-        applyDeliveryBody(body, timestamp)
+        applyDeliveryBody(body, timestamp, source)
     }
 
     function readHistory() {
@@ -1553,7 +1564,7 @@ Item {
                     rememberSeenMessage(hash)
                 }
                 var message = messages[i] && messages[i].message ? messages[i].message : messages[i]
-                applyDeliveryBody(message ? message.payload : "", message ? message.timestamp : 0)
+                applyDeliveryBody(message ? message.payload : "", message ? message.timestamp : 0, "history")
             }
         }, 20000)
     }
@@ -1725,10 +1736,22 @@ Item {
     }
 
     function destRoot() {
-        // When StandardPaths gives nothing, use core's module_data folder
-        // (via files.holdRoot() / coreDataDir), never anything derived from
-        // the QML file's location (Catalog.installRootFromQml is not used as
-        // a writable fallback).
+        // Core's module_data folder first (same order as parallelShelfWorkDir),
+        // then StandardPaths. Never anything derived from the QML file's
+        // location (Catalog.installRootFromQml is not used as a writable
+        // fallback).
+        if (files && files.coreDataDir) {
+            var coreRoot = String(files.coreDataDir).replace(/\/+$/, "")
+            if (coreRoot && coreRoot.charAt(0) === "/" && !Catalog.isGlobalTmp(coreRoot)
+                    && !isForbiddenWritePath(coreRoot))
+                return coreRoot
+        }
+        if (files && typeof files.holdRoot === "function") {
+            var heldFirst = files.holdRoot() || ""
+            if (heldFirst && heldFirst.charAt(0) === "/" && !Catalog.isGlobalTmp(heldFirst)
+                    && !isForbiddenWritePath(heldFirst))
+                return heldFirst
+        }
         if (!ignoreStandardPaths) {
             // Muster swarmWorkDir is instance persistence / AppData, not Cache.
             var keys = []
@@ -1747,13 +1770,85 @@ Item {
                 if (root) return root
             }
         }
-        if (files && typeof files.holdRoot === "function") {
-            var held = files.holdRoot() || ""
-            if (held && held.charAt(0) === "/" && !Catalog.isGlobalTmp(held)
-                    && !isForbiddenWritePath(held))
-                return held
-        }
         return ""
+    }
+
+    // QtCore Settings with no location can land an INI next to Library.qml
+    // (QmlSandbox CWD). Basecamp 0.4.1 hashes every file under
+    // plugins/parallel_shelf/, so that write fails the next load. Pin the
+    // file into destRoot / module_data, the same folder dest PDFs use.
+    // Qt 6.5 sandbox Settings has location (QUrl), not fileName.
+    function isSettingsTestOrg() {
+        try {
+            return String(Qt.application.organization || "").indexOf("parallel-shelf-tests") >= 0
+        } catch (e) {
+            return false
+        }
+    }
+
+    function settingsIniPath(root) {
+        root = Catalog.pathOf(root).replace(/\/+$/, "")
+        if (!root || root.charAt(0) !== "/" || Catalog.isGlobalTmp(root)
+                || isForbiddenWritePath(root))
+            return ""
+        var ini = (Catalog.fileNameOf(root) === "parallel-shelf")
+            ? (root + "/parallel_shelf_v1.ini")
+            : (root + "/parallel-shelf/parallel_shelf_v1.ini")
+        if (isForbiddenWritePath(ini))
+            return ""
+        return ini
+    }
+
+    function settingsLocationUrl() {
+        if (isSettingsTestOrg()) return ""
+        var ini = settingsIniPath(destRoot())
+        if (!ini) return ""
+        return encodeURI("file://" + ini)
+    }
+
+    function pinSettingsToDataFolder() {
+        if (isSettingsTestOrg()) return
+        var ini = settingsIniPath(destRoot())
+        if (!ini) return
+        var want = encodeURI("file://" + ini)
+        var already = ""
+        try { already = String(saved.location || "") } catch (e2) { already = "" }
+        if (already === want) return
+        var alreadyPath = Catalog.pathOf(already)
+        if (alreadyPath && alreadyPath.charAt(0) === "/" && !isForbiddenWritePath(alreadyPath)
+                && alreadyPath.indexOf("parallel_shelf_v1.ini") >= 0)
+            return
+        var snap = {
+            catalog: saved.catalog,
+            shelf: saved.shelf,
+            locals: saved.locals,
+            holds: saved.holds,
+            epoch: saved.epoch,
+            downloaded: saved.downloaded,
+            textFontSize: saved.textFontSize,
+            readingPositions: saved.readingPositions,
+            overrides: saved.overrides,
+            withdrawn: saved.withdrawn,
+            kept: saved.kept,
+            topicOverride: saved.topicOverride
+        }
+        if (files && typeof files.ensureDir === "function") {
+            try { files.ensureDir(ini, function () {}) } catch (e3) {}
+        }
+        saved.location = want
+        saved.catalog = snap.catalog
+        saved.shelf = snap.shelf
+        saved.locals = snap.locals
+        saved.holds = snap.holds
+        saved.epoch = snap.epoch
+        saved.downloaded = snap.downloaded
+        saved.textFontSize = snap.textFontSize
+        saved.readingPositions = snap.readingPositions
+        saved.overrides = snap.overrides
+        saved.withdrawn = snap.withdrawn
+        saved.kept = snap.kept
+        saved.topicOverride = snap.topicOverride
+        try { saved.sync() } catch (e4) {}
     }
 
     function destKey(work) {
@@ -1764,7 +1859,8 @@ Item {
     function rememberDest(work, path) {
         var key = destKey(work)
         path = Catalog.pathOf(path)
-        if (!key || !path || path.charAt(0) !== "/") return
+        if (!key || !path || path.charAt(0) !== "/" || Catalog.isGlobalTmp(path)
+                || isForbiddenWritePath(path)) return
         var next = {}
         var k
         for (k in destById) next[k] = destById[k]
@@ -2188,9 +2284,20 @@ Item {
         if (typeof done !== "function") return
         var key = destKey(work)
         if (key && destById[key]) {
-            log("destFor cid=" + (work && work.cid) + " dest=" + destById[key])
-            done(destById[key])
-            return
+            var remembered = destById[key]
+            if (remembered && remembered.charAt(0) === "/" && !Catalog.isGlobalTmp(remembered)
+                    && !isForbiddenWritePath(remembered)) {
+                log("destFor cid=" + (work && work.cid) + " dest=" + remembered)
+                done(remembered)
+                return
+            }
+            var cleared = {}
+            var k
+            for (k in destById) {
+                if (String(k) !== key)
+                    cleared[k] = destById[k]
+            }
+            destById = cleared
         }
         // Ask parallel_shelf_core for a path inside its own app folder instead
         // of building a view-local StandardPaths path under ~/Library.
@@ -3224,7 +3331,8 @@ Item {
             }, 65000)
             return
         }
-        if (!started.path || started.path.charAt(0) !== "/" || Catalog.isGlobalTmp(started.path)) {
+        if (!started.path || started.path.charAt(0) !== "/" || Catalog.isGlobalTmp(started.path)
+                || isForbiddenWritePath(started.path)) {
             openHoldThenFinish(started, "no dest")
             return
         }

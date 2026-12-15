@@ -195,6 +195,13 @@ Item {
             verify(resolved.length > 0 && resolved.charAt(0) === "/", "core data folder is absolute")
             verify(!disk.isForbiddenWritePath(resolved), "core data folder is not forbidden")
             compare(ana.shelf.library.destRoot(), resolved, "destRoot now uses core data folder")
+            var ini = ana.shelf.library.settingsIniPath(resolved)
+            verify(ini.indexOf(resolved + "/") === 0 && ini.indexOf("parallel_shelf_v1.ini") > 0,
+                   "settings INI is under the core data folder: " + ini)
+            verify(!disk.isForbiddenWritePath(ini), "settings INI is outside the view and install folders")
+            compare(ana.shelf.library.settingsIniPath(
+                        "/Users/alice/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf"),
+                    "", "settings INI is refused inside the install folder")
 
             // Sharing and opening a PDF in SandboxImages mode writes nothing to the view folder.
             var proof = dir + "/farewell-to-westphalia-foss-edition.pdf"

@@ -1,11 +1,11 @@
 {
   "name": "parallel_shelf_core",
   "display_name": "Parallel Shelf Core",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "type": "core",
   "interface": "universal",
   "category": "books",
-  "description": "Reads a file Parallel Shelf already listed, in a Logos host process. The view stays ui_qml.",
+  "description": "Opens a book Parallel Shelf already listed, in a Logos host process. The app itself stays QML.",
   "main": "parallel_shelf_core_plugin",
   "icon": "icon.png",
   "include": ["pdftoppm", "pdftotext", "pdfinfo"],

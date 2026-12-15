@@ -1,4 +1,8 @@
 var TOPIC = "/parallel-shelf/1/catalog/json"
+// One-time cleaned public catalog (6 keepers including Farewell, not the
+// 22 test books). New installs fetch this CID. Not an epoch bump, and
+// later catalogs still merge on live announce.
+var CLEAN_CATALOG_CID = "zDvZRwzm9nEbZSUGB9hkYJ3ZVffew3yvjhJpK6o2RqU9m7gzEnYL"
 // Test runs only: a Settings override moves the catalog to a separate topic so
 // test shelves never reach real users. Anything else falls back to TOPIC.
 var TEST_TOPIC_RE = /^\/parallel-shelf-test\/[a-z0-9-]{1,40}\/catalog\/json$/
@@ -237,7 +241,19 @@ function destPath(work, appData) {
     var root = String(appData || "").replace(/\/+$/, "")
     if (!root || root.charAt(0) !== "/" || isGlobalTmp(root))
         return ""
+    if (fileNameOf(root) === "parallel-shelf")
+        return root + "/" + destFileName(work)
     return root + "/parallel-shelf/" + destFileName(work)
+}
+
+function isStaleHistoryCatalog(cid, current) {
+    cid = cleanText(cid, 200)
+    current = cleanText(current, 200)
+    if (!cid) return false
+    if (cid === CLEAN_CATALOG_CID) return false
+    if (current && cid === current) return false
+    if (current === CLEAN_CATALOG_CID) return true
+    return false
 }
 
 // AppData of THIS install, from a QML file URL. Only returns the Basecamp

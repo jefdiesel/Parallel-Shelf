@@ -69,12 +69,19 @@ test("a fetched file name is <id>.<ext> under AppData/parallel-shelf", () => {
   assert.equal(c.localName(night), "b2.mp3")
   assert.equal(c.destPath(night, "/Users/ana/Library/Application Support/app"),
                "/Users/ana/Library/Application Support/app/parallel-shelf/b2.mp3")
+  assert.equal(c.destPath(night, "/Users/ana/Library/Application Support/app/parallel-shelf"),
+               "/Users/ana/Library/Application Support/app/parallel-shelf/b2.mp3")
   assert.equal(c.destPath({ id: "../../etc/passwd", filename: "x.mp3" }, "/data"),
                "/data/parallel-shelf/etcpasswd.mp3")
   assert.equal(c.destPath({ id: "ok", filename: "scan.pdf" }, "/tmp"), "")
   assert.equal(c.destPath({ id: "ok", filename: "scan.pdf" }, "/var/tmp"), "")
   assert.equal(c.destPath({ id: "ok", filename: "scan.pdf" }, "/private/var/tmp"), "")
   assert.equal(c.destPath({ id: "ok", filename: "scan.pdf" }, ""), "")
+  assert.equal(c.CLEAN_CATALOG_CID, "zDvZRwzm9nEbZSUGB9hkYJ3ZVffew3yvjhJpK6o2RqU9m7gzEnYL")
+  assert.equal(c.isStaleHistoryCatalog(c.CLEAN_CATALOG_CID, c.CLEAN_CATALOG_CID), false)
+  assert.equal(c.isStaleHistoryCatalog("zDvZRwzm7QZzVZuAvRKnjdxb1jKHqJME2UUNiLKB6MVrdrQi6kFC", c.CLEAN_CATALOG_CID), true)
+  assert.equal(c.isStaleHistoryCatalog("zDvZRwzm7QZzVZuAvRKnjdxb1jKHqJME2UUNiLKB6MVrdrQi6kFC", "zDvZRwzm7QZzVZuAvRKnjdxb1jKHqJME2UUNiLKB6MVrdrQi6kFC"), false)
+  assert.equal(c.isStaleHistoryCatalog("", c.CLEAN_CATALOG_CID), false)
   assert.equal(c.installRootFromQml("/Users/ana/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/qml/Library.qml"),
                "/Users/ana/Library/Application Support/Logos/LogosBasecamp")
   assert.equal(c.installRootFromQml("/home/bob/.local/share/LogosBasecamp/plugins/parallel_shelf/qml/Main.qml"),
@@ -1205,6 +1212,8 @@ test("installRootFromQml returns empty without /plugins/parallel_shelf and write
   // macOS user dir and app bundle
   assert.equal(c.isForbiddenWritePath("/Users/alice/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/page-0.png", ""), true)
   assert.equal(c.isForbiddenWritePath("/Users/alice/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/qml/page-0.png", ""), true)
+  assert.equal(c.isForbiddenWritePath("/Users/alice/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/qml/parallel_shelf_v1.ini", ""), true)
+  assert.equal(c.isForbiddenWritePath("/Users/unexpectedr/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/qml/parallel-shelf.json", ""), true)
   assert.equal(c.isForbiddenWritePath("/Users/alice/Library/Application Support/Logos/LogosBasecamp/modules/parallel_shelf_core/x.dat", ""), true)
   assert.equal(c.isForbiddenWritePath("/Applications/LogosBasecamp.app/Contents/Resources/plugins/parallel_shelf/page-0.png", ""), true)
 

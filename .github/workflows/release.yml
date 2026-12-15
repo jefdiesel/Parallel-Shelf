@@ -46,9 +46,9 @@ jobs:
       module_path: core
       variants: ${{ inputs.variants || 'darwin-arm64,linux-amd64' }}
       signing_mode: none
-      # macos-latest is macos-26 and failed to acquire. macos-14 is retired.
-      # 0.2.7 Darwin acquired on hosted macos-15.
-      build_runners: '{"darwin-arm64":"macos-15"}'
+      # macos-15 hosted queued without a runner on 0.3.2. Use the xlarge
+      # arm64 pool so Darwin can start. Not macos-15 standard.
+      build_runners: '{"darwin-arm64":"macos-15-xlarge"}'
       skip_if_published: ${{ inputs.force != true && inputs.force != 'true' }}
   release:
     needs: release-core
@@ -57,5 +57,5 @@ jobs:
       module_path: .
       variants: ${{ inputs.variants || 'darwin-arm64,linux-amd64' }}
       signing_mode: none
-      build_runners: '{"darwin-arm64":"macos-15"}'
+      build_runners: '{"darwin-arm64":"macos-15-xlarge"}'
       skip_if_published: ${{ inputs.force != true && inputs.force != 'true' }}

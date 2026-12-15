@@ -1205,6 +1205,8 @@ test("installRootFromQml returns empty without /plugins/parallel_shelf and write
   // macOS user dir and app bundle
   assert.equal(c.isForbiddenWritePath("/Users/alice/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/page-0.png", ""), true)
   assert.equal(c.isForbiddenWritePath("/Users/alice/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/qml/page-0.png", ""), true)
+  assert.equal(c.isForbiddenWritePath("/Users/alice/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/qml/parallel_shelf_v1.ini", ""), true)
+  assert.equal(c.isForbiddenWritePath("/Users/unexpectedr/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/qml/parallel-shelf.json", ""), true)
   assert.equal(c.isForbiddenWritePath("/Users/alice/Library/Application Support/Logos/LogosBasecamp/modules/parallel_shelf_core/x.dat", ""), true)
   assert.equal(c.isForbiddenWritePath("/Applications/LogosBasecamp.app/Contents/Resources/plugins/parallel_shelf/page-0.png", ""), true)
 

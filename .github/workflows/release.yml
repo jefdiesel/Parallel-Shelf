@@ -46,9 +46,10 @@ jobs:
       module_path: core
       variants: ${{ inputs.variants || 'darwin-arm64,linux-amd64' }}
       signing_mode: none
-      # macos-15 hosted queued without a runner on 0.3.2. Use the xlarge
-      # arm64 pool so Darwin can start. Not macos-15 standard.
-      build_runners: '{"darwin-arm64":"macos-15-xlarge"}'
+      # macos-15 hosted queued; macos-15-xlarge is not available on this
+      # account (job failed with no runner). macos-latest is the pool
+      # that can start Darwin now.
+      build_runners: '{"darwin-arm64":"macos-latest"}'
       skip_if_published: ${{ inputs.force != true && inputs.force != 'true' }}
   release:
     needs: release-core
@@ -57,5 +58,5 @@ jobs:
       module_path: .
       variants: ${{ inputs.variants || 'darwin-arm64,linux-amd64' }}
       signing_mode: none
-      build_runners: '{"darwin-arm64":"macos-15-xlarge"}'
+      build_runners: '{"darwin-arm64":"macos-latest"}'
       skip_if_published: ${{ inputs.force != true && inputs.force != 'true' }}

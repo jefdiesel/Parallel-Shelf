@@ -437,6 +437,10 @@ test("release publishes core as its own module_path, then the view", () => {
 test("one logos-repo.json index lists every package this repo releases", () => {
   assert.equal(repo.schemaVersion, 1)
   assert.match(repo.indexUrl, /\/releases\/download\/index\/index\.json$/)
+  assert.match(repo.description, /Logos Basecamp/)
+  assert.match(repo.description, /Your Shelf/)
+  assert.match(view.description, /Your Shelf/)
+  assert.match(core.description, /host process/)
 })
 
 test("inbox hand-off wires core methods, 5s polling, and Sent from LNS Browser status", () => {

@@ -4,7 +4,7 @@
   "version": "0.2.6",
   "type": "ui_qml",
   "category": "books",
-  "description": "A public library. Anyone can put a book or audiobook on the shelf. Logos Storage keeps the files, Logos Delivery shares the catalog.",
+  "description": "A public library in Logos Basecamp. Your Shelf is books you add; Parallel Shelf is books other people share.",
   "view": "qml/Main.qml",
   "icon": "src/icons/parallel-shelf.png",
   "dependencies": ["delivery_module", "storage_module", "parallel_shelf_core"],

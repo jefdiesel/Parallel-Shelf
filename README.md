@@ -1,35 +1,51 @@
 # Parallel Shelf
 
-A public library that runs in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). Anyone can add books and audiobooks.
+A public library in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). People add books and audiobooks; other people can open them.
 
-It starts empty. There are no sample books in the app or in this repository. The published packages are **0.2.6** (view and core) and require **Logos Basecamp 0.4.1 or newer**. Settings epoch stays `parallel_shelf_v1` / `1.0.0` so existing shelves are not wiped. Files live on Logos Storage (readers re-share files they download so books stay available across machines). Logos Delivery shares the catalog. Parallel Shelf reads LEZ files itself; the LNS Browser is no longer needed.
+You need **Logos Basecamp 0.4.1 or newer**. The published packages are **0.2.6** (the app and Parallel Shelf Core).
 
-The room has two shelves:
+There are two shelves:
 
-- **Your Shelf** (left): books you added on this install
-- **Parallel Shelf** (right): books other people added
+- **Your Shelf** (left) — books you added on this computer
+- **Parallel Shelf** (right) — books other people added
 
-## Add it in Logos Basecamp
+## Install
 
-1. Open Basecamp (0.4.1 or newer). Go to **Settings → Repositories**.
-2. Add this link:
+1. Open Basecamp. Go to **Settings → Repositories**.
+2. Add this catalog:
 
    ```
    https://raw.githubusercontent.com/uNexpectedR/Parallel-Shelf/main/logos-repo.json
    ```
 
-3. Leave the built-in repository on, so Logos Storage and Logos Delivery can install.
-4. In the package manager, install **Parallel Shelf**. Accept the packages it depends on.
-5. Open it from your apps. Restart Basecamp if it is not there yet.
+3. Leave the built-in Logos repository on. Storage and Delivery have to be installed for the shelf to work.
+4. In Package Manager, install **Parallel Shelf**. Accept **Parallel Shelf Core** and the other packages it asks for.
+5. Open it from your apps. Restart Basecamp if it does not appear yet.
 
-On a Mac you need Apple Silicon (M1 or newer) and the Basecamp `.dmg`. On Linux (Intel/AMD) use the `.AppImage`. There is no Intel Mac build.
+Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.AppImage`. There is no Intel Mac build.
 
-## Using it
+## Use
 
-Click **Add to the shelf**, give a title and an author, **Choose file**, then **Share**. Only add work you have the right to share. Once it is on the shelf you cannot take it back.
+**Add / Share.** Click **Add to the shelf**, type a title and an author, choose a file, then **Share**. Only add work you have the right to share. It appears on Your Shelf. Other people see it on Parallel Shelf.
 
-Click a book to read it. **Download** is under the card.
+**Open.** Click a book to read it.
 
-**Audiobooks:** In-app audio playback is not available in Basecamp 0.4.1 (`QtMultimedia` is blocked by the QML sandbox). Audiobook cards offer **Download** instead so you can save the file and play it with your system player.
+**Download.** Use **Download** on the card to save a copy to `Downloads/Parallel Shelf/`.
+
+**Stop sharing.** Stops offering your file. Copies people already downloaded stay with them.
+
+**LEZ.** Books stored as LEZ files open in Parallel Shelf. You do not need the LNS Browser for that.
+
+**Audiobooks.** Basecamp 0.4.1 cannot play audio in the app. Use **Download** and play the file with a player on your computer.
+
+## 0.2.6
+
+Add and Stop sharing used to write a small settings file (`parallel_shelf_v1.ini`) next to the installed app. Basecamp then treated the install as damaged and refused to load it (“files were modified or damaged since it was installed”).
+
+0.2.6 writes that catalog INI in the module data folder instead, not in the install folder. Add and Stop sharing no longer lock the app. Updating to 0.2.6 does not reset your books.
+
+New installs see the public catalog after cleanup: the books people meant to keep (including *Farewell to Westphalia*), not the 22 test copies from development. Farewell stays shared.
+
+## License
 
 [Apache 2.0](LICENSE).

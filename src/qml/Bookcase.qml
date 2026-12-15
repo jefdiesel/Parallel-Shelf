@@ -243,6 +243,20 @@ Item {
                 }
                 readonly property bool cardLoading: !card.openReady
                         || card.fetchPending || card.rasterPending
+                readonly property real loadPct: {
+                    var lib = bay.library
+                    var _rev = lib ? lib.cidProgressRev : 0
+                    if (!lib || typeof lib.cidPct !== "function" || !card.fetchPending)
+                        return 0
+                    var book = lib.cidPct(card.cardCid)
+                    if (book > 0)
+                        return book
+                    var open = lib.openingWork
+                    if (open && String(open.cid || "") === card.cardCid
+                            && lib.fetchProgress > 0)
+                        return lib.fetchProgress
+                    return 0
+                }
 
                 Rectangle {
                     id: sitShadow
@@ -676,7 +690,7 @@ Item {
                         anchors.horizontalCenter: cover.horizontalCenter
                         anchors.verticalCenter: cover.verticalCenter
                         z: 5
-                        visible: card.cardLoading
+                        visible: card.cardLoading && card.loadPct < 0.04
                         rotation: 0
 
                         NumberAnimation on rotation {
@@ -713,6 +727,49 @@ Item {
                     }
 
                     Rectangle {
+                        id: cardFetchBar
+                        objectName: "cardFetchBar"
+                        z: 4
+                        anchors.left: cover.left
+                        anchors.right: cover.right
+                        anchors.bottom: cover.bottom
+                        anchors.bottomMargin: 8
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        height: 8
+                        radius: 3
+                        color: "#99071018"
+                        visible: card.fetchPending && !cardSaveBar.visible
+
+                        Rectangle {
+                            objectName: "cardFetchFill"
+                            width: parent.width * Math.max(0.03, Math.min(1, card.loadPct))
+                            height: parent.height
+                            radius: 3
+                            color: "#7ec8c4"
+                            Behavior on width {
+                                NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                            }
+                        }
+
+                        Text {
+                            objectName: "cardFetchPct"
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.top
+                            anchors.bottomMargin: 3
+                            visible: card.loadPct > 0
+                            text: Math.round(Math.max(0, Math.min(1, card.loadPct)) * 100) + "%"
+                            textFormat: Text.PlainText
+                            color: "#ffffff"
+                            style: Text.Outline
+                            styleColor: "#000000"
+                            font.pixelSize: 11
+                            font.family: "Avenir Next"
+                            font.weight: Font.DemiBold
+                        }
+                    }
+
+                    Rectangle {
                         id: cardSaveBar
                         objectName: "cardSaveBar"
                         z: 2
@@ -742,47 +799,60 @@ Item {
                     }
                 }
 
-                Column {
+                Rectangle {
                     id: hoverLabel
                     objectName: "cardHoverLabel"
                     visible: hover.containsMouse
-                    z: 8
-                    anchors.horizontalCenter: face.horizontalCenter
-                    anchors.bottom: face.top
-                    anchors.bottomMargin: 4
-                    width: Math.min(face.width, card.width - 8)
-                    spacing: 1
+                    z: 12
+                    anchors.left: face.left
+                    anchors.right: face.right
+                    anchors.top: face.top
+                    height: hoverCol.height + 12
+                    color: "#f2071018"
+                    radius: 2
 
-                    Text {
-                        objectName: "cardHoverTitle"
-                        width: parent.width
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.NoWrap
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
-                        textFormat: Text.PlainText
-                        color: "#f5fbff"
-                        style: Text.Outline
-                        styleColor: "#071018"
-                        font.pixelSize: 14
-                        font.family: "Avenir Next"
-                        text: card.modelData ? (card.modelData.title || "") : ""
-                    }
+                    Column {
+                        id: hoverCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.leftMargin: 6
+                        anchors.rightMargin: 6
+                        anchors.topMargin: 6
+                        spacing: 2
 
-                    Text {
-                        objectName: "cardHoverAuthor"
-                        width: parent.width
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.NoWrap
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
-                        textFormat: Text.PlainText
-                        color: "#f5fbff"
-                        style: Text.Outline
-                        styleColor: "#071018"
-                        font.pixelSize: 14
-                        font.family: "Avenir Next"
-                        text: card.modelData ? (card.modelData.author || "") : ""
+                        Text {
+                            objectName: "cardHoverTitle"
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.NoWrap
+                            elide: Text.ElideRight
+                            maximumLineCount: 1
+                            textFormat: Text.PlainText
+                            color: "#ffffff"
+                            style: Text.Outline
+                            styleColor: "#000000"
+                            font.pixelSize: 14
+                            font.family: "Avenir Next"
+                            font.weight: Font.DemiBold
+                            text: card.modelData ? (card.modelData.title || "") : ""
+                        }
+
+                        Text {
+                            objectName: "cardHoverAuthor"
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.NoWrap
+                            elide: Text.ElideRight
+                            maximumLineCount: 1
+                            textFormat: Text.PlainText
+                            color: "#ffffff"
+                            style: Text.Outline
+                            styleColor: "#000000"
+                            font.pixelSize: 14
+                            font.family: "Avenir Next"
+                            text: card.modelData ? (card.modelData.author || "") : ""
+                        }
                     }
                 }
 

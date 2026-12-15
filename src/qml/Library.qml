@@ -172,6 +172,8 @@ Item {
     property int fetchStallMs: 90000
     property var activeDestFetches: ({})
     property var coverFetches: ({})
+    property var cidProgress: ({})
+    property int cidProgressRev: 0
     property string coverSession: ""
     property var coverUploadDone: null
     property var pendingCoverUpload: null
@@ -212,6 +214,7 @@ Item {
     property var sharePullFinish: null
     property var byCid: ({})
     property var destById: ({})
+    property var destClaim: ({})
     property int downloadedRev: 0
     readonly property string shelfEpoch: "0.3.0"
     property var openingWork: null
@@ -888,24 +891,109 @@ Item {
         return Catalog.isKeptCid(saved.kept, work.cid)
     }
 
-    function isOpenReady(work) {
-        if (!work || !work.cid)
-            return false
-        if (isMine(work) || isKept(work))
-            return true
-        var cid = Catalog.cleanText(work.cid, 200)
-        if (!cid)
-            return false
-        var list = readDownloaded()
-        var i
-        for (i = 0; i < list.length; i++) {
-            if (Catalog.cleanText(list[i], 200) === cid)
-                return true
-        }
+    function destReadyBytes(work) {
+        var ext = Catalog.extensionOf(work && work.filename)
+        if (Catalog.isEpub(work && work.filename))
+            return 22
+        if (ext === "pdf")
+            return 1000
+        return 24
+    }
+
+    function liveDestPath(work) {
+        var root = destRoot()
+        var id = Catalog.safeId(work && work.id)
+        var ext = Catalog.extensionOf(work && work.filename) || "pdf"
+        if (!root || !id)
+            return ""
+        var dir = Catalog.fileNameOf(root) === "parallel-shelf"
+            ? root : (root + "/parallel-shelf")
+        return dir + "/parallel-shelf-" + id + "." + ext
+    }
+
+    function destKnownPath(work) {
         var key = destKey(work)
+        var cid = Catalog.cleanText(work && work.cid, 200)
         if (key && destById[key])
+            return destById[key]
+        if (cid && destById[cid])
+            return destById[cid]
+        return liveDestPath(work) || Catalog.destPath(work, destRoot())
+    }
+
+    function destLooksReady(work) {
+        var path = destKnownPath(work)
+        if (!path || path.charAt(0) !== "/")
+            return false
+        if (!files || typeof files.fileSize !== "function")
+            return !!(destById[destKey(work)] || destById[Catalog.cleanText(work && work.cid, 200)])
+        var n = Number(files.fileSize(path)) || 0
+        return n >= destReadyBytes(work)
+    }
+
+    function isOpenReady(work) {
+        if (isOpenReadyQuiet(work))
             return true
+        claimDestFromDisk(work)
         return false
+    }
+
+    function cidPct(cid) {
+        cid = Catalog.cleanText(cid, 200)
+        if (!cid || !cidProgress[cid])
+            return 0
+        var pct = Number(cidProgress[cid].pct) || 0
+        if (pct < 0)
+            return 0
+        if (pct > 1)
+            return 1
+        return pct
+    }
+
+    function setCidProgress(cid, got, want) {
+        cid = Catalog.cleanText(cid, 200)
+        if (!cid)
+            return
+        got = Math.max(0, Number(got) || 0)
+        want = Math.max(0, Number(want) || 0)
+        var pct = 0
+        if (want > 0)
+            pct = Math.min(1, got / want)
+        else if (got > 0)
+            pct = Math.min(0.9, got / (got + Catalog.BLOCK))
+        var prev = cidProgress[cid]
+        if (prev && Number(prev.got) === got && Number(prev.want) === want
+                && Math.abs(Number(prev.pct) - pct) < 0.001)
+            return
+        var next = {}
+        var k
+        for (k in cidProgress)
+            next[k] = cidProgress[k]
+        next[cid] = { got: got, want: want, pct: pct }
+        cidProgress = next
+        cidProgressRev++
+    }
+
+    function clearCidProgress(cid) {
+        cid = Catalog.cleanText(cid, 200)
+        if (!cid || !cidProgress[cid])
+            return
+        var next = {}
+        var k
+        for (k in cidProgress) {
+            if (k !== cid)
+                next[k] = cidProgress[k]
+        }
+        cidProgress = next
+        cidProgressRev++
+    }
+
+    function noteJobProgress() {
+        if (!job || !job.cid)
+            return
+        var got = Math.max(jobSeen, jobBytes.length, jobProgressBytes, jobDiskBytes)
+        var want = jobWant || (job.work && job.work.size > 0 ? job.work.size : 0)
+        setCidProgress(job.cid, got, want)
     }
 
     function keepWork(work, localPath, rawBytes) {
@@ -944,7 +1032,6 @@ Item {
         var shownWork = displayWork(work) || work
         var title = shownWork && shownWork.title ? String(shownWork.title) : ""
         var oldHold = cardHold(work)
-        var oldDest = destPath(work)
 
         dropCachedBytes(cid)
         var k
@@ -954,20 +1041,13 @@ Item {
         var nextByCid = {}
         for (k in byCid) if (String(k) !== cid) nextByCid[k] = byCid[k]
         byCid = nextByCid
-        var nextDest = {}
-        var workDestKey = destKey(work)
-        for (k in destById) {
-            if (String(k) !== cid && String(k) !== workDestKey)
-                nextDest[k] = destById[k]
-        }
-        destById = nextDest
+        // Dest stays on disk for Parallel Shelf. Do not drop destById,
+        // downloaded, or dest size — spinner is dest-missing only.
         clearRetryWork(cid)
         forgetHoldSetting(cid)
-        forgetDownloaded(cid)
-        if (files && typeof files.forgetSize === "function") {
-            if (oldHold) files.forgetSize(oldHold)
-            if (oldDest) files.forgetSize(oldDest)
-        }
+        if (files && typeof files.forgetSize === "function" && oldHold)
+            files.forgetSize(oldHold)
+        claimDestFromDisk(work)
         saved.kept = Catalog.removeKept(saved.kept, cid)
         keptRev++
 
@@ -1317,6 +1397,9 @@ Item {
                 if (p.chunk) sharePullBytes += Catalog.b64decode(p.chunk)
                 return
             }
+            var sid = Catalog.cleanText(p.sessionId, 200)
+            if (sid && coverFetches[sid])
+                return
             jobProgress(p)
         } else if (event === "storageDownloadDone") {
             if (sharePullCid && p.sessionId === sharePullCid) {
@@ -1943,7 +2026,52 @@ Item {
         var k
         for (k in destById) next[k] = destById[k]
         next[key] = path
+        var cid = Catalog.cleanText(work.cid, 200)
+        if (cid && cid !== key)
+            next[cid] = path
         destById = next
+    }
+
+    function claimDestFromDisk(work) {
+        var cid = Catalog.cleanText(work && work.cid, 200)
+        if (!cid || destClaim[cid] || isOpenReadyQuiet(work))
+            return
+        var path = destKnownPath(work)
+        if (!path || path.charAt(0) !== "/" || !files || typeof files.probe !== "function")
+            return
+        var nextClaim = {}
+        var k
+        for (k in destClaim) nextClaim[k] = destClaim[k]
+        nextClaim[cid] = 1
+        destClaim = nextClaim
+        files.probe(path, function (n) {
+            if ((Number(n) || 0) < destReadyBytes(work))
+                return
+            rememberDest(work, path)
+            rememberDownloaded(cid)
+        })
+    }
+
+    function isOpenReadyQuiet(work) {
+        if (!work || !work.cid)
+            return false
+        if (isMine(work) || isKept(work))
+            return true
+        var cid = Catalog.cleanText(work.cid, 200)
+        if (!cid)
+            return false
+        var list = readDownloaded()
+        var i
+        for (i = 0; i < list.length; i++) {
+            if (Catalog.cleanText(list[i], 200) === cid)
+                return true
+        }
+        var key = destKey(work)
+        if (key && destById[key])
+            return true
+        if (destById[cid])
+            return true
+        return destLooksReady(work)
     }
 
     function destPath(work) {
@@ -2470,6 +2598,7 @@ Item {
         jobPoll.stop()
         jobGrace.stop()
         chainFallbackWatch.stop()
+        var droppedCid = job ? job.cid : ""
         job = null
         jobBytes = ""
         jobWant = 0
@@ -2477,6 +2606,8 @@ Item {
         jobDiskBytes = 0
         jobPollInFlight = false
         jobProgressBytes = 0
+        if (droppedCid)
+            clearCidProgress(droppedCid)
     }
 
     function retrieveFromStorage(work) {
@@ -3358,6 +3489,8 @@ Item {
         jobDiskBytes = 0
         jobPollInFlight = false
         jobProgressBytes = 0
+        if (started.cid)
+            setCidProgress(started.cid, 0, jobWant)
         if (started.wantOpen || started.kind === "file" || started.kind === "text")
             fetchProgress = 0
         started.asked = false
@@ -3594,6 +3727,7 @@ Item {
         }
         if (p.manifest && p.manifest.datasetSize > 0)
             jobWant = p.manifest.datasetSize
+        noteJobProgress()
         startDownload(job)
     }
 
@@ -3626,6 +3760,7 @@ Item {
                 if (started.wantOpen || started.kind === "file" || started.kind === "text")
                     fetchProgress = Math.max(fetchProgress, ratio)
             }
+            noteJobProgress()
             if (want <= 0 && n > 0 && !started.pulled) {
                 pullPieces(started)
                 return
@@ -3697,6 +3832,7 @@ Item {
             if (jobProgressBytes > jobSeen) jobSeen = jobProgressBytes
             if (p.total > jobWant) jobWant = p.total
         }
+        noteJobProgress()
         if (!job) return
         if (size > job.limit)
             finishJob(false, "It is larger than Parallel Shelf will open.")
@@ -3719,6 +3855,7 @@ Item {
             }
             if (size > 0) jobWant = size
             started.pulledDone = true
+            noteJobProgress()
             if (fetchedEnough()) finishJob(true, "")
             else if (started.path && jobDiskBytes > 0 && (jobWant <= 0 || jobDiskBytes >= jobWant))
                 pollJob()
@@ -3875,6 +4012,12 @@ Item {
         }
         var done = job
         var bytes = jobBytes
+        if (done.cid) {
+            if (ok)
+                setCidProgress(done.cid, 1, 1)
+            else
+                clearCidProgress(done.cid)
+        }
         job = null
         jobBytes = ""
         jobWant = 0
@@ -5341,17 +5484,11 @@ Item {
             var nextByCid = {}
             for (k in byCid) if (String(k) !== cid) nextByCid[k] = byCid[k]
             byCid = nextByCid
-            var nextDest = {}
-            var workDestKey = destKey(work)
-            for (k in destById) {
-                if (String(k) !== cid && String(k) !== workDestKey)
-                    nextDest[k] = destById[k]
-            }
-            destById = nextDest
+            // Dest file stays. Parallel Shelf must not spin if dest is on disk.
             clearRetryWork(cid)
             forgetHoldSetting(cid)
-            forgetDownloaded(cid)
             forgetReadingPosition(cid)
+            claimDestFromDisk(work)
 
             var kept = []
             var i

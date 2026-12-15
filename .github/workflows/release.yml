@@ -27,6 +27,10 @@ on:
           - linux-amd64
           - linux-amd64,linux-arm64
           - linux-arm64
+      force:
+        description: Rebuild even if this version is already published
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: [metadata.json, core/metadata.json]
@@ -42,6 +46,10 @@ jobs:
       module_path: core
       variants: ${{ inputs.variants || 'darwin-arm64,linux-amd64' }}
       signing_mode: none
+      # macos-latest failed to acquire a hosted runner ("not acquired
+      # even after multiple attempts"). macos-14 is explicit.
+      build_runners: '{"darwin-arm64":"macos-14"}'
+      skip_if_published: ${{ inputs.force != true && inputs.force != 'true' }}
   release:
     needs: release-core
     uses: logos-co/logos-modules-release-action/.github/workflows/release.yml@bbdc52871dc4305c8007923e1b08738ad2dd6b50
@@ -49,3 +57,5 @@ jobs:
       module_path: .
       variants: ${{ inputs.variants || 'darwin-arm64,linux-amd64' }}
       signing_mode: none
+      build_runners: '{"darwin-arm64":"macos-14"}'
+      skip_if_published: ${{ inputs.force != true && inputs.force != 'true' }}

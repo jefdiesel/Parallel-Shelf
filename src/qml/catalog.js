@@ -1,7 +1,7 @@
-var TOPIC = "/parallel-shelf/1/catalog/json"
-// One-time cleaned public catalog (6 keepers including Farewell, not the
-// 22 test books). New installs fetch this CID. Not an epoch bump, and
-// later catalogs still merge on live announce.
+var TOPIC = "/parallel-shelf/3/catalog/json"
+// 0.2.x cleaned catalog (6 keepers including Farewell). 0.3.0 starts
+// empty: do not seed or merge this CID. New Delivery topic so 0.2.x
+// announcements never arrive.
 var CLEAN_CATALOG_CID = "zDvZRwzm9nEbZSUGB9hkYJ3ZVffew3yvjhJpK6o2RqU9m7gzEnYL"
 // Test runs only: a Settings override moves the catalog to a separate topic so
 // test shelves never reach real users. Anything else falls back to TOPIC.
@@ -248,12 +248,10 @@ function destPath(work, appData) {
 
 function isStaleHistoryCatalog(cid, current) {
     cid = cleanText(cid, 200)
-    current = cleanText(current, 200)
     if (!cid) return false
-    if (cid === CLEAN_CATALOG_CID) return false
-    if (current && cid === current) return false
-    if (current === CLEAN_CATALOG_CID) return true
-    return false
+    // 0.2.x keepers only. An empty launch catalog must not freeze later
+    // 0.3.0 Share announcements out of Delivery history.
+    return cid === CLEAN_CATALOG_CID
 }
 
 // AppData of THIS install, from a QML file URL. Only returns the Basecamp

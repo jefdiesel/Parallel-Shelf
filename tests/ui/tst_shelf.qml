@@ -915,7 +915,7 @@ Item {
             has(ana, 2)
             compare(ana.shelf.shownMine.length, 0)
             compare(ana.shelf.shownOthers.length, 2)
-            compare(ana.shelf.library.savedEpoch, "1.0.0")
+            compare(ana.shelf.library.savedEpoch, "0.3.0")
             compare(ana.shelf.library.savedShelf, "")
             compare(ana.shelf.library.deliveryState, "running")
         }

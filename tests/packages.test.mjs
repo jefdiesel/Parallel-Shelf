@@ -26,7 +26,7 @@ test("core is its own type:core package at the same version as the view", () => 
   assert.equal(core.interface, "universal")
   assert.equal(core.main, "parallel_shelf_core_plugin")
   assert.equal(core.version, view.version)
-  assert.equal(view.version, "0.3.2")
+  assert.equal(view.version, "0.3.3")
 })
 
 test("the view still calls logos.callModuleAsync on parallel_shelf_core", () => {
@@ -448,6 +448,9 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   assert.match(main, /function requestCatalogCover/)
   assert.match(main, /function othersSyncing/)
   assert.match(bookcase, /objectName: "cardLoadCircle"/)
+  assert.match(bookcase, /readonly property bool cardLoading: !card.openReady/)
+  assert.doesNotMatch(bookcase, /cardLoading: !card.openReady\s+\|\| card.fetchPending \|\| card.rasterPending/)
+  assert.match(bookcase, /visible: !card.openReady && card.fetchPending && !cardSaveBar.visible/)
   assert.match(bookcase, /objectName: "shelfLoadCircle"/)
   assert.match(bookcase, /objectName: "cardHoverLabel"/)
   assert.match(bookcase, /objectName: "cardHoverTitle"/)
@@ -491,6 +494,8 @@ test("release publishes core as its own module_path, then the view", () => {
   assert.match(release, /needs: release-core/)
   assert.match(release, /paths: \[metadata\.json, core\/metadata\.json\]/)
   assert.match(release, /macos-latest/)
+  assert.match(release, /build_runners: '\{\"darwin-arm64\":\"macos-latest\"\}'/)
+  assert.doesNotMatch(release, /"darwin-arm64":"macos-15"/)
   assert.match(release, /skip_if_published/)
 })
 

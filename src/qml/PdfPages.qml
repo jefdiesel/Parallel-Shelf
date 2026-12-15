@@ -23,6 +23,10 @@ Item {
     property real pageHeight: height
     property alias paintedWidth: pageImage.paintedWidth
     property alias paintedHeight: pageImage.paintedHeight
+    readonly property bool pageRastering: pageCount > 0
+            && pageImage.status !== Image.Ready
+            && !view.loadExhausted
+            && String(view.failText).indexOf("Could not draw") !== 0
 
     signal pageReady()
 
@@ -51,6 +55,7 @@ Item {
         Text {
             objectName: "pdfFallbackText"
             anchors.centerIn: parent
+            anchors.verticalCenterOffset: view.pageRastering ? 28 : 0
             color: "#5c5346"
             font.pixelSize: 14
             text: view.failText.indexOf("Could not draw") === 0
@@ -58,6 +63,50 @@ Item {
                   : (view.loadExhausted
                      ? "Could not draw this page."
                      : ("Rendering page " + (view.page + 1) + "…"))
+        }
+
+        Item {
+            id: pageLoad
+            objectName: "pageLoadCircle"
+            width: 32
+            height: 32
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: -18
+            visible: view.pageRastering
+            rotation: 0
+
+            NumberAnimation on rotation {
+                running: pageLoad.visible
+                from: 0
+                to: 360
+                duration: 900
+                loops: Animation.Infinite
+            }
+
+            Canvas {
+                anchors.fill: parent
+                onPaint: {
+                    var ctx = getContext("2d")
+                    var w = width
+                    var h = height
+                    if (!ctx || w < 4 || h < 4)
+                        return
+                    ctx.reset()
+                    var cx = w / 2
+                    var cy = h / 2
+                    var r = Math.min(w, h) / 2 - 2
+                    ctx.lineWidth = 2.5
+                    ctx.strokeStyle = "#5c5346"
+                    ctx.lineCap = "round"
+                    ctx.beginPath()
+                    ctx.arc(cx, cy, r, -Math.PI / 2, Math.PI)
+                    ctx.stroke()
+                }
+                Component.onCompleted: requestPaint()
+                onWidthChanged: requestPaint()
+                onHeightChanged: requestPaint()
+            }
         }
     }
 

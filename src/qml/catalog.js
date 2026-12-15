@@ -246,6 +246,29 @@ function destPath(work, appData) {
     return root + "/parallel-shelf/" + destFileName(work)
 }
 
+function isPng(bytes) {
+    var s = String(bytes || "")
+    return s.length >= 8
+        && s.charCodeAt(0) === 137
+        && s.charCodeAt(1) === 80
+        && s.charCodeAt(2) === 78
+        && s.charCodeAt(3) === 71
+}
+
+function pngFromDataUrl(dataUrl) {
+    var s = String(dataUrl || "")
+    var prefix = "data:image/png;base64,"
+    if (s.indexOf(prefix) !== 0) return ""
+    var bytes = b64decode(s.substring(prefix.length))
+    return isPng(bytes) ? bytes : ""
+}
+
+function coverDestName(coverCid) {
+    var key = holdName(coverCid)
+    if (!key) return ""
+    return "parallel-shelf-cover-" + key + ".png"
+}
+
 function isStaleHistoryCatalog(cid, current) {
     cid = cleanText(cid, 200)
     if (!cid) return false
@@ -434,6 +457,8 @@ function takeWork(map, order, work, keepSource) {
                 delete existing.kept
             }
         }
+        var inCover = cleanText(work.cover, 200)
+        if (inCover && !existing.cover) existing.cover = inCover
         return
     }
     if (order.length >= WORKS_MAX) return
@@ -459,6 +484,8 @@ function takeWork(map, order, work, keepSource) {
         if (holdPath) item.holdPath = holdPath
         if (work.mine || source || holdPath) item.mine = true
     }
+    var cover = cleanText(work.cover, 200)
+    if (cover) item.cover = cover
     map[id] = item
     map["cid:" + cid] = item
     order.push(id)
@@ -564,6 +591,8 @@ function keepShare(works, shared) {
             if (source) kept.source = source
             var holdPath = safeSource(shared.holdPath) || safeSource(w.holdPath)
             if (holdPath) kept.holdPath = holdPath
+            var cover = cleanText(shared.cover, 200) || cleanText(w.cover, 200)
+            if (cover) kept.cover = cover
             kept.mine = true
             next.push(kept)
             replaced = true
@@ -650,6 +679,8 @@ function catalogDocument(works) {
         if (chain) item.chain = chain
         var name = isValidLnsName(w.name) ? w.name : ""
         if (name) item.name = name
+        var cover = cleanText(w.cover, 200)
+        if (cover) item.cover = cover
         list.push(item)
     }
     var text = JSON.stringify({ kind: "parallel-shelf", version: 1, works: list })
@@ -678,6 +709,8 @@ function shelfDocument(works) {
         if (chain) item.chain = chain
         var name = isValidLnsName(w.name) ? w.name : ""
         if (name) item.name = name
+        var cover = cleanText(w.cover, 200)
+        if (cover) item.cover = cover
         if (w.mine) item.mine = true
         list.push(item)
     }

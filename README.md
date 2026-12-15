@@ -2,7 +2,7 @@
 
 A public library in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). People add books and audiobooks; other people can open them.
 
-You need **Logos Basecamp 0.4.1 or newer**. The published packages are **0.3.0** (the app and Parallel Shelf Core).
+You need **Logos Basecamp 0.4.1 or newer**. The published packages are **0.3.1** (the app and Parallel Shelf Core).
 
 There are two shelves:
 
@@ -37,6 +37,12 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 **LEZ.** Books stored as LEZ files open in Parallel Shelf. You do not need the LNS Browser for that.
 
 **Audiobooks.** Basecamp 0.4.1 cannot play audio in the app. Use **Download** and play the file with a player on your computer.
+
+## 0.3.1
+
+Share puts a small page-1 cover PNG CID on the catalog as `cover`, so Parallel Shelf can show covers without downloading the whole book. Each card keeps a loading circle until the book can Open; the cover can already be visible underneath. Hover shows title then author above the book. Existing 0.3.0 catalog rows have no `cover` until they are Shared again.
+
+The Delivery topic stays `/parallel-shelf/3/catalog/json`. The shelf epoch stays `0.3.0`, so 0.2.x catalogs are still not merged. Your Shelf still lives in the module data folder.
 
 ## 0.3.0
 

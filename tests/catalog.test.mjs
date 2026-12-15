@@ -852,10 +852,37 @@ test("picker lists an Apple Books .epub folder as a book", () => {
 })
 
 test("test runs can move the catalog to a test topic, nothing else", () => {
+  assert.equal(c.TOPIC, "/parallel-shelf/3/catalog/json")
   assert.equal(c.topicFor(""), "/parallel-shelf/3/catalog/json")
   assert.equal(c.topicFor("/parallel-shelf-test/mini/catalog/json"), "/parallel-shelf-test/mini/catalog/json")
   assert.equal(c.topicFor("/other/1/catalog/json"), "/parallel-shelf/3/catalog/json")
   assert.equal(c.topicFor("/parallel-shelf-test/../catalog/json"), "/parallel-shelf/3/catalog/json")
+  assert.equal(c.topicFor("/parallel-shelf/1/catalog/json"), "/parallel-shelf/3/catalog/json")
+})
+
+test("catalog cover CID rides on Share JSON, not the book dest", () => {
+  assert.equal(c.coverDestName("zDvCoverPng"), "parallel-shelf-cover-zDvCoverPng.png")
+  assert.equal(c.coverDestName("zDv/../etc"), "parallel-shelf-cover-zDvetc.png")
+  assert.equal(c.coverDestName(""), "")
+  const withCover = { ...river, cover: "zDvCoverPng" }
+  const published = JSON.parse(c.catalogDocument([withCover]))
+  assert.equal(published.works[0].cover, "zDvCoverPng")
+  assert.equal(published.works[0].cid, "zDvRiver")
+  const bare = JSON.parse(c.catalogDocument([river]))
+  assert.equal(bare.works[0].cover, undefined)
+  const shelf = JSON.parse(c.shelfDocument([{ ...withCover, mine: true }]))
+  assert.equal(shelf.works[0].cover, "zDvCoverPng")
+  const filled = c.merge([river], [{ ...river, cover: "zDvCoverPng" }])
+  assert.equal(filled[0].cover, "zDvCoverPng")
+  const keptFirst = c.merge([{ ...river, cover: "zDvFirst" }], [{ ...river, cover: "zDvLater" }])
+  assert.equal(keptFirst[0].cover, "zDvFirst")
+  const shared = c.keepShare([river], { ...river, cover: "zDvCoverPng", source: "/Users/me/river.txt" })
+  assert.equal(shared[0].cover, "zDvCoverPng")
+  assert.equal(shared[0].source, "/Users/me/river.txt")
+  const png = String.fromCharCode(137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3)
+  const dataUrl = "data:image/png;base64," + Buffer.from(png, "latin1").toString("base64")
+  assert.equal(c.pngFromDataUrl(dataUrl), png)
+  assert.equal(c.pngFromDataUrl("data:image/jpeg;base64,aaaa"), "")
 })
 
 test("titleFromFilename cleans filenames, drops Gutenberg noise, and Title Cases only all-lowercase", () => {

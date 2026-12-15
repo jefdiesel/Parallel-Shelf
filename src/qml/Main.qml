@@ -275,6 +275,83 @@ Item {
         })
     }
 
+    function requestCatalogCover(work, onDone) {
+        var coverCid = Catalog.cleanText(work && work.cover, 200)
+        var api = root.sandboxImagesApi()
+        if (!coverCid || !api || !library || typeof library.fetchCatalogCover !== "function") {
+            if (typeof onDone === "function")
+                onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+            return
+        }
+        var reg = root.ensureSandboxRegistry()
+        var key = "cover:" + coverCid
+        var cached = SandboxImg.lookupCachedSandboxImage(reg, key)
+        if (cached) {
+            root.retainSandboxImageUrl(cached)
+            if (typeof onDone === "function")
+                onDone({ ok: true, source: cached, code: "ok", reason: "" })
+            return
+        }
+        var existing = SandboxImg.safeMapGet(root.sandboxImageInFlight, key)
+        if (existing) {
+            if (typeof onDone === "function")
+                existing.push(onDone)
+            return
+        }
+        var waiters = typeof onDone === "function" ? [onDone] : []
+        SandboxImg.safeMapSet(root.sandboxImageInFlight, key, waiters)
+
+        function deliver(resolved) {
+            var list = SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || waiters
+            SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
+            if (!list.length) return
+            if (resolved && resolved.ok && resolved.source) {
+                var r
+                for (r = 0; r < list.length; r++)
+                    root.retainSandboxImageUrl(resolved.source)
+            }
+            var i
+            for (i = 0; i < list.length; i++) {
+                try {
+                    list[i](resolved)
+                } catch (e) {
+                    if (resolved && resolved.ok && resolved.source)
+                        root.releaseSandboxImageUrl(resolved.source)
+                }
+            }
+        }
+
+        library.fetchCatalogCover(coverCid, function (path) {
+            var liveApi = root.sandboxImagesApi()
+            if (!liveApi || !path) {
+                deliver({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+                return
+            }
+            var hit = SandboxImg.lookupCachedSandboxImage(reg, key)
+            if (hit) {
+                deliver({ ok: true, source: hit, code: "ok", reason: "" })
+                return
+            }
+            if (!disk || typeof disk.readAll !== "function") {
+                deliver({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+                return
+            }
+            disk.readAll(path, 0, function () {}, function (bytes) {
+                if (!Catalog.isPng(bytes)) {
+                    deliver({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+                    return
+                }
+                var dataUrl = "data:image/png;base64," + Catalog.b64encode(bytes)
+                var res = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) {
+                    return liveApi.sourceFor(u)
+                })
+                if (res.ok && res.source)
+                    SandboxImg.registerSandboxImage(reg, key, res.source)
+                deliver(res)
+            })
+        })
+    }
+
     function requestSandboxEpubCover(cid, onDone) {
         cid = Catalog.cleanText(cid, 200)
         var api = root.sandboxImagesApi()
@@ -478,6 +555,7 @@ Item {
             && !!a.edited === !!b.edited
             && String(a.source || "") === String(b.source || "")
             && String(a.holdPath || "") === String(b.holdPath || "")
+            && String(a.cover || "") === String(b.cover || "")
     }
 
     function sameWorkList(a, b) {
@@ -620,6 +698,27 @@ Item {
         if (library.deliveryState === "starting") return "Looking for books from others…"
         if (library.deliveryState === "down") return "Logos Delivery is not running, so books from others cannot load."
         return "No books from others yet."
+    }
+
+    function othersSyncing() {
+        if (!library)
+            return false
+        if (library.deliveryState === "starting")
+            return true
+        if (library.deliveryState === "down")
+            return false
+        var j = library.job
+        if (j && j.kind === "catalog")
+            return true
+        var q = library.queue
+        if (!q || !q.length)
+            return false
+        var i
+        for (i = 0; i < q.length; i++) {
+            if (q[i] && q[i].kind === "catalog")
+                return true
+        }
+        return false
     }
 
     function bookCountLine() {
@@ -1425,6 +1524,7 @@ Item {
             works: root.shownOthers
             heading: "Parallel Shelf"
             emptyLine: root.othersEmptyLine()
+            syncing: root.othersSyncing()
             x: parent.width - 18 - width
             y: root.narrow ? leftCase.y + leftCase.height + 8 : 148
             width: leftCase.width

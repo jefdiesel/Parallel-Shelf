@@ -171,6 +171,10 @@ Item {
     property int fetchPollIntervalMs: 2000
     property int fetchStallMs: 90000
     property var activeDestFetches: ({})
+    property var coverFetches: ({})
+    property string coverSession: ""
+    property var coverUploadDone: null
+    property var pendingCoverUpload: null
     property int fileProgressBytes: 0
     property int storageStartPolls: 0
     property bool ignoreStandardPaths: false
@@ -208,6 +212,7 @@ Item {
     property var sharePullFinish: null
     property var byCid: ({})
     property var destById: ({})
+    property int downloadedRev: 0
     readonly property string shelfEpoch: "0.3.0"
     property var openingWork: null
     property var pendingUpload: null
@@ -773,6 +778,7 @@ Item {
         list.push(cid)
         if (list.length > 500) list = list.slice(list.length - 500)
         saved.downloaded = JSON.stringify(list)
+        downloadedRev++
     }
 
     function forgetDownloaded(cid) {
@@ -786,6 +792,7 @@ Item {
                 next.push(list[i])
         }
         saved.downloaded = JSON.stringify(next)
+        downloadedRev++
     }
 
     function wantedReadvertiseCids() {
@@ -879,6 +886,26 @@ Item {
         if (!work || !work.cid) return false
         if (isMine(work)) return false
         return Catalog.isKeptCid(saved.kept, work.cid)
+    }
+
+    function isOpenReady(work) {
+        if (!work || !work.cid)
+            return false
+        if (isMine(work) || isKept(work))
+            return true
+        var cid = Catalog.cleanText(work.cid, 200)
+        if (!cid)
+            return false
+        var list = readDownloaded()
+        var i
+        for (i = 0; i < list.length; i++) {
+            if (Catalog.cleanText(list[i], 200) === cid)
+                return true
+        }
+        var key = destKey(work)
+        if (key && destById[key])
+            return true
+        return false
     }
 
     function keepWork(work, localPath, rawBytes) {
@@ -1277,8 +1304,12 @@ Item {
             if (catalogSession && p.sessionId === catalogSession) catalogProgress(p)
             else if (fileSession && p.sessionId === fileSession) fileProgress(p)
         } else if (event === "storageUploadDone") {
-            if (fileSession && p.sessionId === fileSession)
+            if (coverSession && p.sessionId === coverSession)
+                onCoverUploadDone(p)
+            else if (fileSession && p.sessionId === fileSession)
                 onFileUploadDone(p)
+            else if (sharing && coverUploadDone && !coverSession)
+                pendingCoverUpload = p
             else if (sharing && !fileDone && !fileSession)
                 pendingUpload = p
         } else if (event === "storageDownloadProgress") {
@@ -4459,6 +4490,7 @@ Item {
         var stage = shareStage
         log("share timeout stage=" + stage)
         if (fileSession) call("storage_module", "uploadCancel", [fileSession], function () {})
+        if (coverSession) call("storage_module", "uploadCancel", [coverSession], function () {})
         if (catalogBusy && catalogShareGen > 0 && catalogShareGen === shareGen) {
             if (catalogSession) call("storage_module", "uploadCancel", [catalogSession], function () {})
             catalogBusy = false
@@ -4697,6 +4729,7 @@ Item {
             }
             if (draft.chain) sharedWork.chain = draft.chain
             if (draft.name) sharedWork.name = draft.name
+            if (draft.cover) sharedWork.cover = draft.cover
             works = stampLocals(Catalog.keepShare(works, sharedWork))
             persistShelf()
             sharePublishGen = gen
@@ -4706,7 +4739,7 @@ Item {
             if (gen !== shareGen || !sharing) return
             if (ok) rememberHold(cid, holdPath)
             rememberCard(cid, source, ok ? holdPath : "")
-            putCard()
+            attachShareCover(cid, draft.filename, putCard)
         }
         function afterView() {
             if (gen !== shareGen || !sharing) return
@@ -4812,6 +4845,7 @@ Item {
 
     function cancelShare() {
         if (fileSession) call("storage_module", "uploadCancel", [fileSession], function () {})
+        if (coverSession) call("storage_module", "uploadCancel", [coverSession], function () {})
         if (catalogBusy && catalogShareGen > 0 && catalogShareGen === shareGen) {
             if (catalogSession) call("storage_module", "uploadCancel", [catalogSession], function () {})
             catalogBusy = false
@@ -4857,6 +4891,216 @@ Item {
         sharePullCid = ""
         sharePullBytes = ""
         sharePullFinish = null
+        coverSession = ""
+        coverUploadDone = null
+        pendingCoverUpload = null
+    }
+
+    function coverDestPath(coverCid) {
+        var name = Catalog.coverDestName(coverCid)
+        var root = String(destRoot() || "").replace(/\/+$/, "")
+        if (!name || !root || root.charAt(0) !== "/" || Catalog.isGlobalTmp(root)
+                || isForbiddenWritePath(root))
+            return ""
+        return root + "/" + name
+    }
+
+    function onCoverUploadDone(p) {
+        var cb = coverUploadDone
+        coverUploadDone = null
+        coverSession = ""
+        pendingCoverUpload = null
+        var cid = (p && p.success !== false && p.cid)
+            ? Catalog.cleanText(String(p.cid), 200) : ""
+        if (typeof cb === "function") cb(cid)
+    }
+
+    function startCoverUpload(path, done) {
+        var gen = shareGen
+        coverUploadDone = done
+        coverSession = ""
+        pendingCoverUpload = null
+        call("storage_module", "uploadUrl", [path, Catalog.BLOCK, true], function (opened) {
+            if (gen !== shareGen) return
+            if (!opened.ok || !opened.value) {
+                onCoverUploadDone({ success: false, cid: "" })
+                return
+            }
+            coverSession = String(opened.value)
+            if (pendingCoverUpload && pendingCoverUpload.sessionId === coverSession) {
+                var p = pendingCoverUpload
+                pendingCoverUpload = null
+                onCoverUploadDone(p)
+            }
+        }, Math.max(200, Math.min(15000, lib.shareTimeoutMs)))
+    }
+
+    function attachShareCover(bookCid, filename, then) {
+        if (typeof then !== "function") return
+        var ext = Catalog.extensionOf(filename)
+        var gen = shareGen
+        var settled = false
+        function finish(coverCid) {
+            if (settled) return
+            settled = true
+            if (draft && coverCid) draft.cover = coverCid
+            then()
+        }
+        if (ext !== "pdf" && ext !== "epub") {
+            finish("")
+            return
+        }
+        if (!files) {
+            finish("")
+            return
+        }
+
+        function uploadPng(bytes) {
+            if (gen !== shareGen || !sharing) return
+            if (!Catalog.isPng(bytes) || bytes.length < 24 || bytes.length > 400000) {
+                finish("")
+                return
+            }
+            var root = String(destRoot() || "").replace(/\/+$/, "")
+            var key = Catalog.holdName(bookCid)
+            if (!root || !key) {
+                finish("")
+                return
+            }
+            var stage = root + "/parallel-shelf-cover-stage-" + key + ".png"
+            if (isForbiddenWritePath(stage) || Catalog.isGlobalTmp(stage)) {
+                finish("")
+                return
+            }
+            function writeThenUpload() {
+                if (gen !== shareGen || !sharing) return
+                files.writeAll(stage, bytes, function (ok) {
+                    if (gen !== shareGen || !sharing) return
+                    if (!ok) {
+                        finish("")
+                        return
+                    }
+                    startCoverUpload(stage, finish)
+                })
+            }
+            if (typeof files.ensureDir === "function") {
+                files.ensureDir(stage, function () { writeThenUpload() })
+                return
+            }
+            writeThenUpload()
+        }
+
+        if (ext === "pdf" && typeof files.renderPageDataUrl === "function") {
+            files.renderPageDataUrl(bookCid, 0, 400, function (dataUrl) {
+                if (gen !== shareGen || !sharing) return
+                uploadPng(Catalog.pngFromDataUrl(dataUrl))
+            })
+            return
+        }
+        if (ext === "epub" && typeof files.epubInfo === "function") {
+            files.epubInfo(bookCid, function (info) {
+                if (gen !== shareGen || !sharing) return
+                var dataUrl = (info && info.coverDataUrl) ? String(info.coverDataUrl) : ""
+                uploadPng(Catalog.pngFromDataUrl(dataUrl))
+            })
+            return
+        }
+        finish("")
+    }
+
+    function fetchCatalogCover(coverCid, done) {
+        if (typeof done !== "function") return
+        coverCid = Catalog.cleanText(coverCid, 200)
+        if (!coverCid) {
+            done("")
+            return
+        }
+        var dest = coverDestPath(coverCid)
+        if (!dest || !files) {
+            done("")
+            return
+        }
+        var existing = coverFetches[coverCid]
+        if (existing && existing.waiters) {
+            existing.waiters.push(done)
+            return
+        }
+        var rec = { waiters: [done] }
+        var next = {}
+        var k
+        for (k in coverFetches) next[k] = coverFetches[k]
+        next[coverCid] = rec
+        coverFetches = next
+
+        function settle(path) {
+            var cur = coverFetches[coverCid]
+            var waiters = (cur && cur.waiters) ? cur.waiters.slice(0) : []
+            var rest = {}
+            for (k in coverFetches) {
+                if (k !== coverCid) rest[k] = coverFetches[k]
+            }
+            coverFetches = rest
+            var i
+            for (i = 0; i < waiters.length; i++) {
+                try { waiters[i](path || "") } catch (e) {}
+            }
+        }
+
+        function ready(n) {
+            if (n >= 24) {
+                settle(dest)
+                return true
+            }
+            return false
+        }
+
+        function poll(left) {
+            if (!files || typeof files.probe !== "function") {
+                settle("")
+                return
+            }
+            files.probe(dest, function (n) {
+                if (ready(n)) return
+                if (left <= 0) {
+                    settle("")
+                    return
+                }
+                Qt.callLater(function () { poll(left - 1) })
+            })
+        }
+
+        function startDownload() {
+            function go() {
+                call("storage_module", "downloadToUrl",
+                     [coverCid, dest, false, Catalog.BLOCK, false, true], function (accepted) {
+                    if (accepted && accepted.ok) {
+                        poll(20)
+                        return
+                    }
+                    if (files && typeof files.probe === "function") {
+                        files.probe(dest, function (n) {
+                            settle(ready(n) ? dest : "")
+                        })
+                        return
+                    }
+                    settle("")
+                }, 20000)
+            }
+            if (typeof files.ensureDir === "function") {
+                files.ensureDir(dest, function () { go() })
+                return
+            }
+            go()
+        }
+
+        if (typeof files.probe === "function") {
+            files.probe(dest, function (n) {
+                if (ready(n)) return
+                startDownload()
+            })
+            return
+        }
+        startDownload()
     }
 
     function publishCatalog(allowEmpty) {

@@ -46,9 +46,9 @@ jobs:
       module_path: core
       variants: ${{ inputs.variants || 'darwin-arm64,linux-amd64' }}
       signing_mode: none
-      # macos-latest failed to acquire a hosted runner ("not acquired
-      # even after multiple attempts"). macos-14 is explicit.
-      build_runners: '{"darwin-arm64":"macos-14"}'
+      # macos-latest is macos-26 and failed to acquire a hosted runner.
+      # macos-14 was retired (Nov 2026). macos-15 is the current arm64 image.
+      build_runners: '{"darwin-arm64":"macos-15"}'
       skip_if_published: ${{ inputs.force != true && inputs.force != 'true' }}
   release:
     needs: release-core
@@ -57,5 +57,5 @@ jobs:
       module_path: .
       variants: ${{ inputs.variants || 'darwin-arm64,linux-amd64' }}
       signing_mode: none
-      build_runners: '{"darwin-arm64":"macos-14"}'
+      build_runners: '{"darwin-arm64":"macos-15"}'
       skip_if_published: ${{ inputs.force != true && inputs.force != 'true' }}

@@ -432,7 +432,7 @@ test("release publishes core as its own module_path, then the view", () => {
   assert.match(release, /module_path: \./)
   assert.match(release, /needs: release-core/)
   assert.match(release, /paths: \[metadata\.json, core\/metadata\.json\]/)
-  assert.match(release, /macos-14/)
+  assert.match(release, /macos-15/)
   assert.match(release, /skip_if_published/)
 })
 

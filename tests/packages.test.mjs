@@ -26,7 +26,7 @@ test("core is its own type:core package at the same version as the view", () => 
   assert.equal(core.interface, "universal")
   assert.equal(core.main, "parallel_shelf_core_plugin")
   assert.equal(core.version, view.version)
-  assert.equal(view.version, "0.2.5")
+  assert.equal(view.version, "0.2.6")
 })
 
 test("the view still calls logos.callModuleAsync on parallel_shelf_core", () => {
@@ -121,6 +121,10 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   assert.match(library, /1\.0\.0/)
   assert.match(library, /lastShare = next/)
   assert.match(library, /parallel_shelf_v1/)
+  assert.match(library, /location: settingsLocationUrl\(\)/)
+  assert.doesNotMatch(library, /saved\.fileName/)
+  assert.match(library, /CLEAN_CATALOG_CID/)
+  assert.match(catalog, /zDvZRwzm9nEbZSUGB9hkYJ3ZVffew3yvjhJpK6o2RqU9m7gzEnYL/)
   assert.match(library, /paintPathOf/)
   assert.match(library, /fileSource/)
   assert.match(library, /rememberSource/)

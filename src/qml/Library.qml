@@ -246,6 +246,8 @@ Item {
     Settings {
         id: saved
         category: "parallel_shelf_v1"
+        // Qt 6.5 sandbox Settings has location (QUrl), not fileName.
+        location: settingsLocationUrl()
         property string catalog: ""
         property string shelf: ""
         property string locals: ""
@@ -829,7 +831,8 @@ Item {
         storageState = "running"
         restoreShelf()
         readvertiseLocalCids()
-        if (saved.catalog && readDownloaded().indexOf(saved.catalog) >= 0)
+        if (saved.catalog && (readDownloaded().indexOf(saved.catalog) >= 0
+                || Catalog.cleanText(saved.catalog, 200) === Catalog.CLEAN_CATALOG_CID))
             wantCatalog(saved.catalog)
         next()
     }
@@ -840,6 +843,8 @@ Item {
     function persistShelf() {
         if (freezePersist) return
         pinSettingsToDataFolder()
+        if (!isSettingsTestOrg() && !settingsIniPath(destRoot()))
+            return
         saved.epoch = shelfEpoch
         var mine = Catalog.uniqueCid(onlyMine(works))
         if (!mine.length) {
@@ -1115,6 +1120,8 @@ Item {
     function restoreShelf() {
         pinSettingsToDataFolder()
         forgetOldShelf()
+        if (!Catalog.cleanText(saved.catalog, 200))
+            saved.catalog = Catalog.CLEAN_CATALOG_CID
         var keptList = Catalog.filterWithdrawn(readKeptList(), saved.withdrawn)
         if (works.length) {
             var owned = 0
@@ -1498,9 +1505,11 @@ Item {
         if (changed) queue = kept
     }
 
-    function applyDeliveryBody(body, timestamp) {
+    function applyDeliveryBody(body, timestamp, source) {
         var ann = Catalog.readAnnouncement(body)
         if (!ann) return
+        if (source === "history" && Catalog.isStaleHistoryCatalog(ann.cid, saved.catalog))
+            return
         if (ann.works && ann.works.length) {
             if (ann.cid) {
                 rememberFetchedCatalog(ann.cid)
@@ -1527,7 +1536,7 @@ Item {
             if (seenMessages[hash]) return
             rememberSeenMessage(hash)
         }
-        applyDeliveryBody(body, timestamp)
+        applyDeliveryBody(body, timestamp, source)
     }
 
     function readHistory() {
@@ -1555,7 +1564,7 @@ Item {
                     rememberSeenMessage(hash)
                 }
                 var message = messages[i] && messages[i].message ? messages[i].message : messages[i]
-                applyDeliveryBody(message ? message.payload : "", message ? message.timestamp : 0)
+                applyDeliveryBody(message ? message.payload : "", message ? message.timestamp : 0, "history")
             }
         }, 20000)
     }
@@ -1764,10 +1773,19 @@ Item {
         return ""
     }
 
-    // QtCore Settings with no fileName can land an INI next to Library.qml
+    // QtCore Settings with no location can land an INI next to Library.qml
     // (QmlSandbox CWD). Basecamp 0.4.1 hashes every file under
     // plugins/parallel_shelf/, so that write fails the next load. Pin the
     // file into destRoot / module_data, the same folder dest PDFs use.
+    // Qt 6.5 sandbox Settings has location (QUrl), not fileName.
+    function isSettingsTestOrg() {
+        try {
+            return String(Qt.application.organization || "").indexOf("parallel-shelf-tests") >= 0
+        } catch (e) {
+            return false
+        }
+    }
+
     function settingsIniPath(root) {
         root = Catalog.pathOf(root).replace(/\/+$/, "")
         if (!root || root.charAt(0) !== "/" || Catalog.isGlobalTmp(root)
@@ -1781,17 +1799,25 @@ Item {
         return ini
     }
 
+    function settingsLocationUrl() {
+        if (isSettingsTestOrg()) return ""
+        var ini = settingsIniPath(destRoot())
+        if (!ini) return ""
+        return encodeURI("file://" + ini)
+    }
+
     function pinSettingsToDataFolder() {
-        try {
-            if (String(Qt.application.organization || "").indexOf("parallel-shelf-tests") >= 0)
-                return
-        } catch (e) {}
-        var already = ""
-        try { already = String(saved.fileName || "") } catch (e2) { already = "" }
-        if (already && already.charAt(0) === "/" && !isForbiddenWritePath(already))
-            return
+        if (isSettingsTestOrg()) return
         var ini = settingsIniPath(destRoot())
         if (!ini) return
+        var want = encodeURI("file://" + ini)
+        var already = ""
+        try { already = String(saved.location || "") } catch (e2) { already = "" }
+        if (already === want) return
+        var alreadyPath = Catalog.pathOf(already)
+        if (alreadyPath && alreadyPath.charAt(0) === "/" && !isForbiddenWritePath(alreadyPath)
+                && alreadyPath.indexOf("parallel_shelf_v1.ini") >= 0)
+            return
         var snap = {
             catalog: saved.catalog,
             shelf: saved.shelf,
@@ -1809,7 +1835,7 @@ Item {
         if (files && typeof files.ensureDir === "function") {
             try { files.ensureDir(ini, function () {}) } catch (e3) {}
         }
-        saved.fileName = ini
+        saved.location = want
         saved.catalog = snap.catalog
         saved.shelf = snap.shelf
         saved.locals = snap.locals

@@ -40,7 +40,7 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 
 ## 0.3.4
 
-One hashed plugin. A timestamped copyable Sync log waits for Connected, then queries Store with 5 s / 30 s / 2 min backoff. Listed catalog cards look listed (spinner only while opening). Small JPEG covers ride on the Delivery announcement when they fit 48 KiB; Storage covers still arrive later if they do not.
+One hashed plugin. A timestamped copyable Sync log waits for Connected, then queries Store with 5 s / 30 s / 2 min backoff. Listed catalog cards look listed (spinner only while opening). Small JPEG covers ride on the Delivery announcement when they fit 48 KiB; Storage covers still arrive later if they do not. Covers already painted on a card stay after Add: the inline JPEG is for Delivery, not a reason to drop the page raster.
 
 The Delivery topic stays `/parallel-shelf/3/catalog/json`. The shelf epoch stays `0.3.0`.
 

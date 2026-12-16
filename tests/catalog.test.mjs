@@ -420,7 +420,7 @@ test("0.2.0 announcement carries inline entries, stays small, and is 0.1.x compa
     mine: true,
   }
   const msg = c.catalogPointer("zDvCatalog", [localRiver, night])
-  // Pure ASCII and strictly under Delivery's 150 KiB limit (capped at 32 KiB)
+  // Pure ASCII and strictly under Delivery's 150 KiB limit (capped at 48 KiB)
   assert.match(msg, /^[\x00-\x7e]*$/)
   assert.ok(msg.length <= c.DELIVERY_BYTES_MAX)
   // No local paths or mine flags leak into Delivery messages
@@ -885,6 +885,52 @@ test("catalog cover CID rides on Share JSON, not the book dest", () => {
   assert.equal(c.pngFromDataUrl("data:image/jpeg;base64,aaaa"), "")
 })
 
+test("small JPEG or PNG coverPng rides Delivery announce, not shelf or catalog documents", () => {
+  assert.equal(c.DELIVERY_BYTES_MAX, 49152)
+  assert.equal(c.COVER_PNG_MAX, 12000)
+  assert.equal(c.COVER_INLINE_MAX, 16000)
+
+  const jpeg = Buffer.from([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46,
+    0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
+    0x00, 0x01, 0x00, 0x00, 0xff, 0xd9, 0x00, 0x00,
+  ])
+  const png24 = Buffer.from([
+    137, 80, 78, 71, 13, 10, 26, 10,
+    0, 0, 0, 13, 73, 72, 68, 82,
+    0, 0, 0, 1, 0, 0, 0, 1,
+  ])
+  const jpegB64 = jpeg.toString("base64")
+  const pngB64 = png24.toString("base64")
+  assert.equal(c.cleanInlineCover(jpegB64), jpegB64)
+  assert.equal(c.cleanInlineCover("data:image/jpeg;base64," + jpegB64), jpegB64)
+  assert.equal(c.cleanInlineCover(pngB64), pngB64)
+  assert.equal(c.cleanInlineCover("data:image/png;base64," + pngB64), pngB64)
+  assert.equal(c.inlineCoverDataUrl(jpegB64), "data:image/jpeg;base64," + jpegB64)
+  assert.equal(c.inlineCoverDataUrl(pngB64), "data:image/png;base64," + pngB64)
+  assert.equal(c.cleanInlineCover("aaaa"), "")
+  assert.equal(c.cleanInlineCover(Buffer.alloc(13, 0xff).toString("base64")), "")
+  const tooBig = Buffer.concat([jpeg, Buffer.alloc(c.COVER_PNG_MAX)])
+  assert.equal(c.cleanInlineCover(tooBig.toString("base64")), "")
+
+  const withJpeg = { ...river, coverPng: jpegB64, mine: true }
+  const msg = c.catalogPointer("zDvInlineCover", [withJpeg])
+  assert.ok(msg.length <= c.DELIVERY_BYTES_MAX)
+  const ann = c.readAnnouncement(msg)
+  assert.equal(ann.works[0].coverPng, jpegB64)
+  assert.equal(JSON.parse(msg).works[0].coverPng, jpegB64)
+
+  const published = JSON.parse(c.catalogDocument([withJpeg]))
+  assert.equal(published.works[0].coverPng, undefined)
+  const shelf = JSON.parse(c.shelfDocument([withJpeg]))
+  assert.equal(shelf.works[0].coverPng, undefined)
+
+  const filled = c.merge([river], [{ ...river, coverPng: jpegB64 }])
+  assert.equal(filled[0].coverPng, jpegB64)
+  const keptFirst = c.merge([{ ...river, coverPng: jpegB64 }], [{ ...river, coverPng: pngB64 }])
+  assert.equal(keptFirst[0].coverPng, jpegB64)
+})
+
 test("titleFromFilename cleans filenames, drops Gutenberg noise, and Title Cases only all-lowercase", () => {
   assert.equal(c.titleFromFilename("pride-and-prejudice-pg1342-noimages.epub"), "Pride and Prejudice")
   assert.equal(c.titleFromFilename("farewell-to-westphalia-foss-edition.pdf"), "Farewell to Westphalia Foss Edition")
@@ -1254,7 +1300,7 @@ test("installRootFromQml returns empty without /plugins/parallel_shelf and write
   assert.equal(c.isForbiddenWritePath("/Users/alice/Downloads/Parallel Shelf/book.pdf", viewDir), false)
 })
 
-test("catalogPointer puts own shared works first, F9 kept works second, then others within 50 works / 32 KiB", () => {
+test("catalogPointer puts own shared works first, F9 kept works second, then others within 50 works / 48 KiB", () => {
   const works = []
   // 5 old own shared works (addedAt 1..5)
   for (let i = 0; i < 5; i++) {
@@ -1352,7 +1398,7 @@ test("catalogPointer puts own shared works first, F9 kept works second, then oth
   assert.ok(!ids2.has("k14"), "older kept work dropped once 50 cap hit")
   assert.ok(!ids2.has("x19"), "other works dropped when own+kept fill all 50 slots")
 
-  // Byte-size cap (32 KiB): own work with early addedAt still beats huge newer others.
+  // Byte-size cap (48 KiB): own work with early addedAt still beats huge newer others.
   const heavy = [{
     id: "tinyown", title: "My Precious Book", author: "Me", filename: "mine.txt",
     cid: "zDvTinyOwn", size: 42, addedAt: 1, mine: true,
@@ -1371,7 +1417,7 @@ test("catalogPointer puts own shared works first, F9 kept works second, then oth
   const msg3 = c.catalogPointer("zDvByteCap", heavy)
   assert.ok(msg3.length <= c.DELIVERY_BYTES_MAX)
   const ann3 = c.readAnnouncement(msg3)
-  assert.ok(ann3.works.some((w) => w.id === "tinyown"), "own book kept under 32 KiB cap")
+  assert.ok(ann3.works.some((w) => w.id === "tinyown"), "own book kept under 48 KiB cap")
 
   // eventPayload recognizes Delivery messageError plain objects.
   const errObj = { messageHash: "0xabc", kind: "NotPropagated", error: "not propagated" }

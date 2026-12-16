@@ -65,6 +65,7 @@ Item {
     property bool stopFinished: false
     property string stopResultText: ""
     property bool stopResultOk: true
+    property bool syncLogOpen: false
 
     readonly property var player: null
     property alias library: library
@@ -277,13 +278,40 @@ Item {
 
     function requestCatalogCover(work, onDone) {
         var coverCid = Catalog.cleanText(work && work.cover, 200)
+        var inlinePng = Catalog.cleanInlineCover(work && work.coverPng)
         var api = root.sandboxImagesApi()
-        if (!coverCid || !api || !library || typeof library.fetchCatalogCover !== "function") {
+        if ((!coverCid && !inlinePng) || !api) {
             if (typeof onDone === "function")
                 onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
             return
         }
         var reg = root.ensureSandboxRegistry()
+        if (inlinePng) {
+            var inlineKey = "coverpng:" + inlinePng.substring(0, 48)
+            var inlineHit = SandboxImg.lookupCachedSandboxImage(reg, inlineKey)
+            if (inlineHit) {
+                root.retainSandboxImageUrl(inlineHit)
+                if (typeof onDone === "function")
+                    onDone({ ok: true, source: inlineHit, code: "ok", reason: "" })
+                return
+            }
+            var dataUrl = Catalog.inlineCoverDataUrl(inlinePng)
+            var inlineRes = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) {
+                return api.sourceFor(u)
+            })
+            if (inlineRes.ok && inlineRes.source) {
+                SandboxImg.registerSandboxImage(reg, inlineKey, inlineRes.source)
+                root.retainSandboxImageUrl(inlineRes.source)
+                if (typeof onDone === "function")
+                    onDone({ ok: true, source: inlineRes.source, code: "ok", reason: "" })
+                return
+            }
+        }
+        if (!coverCid || !library || typeof library.fetchCatalogCover !== "function") {
+            if (typeof onDone === "function")
+                onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+            return
+        }
         var key = "cover:" + coverCid
         var cached = SandboxImg.lookupCachedSandboxImage(reg, key)
         if (cached) {
@@ -685,7 +713,14 @@ Item {
     function networkLine() {
         var words = { starting: "starting", running: "running", down: "not running" }
         var prefix = root.narrow ? "" : "Logos "
-        return prefix + "Storage: " + words[library.storageState] + " · " + prefix + "Delivery: " + words[library.deliveryState]
+        var del = prefix + "Delivery: " + words[library.deliveryState]
+        if (library.deliveryNetwork)
+            del += " · " + library.deliveryNetwork
+        if (library.deliveryConnection)
+            del += " · " + library.deliveryConnection
+        else if (library.historyWaitingConnected)
+            del += " · waiting"
+        return prefix + "Storage: " + words[library.storageState] + " · " + del
     }
 
     function mineEmptyLine() {
@@ -1222,8 +1257,32 @@ Item {
         files: disk
         viewVisible: root.visible
         addFormOpen: root.adding
+        sandboxSourceFor: function (url) {
+            var api = root.sandboxImagesApi()
+            if (!api || typeof api.sourceFor !== "function")
+                return url
+            try {
+                var s = String(api.sourceFor(url) || "")
+                return s || url
+            } catch (e) {
+                return url
+            }
+        }
 
         onWorksChanged: root.refresh()
+
+        onCatalogCoverReady: function (coverCid) {
+            coverCid = Catalog.cleanText(coverCid, 200)
+            if (!coverCid)
+                return
+            var listed = library.works || []
+            var i
+            for (i = 0; i < listed.length; i++) {
+                if (listed[i] && Catalog.cleanText(listed[i].cover, 200) === coverCid
+                        && listed[i].cid)
+                    root.coverRefreshRequested(String(listed[i].cid))
+            }
+        }
 
         onShelfOwnedChanged: {
             root.refresh()
@@ -1470,8 +1529,8 @@ Item {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: root.narrow ? 10 : 16
             width: root.narrow
-                   ? Math.max(0, parent.width - 36)
-                   : Math.min(implicitWidth, Math.max(0, parent.width - 36 - countText.implicitWidth - 12))
+                   ? Math.max(0, parent.width - 36 - 72)
+                   : Math.min(implicitWidth, Math.max(0, parent.width - 36 - countText.implicitWidth - 84))
             elide: Text.ElideRight
             color: "#f5fbff"
             font.pixelSize: 12
@@ -1479,6 +1538,103 @@ Item {
             style: Text.Outline
             styleColor: "#071018"
             text: root.networkLine()
+        }
+
+        Text {
+            id: syncLogToggle
+            objectName: "shelf.syncLogToggle"
+            z: 8
+            anchors.left: statusText.right
+            anchors.leftMargin: 10
+            anchors.bottom: statusText.bottom
+            color: "#d0e4f0"
+            font.pixelSize: 12
+            font.family: "Avenir Next"
+            font.underline: true
+            style: Text.Outline
+            styleColor: "#071018"
+            text: root.syncLogOpen ? "Hide log" : "Sync log"
+            MouseArea {
+                anchors.fill: parent
+                anchors.margins: -6
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.syncLogOpen = !root.syncLogOpen
+            }
+        }
+
+        Rectangle {
+            id: syncLogPanel
+            objectName: "shelf.syncLogPanel"
+            visible: root.syncLogOpen
+            z: 20
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: statusText.top
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            anchors.bottomMargin: 8
+            height: Math.min(220, Math.max(120, parent.height * 0.32))
+            radius: 8
+            color: "#f2071018"
+            border.color: "#88f5fbff"
+            border.width: 1
+            clip: true
+
+            Text {
+                id: copySyncLogBtn
+                objectName: "shelf.copySyncLog"
+                z: 2
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.rightMargin: 10
+                anchors.topMargin: 8
+                color: "#d0e4f0"
+                font.pixelSize: 12
+                font.family: "Avenir Next"
+                font.underline: true
+                text: "Copy"
+                MouseArea {
+                    anchors.fill: parent
+                    anchors.margins: -6
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        syncLogView.selectAll()
+                        syncLogView.copy()
+                        syncLogView.deselect()
+                        syncLogView.cursorPosition = syncLogView.length
+                    }
+                }
+            }
+
+            Flickable {
+                id: syncLogFlick
+                anchors.fill: parent
+                anchors.topMargin: 28
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                anchors.bottomMargin: 8
+                clip: true
+                contentWidth: width
+                contentHeight: syncLogView.contentHeight
+                boundsBehavior: Flickable.StopAtBounds
+
+                TextEdit {
+                    id: syncLogView
+                    objectName: "shelf.syncLog"
+                    width: syncLogFlick.width
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextEdit.Wrap
+                    color: "#f5fbff"
+                    font.pixelSize: 11
+                    font.family: "Menlo"
+                    text: library.syncLogText
+                    onTextChanged: {
+                        if (syncLogFlick.contentHeight > syncLogFlick.height)
+                            syncLogFlick.contentY = syncLogFlick.contentHeight - syncLogFlick.height
+                    }
+                }
+            }
         }
 
         Text {

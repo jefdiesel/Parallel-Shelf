@@ -241,7 +241,7 @@ Item {
                         return true
                     return false
                 }
-                readonly property bool cardLoading: !card.openReady
+                readonly property bool cardLoading: card.fetchPending && !card.openReady
                 readonly property real loadPct: {
                     var lib = bay.library
                     var _rev = lib ? lib.cidProgressRev : 0
@@ -355,7 +355,8 @@ Item {
                             property string coverCidKey: card.modelData
                                 ? (String(card.modelData.cid || "") + ":"
                                    + String(card.modelData.filename || "") + ":"
-                                   + String(card.modelData.cover || "")) : ""
+                                   + String(card.modelData.cover || "") + ":"
+                                   + String((card.modelData.coverPng || "").length)) : ""
                             property string coverSrc: ""
                             property string coverSandboxUrl: ""
                             property int coverGen: 0
@@ -404,7 +405,9 @@ Item {
                                     }
                                     var catalogCover = card.modelData
                                         ? Catalog.cleanText(card.modelData.cover, 200) : ""
-                                    if (catalogCover && bay.app
+                                    var inlineCover = card.modelData
+                                        ? Catalog.cleanInlineCover(card.modelData.coverPng) : ""
+                                    if ((catalogCover || inlineCover) && bay.app
                                             && typeof bay.app.requestCatalogCover === "function") {
                                         coverWait = true
                                         bay.app.requestCatalogCover(card.modelData, onCoverDone)
@@ -472,6 +475,18 @@ Item {
                                 if (!card.modelData || String(card.modelData.cid) !== String(cid)) return
                                 coverArt.armCover()
                             }
+                        }
+
+                        Timer {
+                            id: coverLater
+                            objectName: "coverLaterTimer"
+                            interval: 20000
+                            repeat: true
+                            running: !!(card.modelData && (card.modelData.cover || card.modelData.coverPng))
+                                     && coverArt.useSandboxImages
+                                     && coverArt.status !== Image.Ready
+                                     && !coverArt.coverWait
+                            onTriggered: coverArt.armCover()
                         }
 
                         Timer {

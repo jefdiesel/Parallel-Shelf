@@ -100,6 +100,7 @@ Item {
     signal chainFetchReady(string stagedPath, int size, string chainCid, string lnsName, string sourceLabel)
     signal chainFetchFailed(string why)
     signal incomingItemReady(string source, string title)
+    signal catalogCoverReady(string coverCid)
 
     onViewVisibleChanged: {
         if (viewVisible && bridge) pollIncoming()
@@ -136,6 +137,22 @@ Item {
     property bool deliveryProbeBusy: false
     property int deliveryStartGen: 0
     property int storePeer: 0
+    property string deliveryNetwork: ""
+    property string deliveryConnection: ""
+    property bool deliveryConnected: false
+    property bool deliveryNodeReused: false
+    property string deliveryPeerId: ""
+    property string deliveryVersion: ""
+    property var liveStorePeers: []
+    property bool historyStoreBusy: false
+    property bool historyWaitingConnected: false
+    property bool historyStoreStarted: false
+    property int historyBackoffStep: 0
+    property var historyBackoffMs: [5000, 30000, 120000]
+    property bool firstNonEmptyLogged: false
+    property string syncLogText: ""
+    property var syncLogLines: []
+    readonly property int syncLogCap: 250
     readonly property int seenCap: 2000
     property var seenMessages: ({})
     property var seenMessageOrder: []
@@ -172,6 +189,11 @@ Item {
     property int fetchStallMs: 90000
     property var activeDestFetches: ({})
     property var coverFetches: ({})
+    property int coverTimeoutMs: 12000
+    property var coverRetryBackoffMs: [15000, 45000, 120000]
+    property var coverRetryStep: ({})
+    property var coverRetryDue: ({})
+    property var _delayQ: []
     property var cidProgress: ({})
     property int cidProgressRev: 0
     property string coverSession: ""
@@ -194,6 +216,7 @@ Item {
     property var draft: null
     property string fileSession: ""
     property var files: null                 // FileBytes.qml: FolderListModel sizes, core readPiece
+    property var sandboxSourceFor: null      // Main: data URL -> sandbox image:// url
     property string fileDisk: ""
     property string fileSource: ""
     property string filePending: ""
@@ -360,6 +383,11 @@ Item {
     Timer { id: deliveryRetry; interval: 1500; onTriggered: lib.startDelivery() }
     Timer { id: deliveryProbe; interval: 1500; repeat: true; onTriggered: lib.probeDelivery() }
     Timer { id: historyFallback; interval: lib.historyFallbackMs; repeat: false; onTriggered: lib.onHistoryFallback() }
+    Timer { id: connectionPoll; interval: 2000; repeat: true; onTriggered: lib.pollConnection() }
+    Timer { id: connectedGiveUp; interval: 120000; repeat: false; onTriggered: lib.onConnectedGiveUp() }
+    Timer { id: persistSyncLogTimer; interval: 800; repeat: false; onTriggered: lib.flushSyncLog() }
+    Timer { id: delayTick; interval: 100; repeat: true; onTriggered: lib.flushDelayQ() }
+    Timer { id: coverRetryWatch; interval: 2000; repeat: true; onTriggered: lib.runCoverRetries() }
     Timer { id: announceRetry; repeat: false; onTriggered: lib.retryAnnounce() }
     Timer {
         id: periodicAnnounce
@@ -466,7 +494,12 @@ Item {
                 || s.indexOf("parallel_shelf_core.queueIncoming") === 0
                 || s.indexOf("parallel_shelf_core.fetchLezToDir") === 0
                 || s.indexOf("names.") === 0
-                || s.indexOf("lns_browser_core.") === 0)
+                || s.indexOf("lns_browser_core.") === 0
+                || s.indexOf("delivery_module.getConnectionStatus") === 0
+                || s.indexOf("delivery_module.getNodeInfo") === 0
+                || s.indexOf("delivery_module.getAvailableConfigs") === 0
+                || s.indexOf("delivery_module.rlnState") === 0
+                || s.indexOf("delivery_module.storeQuery") === 0)
             return
         lastCallError = msg
     }
@@ -515,6 +548,10 @@ Item {
                 var labeled = r.error.indexOf(label) === 0 ? r.error : (label + ": " + r.error)
                 if (Catalog.alreadyInitialized(labeled)) {
                     lastStorageNoise = true
+                    if (module === "delivery_module" && method === "createNode") {
+                        done({ ok: true, value: r.value, error: labeled, already: true })
+                        return
+                    }
                     done({ ok: true, value: r.value, error: "" })
                     return
                 }
@@ -586,7 +623,7 @@ Item {
             "storage_module": ["storageStart", "storageUploadProgress", "storageUploadDone",
                                "storageDownloadProgress", "storageDownloadDone",
                                "storageDownloadManifestDone", "storageRemoveDone"],
-            "delivery_module": ["messageReceived", "nodeStarted", "messageError"]
+            "delivery_module": ["messageReceived", "nodeStarted", "messageError", "connectionStateChanged"]
         }
         var module
         for (module in events) {
@@ -646,6 +683,8 @@ Item {
                 onNodeStarted(data)
             } else if (event === "messageError") {
                 onMessageError(data)
+            } else if (event === "connectionStateChanged") {
+                noteConnection(data)
             }
         }
     }
@@ -1445,31 +1484,413 @@ Item {
         if (idx >= 0) fetchedCatalogOrder.splice(idx, 1)
     }
 
+    function stampNow() {
+        var d = new Date()
+        function pad(n) { return (n < 10 ? "0" : "") + n }
+        return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate())
+            + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds())
+    }
+
+    function stampLog(line) {
+        line = String(line || "")
+        var row = stampNow() + "  " + line
+        var next = (syncLogLines || []).slice()
+        next.push(row)
+        while (next.length > syncLogCap)
+            next.shift()
+        syncLogLines = next
+        syncLogText = next.join("\n")
+        log(line)
+        persistSyncLogTimer.restart()
+    }
+
+    function flushDelayQ() {
+        var now = Date.now()
+        var keep = []
+        var q = _delayQ || []
+        var i
+        for (i = 0; i < q.length; i++) {
+            if (q[i] && q[i].at <= now) {
+                try { q[i].fn() } catch (e) {}
+            } else if (q[i]) {
+                keep.push(q[i])
+            }
+        }
+        _delayQ = keep
+        if (!keep.length)
+            delayTick.stop()
+    }
+
+    function afterMs(ms, fn) {
+        if (typeof fn !== "function")
+            return
+        var next = (_delayQ || []).slice()
+        next.push({ at: Date.now() + Math.max(0, Number(ms) || 0), fn: fn })
+        _delayQ = next
+        if (!delayTick.running)
+            delayTick.start()
+    }
+
+    function clearCoverRetry(coverCid) {
+        coverCid = Catalog.cleanText(coverCid, 200)
+        if (!coverCid)
+            return
+        if (coverRetryDue && coverRetryDue[coverCid])
+            delete coverRetryDue[coverCid]
+        if (coverRetryStep && coverRetryStep[coverCid])
+            delete coverRetryStep[coverCid]
+    }
+
+    function scheduleCoverRetry(coverCid) {
+        coverCid = Catalog.cleanText(coverCid, 200)
+        if (!coverCid)
+            return
+        var step = Number(coverRetryStep[coverCid] || 0)
+        var ms = 120000
+        if (step < coverRetryBackoffMs.length)
+            ms = coverRetryBackoffMs[step]
+        coverRetryStep[coverCid] = step + 1
+        coverRetryDue[coverCid] = Date.now() + ms
+        stampLog("cover retry later cid=" + coverCid + " in " + (ms / 1000) + "s")
+        if (!coverRetryWatch.running)
+            coverRetryWatch.start()
+    }
+
+    function runCoverRetries() {
+        var now = Date.now()
+        var due = coverRetryDue || {}
+        var next = ({})
+        var cid
+        for (cid in due) {
+            if (!due[cid])
+                continue
+            if (due[cid] > now) {
+                next[cid] = due[cid]
+                continue
+            }
+            fetchCatalogCover(cid, function (path) {
+                if (path)
+                    catalogCoverReady(cid)
+            })
+        }
+        coverRetryDue = next
+        for (cid in next) {
+            if (next[cid])
+                return
+        }
+        coverRetryWatch.stop()
+    }
+
+    function syncLogPath() {
+        var root = destRoot()
+        if (!root)
+            return ""
+        var dir = Catalog.fileNameOf(root) === "parallel-shelf" ? root : (root + "/parallel-shelf")
+        return dir + "/parallel-shelf-sync.log"
+    }
+
+    function flushSyncLog() {
+        if (!files || typeof files.writeAll !== "function")
+            return
+        var path = syncLogPath()
+        if (!path || isForbiddenWritePath(path))
+            return
+        var body = syncLogText || ""
+        if (!body.length)
+            return
+        function go() {
+            files.writeAll(path, body, function () {})
+        }
+        if (typeof files.ensureDir === "function") {
+            files.ensureDir(path, function () { go() })
+            return
+        }
+        go()
+    }
+
+    function clipLog(s, n) {
+        s = String(s || "").replace(/\s+/g, " ")
+        if (s.length <= n)
+            return s
+        return s.substring(0, n) + "..."
+    }
+
+    function stringifySmall(v) {
+        if (v === null || v === undefined)
+            return ""
+        if (typeof v === "string")
+            return v
+        try { return JSON.stringify(v) } catch (e) { return String(v) }
+    }
+
+    function unwrapValue(v) {
+        if (v === null || v === undefined)
+            return v
+        if (typeof v === "string") {
+            var u = Catalog.unwrapJson(v)
+            if (u !== null && u !== undefined)
+                return u
+        }
+        return v
+    }
+
+    function looksMultiaddr(s) {
+        s = String(s || "")
+        if (s.indexOf("/p2p/") < 0)
+            return false
+        return s.indexOf("/dns4/") >= 0 || s.indexOf("/dns/") >= 0 || s.indexOf("/dnsaddr/") >= 0
+            || s.indexOf("/ip4/") >= 0 || s.indexOf("/ip6/") >= 0
+    }
+
+    function collectStoreAddrs(v, out, seen, fromStoreKey) {
+        if (v === null || v === undefined)
+            return
+        if (typeof v === "string") {
+            if (fromStoreKey && looksMultiaddr(v) && !seen[v]) {
+                seen[v] = true
+                out.push(v)
+            }
+            return
+        }
+        if (typeof v !== "object")
+            return
+        if (typeof v.length === "number" && typeof v !== "string") {
+            var i
+            for (i = 0; i < v.length; i++)
+                collectStoreAddrs(v[i], out, seen, fromStoreKey)
+            return
+        }
+        var k
+        for (k in v) {
+            if (!Object.prototype.hasOwnProperty.call(v, k))
+                continue
+            var lk = String(k).toLowerCase()
+            var storeish = fromStoreKey || lk.indexOf("store") >= 0
+            collectStoreAddrs(v[k], out, seen, storeish)
+        }
+    }
+
+    function shortPeer(addr) {
+        var s = String(addr || "")
+        var i = s.lastIndexOf("/p2p/")
+        if (i >= 0) {
+            var id = s.substring(i + 5)
+            if (id.length > 12)
+                return id.substring(0, 8) + "..." + id.substring(id.length - 4)
+            return id
+        }
+        return s.length > 28 ? s.substring(0, 24) + "..." : s
+    }
+
+    function guessNetwork(rln, configs, metrics, enr) {
+        var blob = (stringifySmall(rln) + " " + stringifySmall(configs)
+            + " " + stringifySmall(metrics) + " " + stringifySmall(enr)).toLowerCase()
+        if (blob.indexOf("logos.test") >= 0 || blob.indexOf("logostest") >= 0)
+            return "logos.test"
+        if (blob.indexOf("twn") >= 0)
+            return "twn"
+        if (blob.indexOf("logos.dev") >= 0 || blob.indexOf("logosdev") >= 0)
+            return "logos.dev"
+        var r = stringifySmall(rln).toLowerCase()
+        if (r.indexOf("disabled") >= 0)
+            return "logos.dev"
+        if (r.indexOf("ready") >= 0 || r.indexOf("initializ") >= 0)
+            return "logos.test"
+        return ""
+    }
+
+    function connectionLabel(raw) {
+        var v = unwrapValue(raw)
+        if (v && typeof v === "object") {
+            if (v.value !== undefined && v.value !== null && typeof v.value !== "object")
+                v = v.value
+            else if (v.status !== undefined)
+                v = v.status
+            else if (v.state !== undefined)
+                v = v.state
+            else if (v.connectionState !== undefined)
+                v = v.connectionState
+        }
+        var s = String(v || "").replace(/\s+/g, "")
+        if (s.indexOf("PartiallyConnected") >= 0)
+            return "PartiallyConnected"
+        if (s.indexOf("Disconnected") >= 0)
+            return "Disconnected"
+        if (s.indexOf("Connected") >= 0)
+            return "Connected"
+        return s || ""
+    }
+
+    function noteConnection(raw) {
+        var s = connectionLabel(raw)
+        if (!s)
+            return
+        if (s !== deliveryConnection) {
+            deliveryConnection = s
+            stampLog("connection " + s)
+        }
+        deliveryConnected = (s === "Connected")
+        if (deliveryConnected)
+            startStoreWhenReady()
+    }
+
+    function pollConnection() {
+        call("delivery_module", "getConnectionStatus", [], function (r) {
+            if (!r)
+                return
+            if (r.ok)
+                noteConnection(r.value)
+            else
+                noteConnection(r.value || r.error)
+        })
+    }
+
+    function activeStorePeers() {
+        if (liveStorePeers && liveStorePeers.length)
+            return liveStorePeers
+        return storePeers
+    }
+
+    function inspectDeliveryNode(reused) {
+        deliveryNodeReused = !!reused
+        stampLog(reused
+            ? "createNode already initialized - not assuming logos.dev"
+            : "createNode created with preset logos.dev")
+        if (!reused)
+            deliveryNetwork = "logos.dev"
+        pollConnection()
+        if (!connectionPoll.running)
+            connectionPoll.start()
+        historyWaitingConnected = true
+        connectedGiveUp.restart()
+        call("delivery_module", "getNodeInfo", ["Version"], function (ver) {
+            deliveryVersion = String((ver && ver.value) || "")
+            if (deliveryVersion)
+                stampLog("node Version=" + clipLog(deliveryVersion, 80))
+            call("delivery_module", "getNodeInfo", ["PeerId"], function (pid) {
+                deliveryPeerId = String((pid && pid.value) || "")
+                if (deliveryPeerId)
+                    stampLog("node PeerId=" + clipLog(deliveryPeerId, 48))
+                call("delivery_module", "rlnState", [], function (rln) {
+                    var rlnVal = unwrapValue(rln && rln.value)
+                    stampLog("node rlnState=" + clipLog(stringifySmall(rlnVal), 120))
+                    call("delivery_module", "getAvailableConfigs", [], function (cfg) {
+                        var configs = unwrapValue(cfg && cfg.value)
+                        stampLog("node configs=" + clipLog(stringifySmall(configs), 240))
+                        var addrs = []
+                        var seen = ({})
+                        collectStoreAddrs(configs, addrs, seen, false)
+                        if (addrs.length) {
+                            liveStorePeers = addrs
+                            stampLog("Store nodes from preset/config n=" + addrs.length)
+                        } else {
+                            liveStorePeers = []
+                            stampLog("Store nodes not advertised by node - fallback logos.dev list n="
+                                + storePeers.length)
+                        }
+                        var guessed = guessNetwork(rlnVal, configs, "", "")
+                        if (reused) {
+                            deliveryNetwork = guessed || deliveryNetwork || "unknown"
+                            stampLog("network=" + deliveryNetwork + " (reused node)")
+                        } else {
+                            stampLog("network=" + (deliveryNetwork || "logos.dev") + " (created)")
+                        }
+                        call("delivery_module", "getNodeInfo", ["ENR"], function (enr) {
+                            var enrVal = unwrapValue(enr && enr.value)
+                            if (enrVal)
+                                stampLog("node ENR=" + clipLog(stringifySmall(enrVal), 160))
+                            var guessed2 = guessNetwork(rlnVal, configs, "", enrVal)
+                            if (reused && guessed2)
+                                deliveryNetwork = guessed2
+                        })
+                    })
+                })
+            })
+        })
+    }
+
+    function startStoreWhenReady() {
+        if (deliveryState !== "running")
+            return
+        if (historyStoreStarted)
+            return
+        if (!deliveryConnected)
+            return
+        historyWaitingConnected = false
+        connectedGiveUp.stop()
+        historyStoreStarted = true
+        storePeer = 0
+        historyBackoffStep = 0
+        connectionPoll.interval = 8000
+        stampLog("Connected - Store history pass")
+        readHistory()
+    }
+
+    function onConnectedGiveUp() {
+        if (historyStoreStarted)
+            return
+        stampLog("waited 2min without Connected status="
+            + (deliveryConnection || "unknown") + " - Store pass anyway")
+        historyWaitingConnected = false
+        historyStoreStarted = true
+        storePeer = 0
+        historyBackoffStep = 0
+        readHistory()
+    }
+
+    function scheduleStoreRetry() {
+        var ms = 120000
+        if (historyBackoffStep < historyBackoffMs.length)
+            ms = historyBackoffMs[historyBackoffStep]
+        if (historyBackoffStep < historyBackoffMs.length)
+            historyBackoffStep += 1
+        stampLog("Store retry in " + (ms / 1000) + "s")
+        historyFallback.interval = ms
+        historyFallback.restart()
+    }
+
     // Delivery 0.4.0: createNode is synchronous; start() only dispatches and
     // reports through nodeStarted. The node is shared by every app, so
     // createNode may answer "already initialized" and start() "already
     // running" or "a start is in progress". All of those mean "wait": the
     // probe below asks subscribe() until it stops saying "not started".
+    // If createNode is already initialized, inspect the live node and show
+    // its real network — do not silently continue as logos.dev.
     function startDelivery() {
         if (deliveryState === "running") return
         deliverySubscribed = false
         deliveryHistoryReceived = false
         historyFallback.stop()
+        historyStoreBusy = false
+        historyWaitingConnected = false
+        historyStoreStarted = false
+        historyBackoffStep = 0
+        deliveryConnected = false
+        deliveryConnection = ""
+        deliveryNodeReused = false
         deliveryState = "starting"
         deliveryProbe.stop()
         deliveryStartPending = false
         var startGen = ++deliveryStartGen
+        stampLog("createNode preset=logos.dev")
         call("delivery_module", "createNode",
              ['{"mode":"Edge","preset":"logos.dev","messagingOverrides":{"backfillEnabled":true}}'],
              function (created) {
             if (startGen !== deliveryStartGen) return
-            if (!created.ok && !Catalog.alreadyDone(created.error))
+            var reused = !!(created && (created.already
+                || Catalog.alreadyDone(created.error)
+                || Catalog.alreadyInitialized(created.error)))
+            if (!created.ok && !reused)
                 return deliveryFailed("createNode", created.error)
+            inspectDeliveryNode(reused)
             deliveryStartPending = true
             call("delivery_module", "start", [], function (started) {
                 if (startGen !== deliveryStartGen || deliveryState === "running") return
                 if (started.ok || Catalog.alreadyDone(started.error)
                         || Catalog.startInProgress(started.error)) {
+                    stampLog("start "
+                        + (Catalog.startInProgress(started.error) ? "in progress"
+                            : (Catalog.alreadyDone(started.error) ? "already running" : "ok")))
                     startDeliveryProbe()
                     return
                 }
@@ -1581,7 +2002,15 @@ Item {
             deliveryTries = 0
             deliveryState = "running"
             storePeer = 0
-            historyFallback.restart()
+            historyWaitingConnected = true
+            historyStoreStarted = false
+            historyBackoffStep = 0
+            stampLog("subscribe ok topic=" + lib.catalogTopic + " - wait for Connected before Store")
+            pollConnection()
+            if (!connectionPoll.running)
+                connectionPoll.start()
+            connectedGiveUp.restart()
+            startStoreWhenReady()
             if (unannounced) announce(true)
             else if (hasOwnWorks) reannounceOwn()
         })
@@ -1589,6 +2018,7 @@ Item {
 
     function onHistoryFallback() {
         if (deliveryState !== "running") return
+        storePeer = 0
         readHistory()
     }
 
@@ -1596,6 +2026,7 @@ Item {
         deliveryProbe.stop()
         deliveryStartPending = false
         deliveryStartGen++
+        stampLog("delivery fail step=" + step + " " + clipLog(why, 160))
         log("delivery " + step + ": " + why)
         if (deliveryTries < 2) {
             deliveryTries++
@@ -1656,20 +2087,49 @@ Item {
     }
 
     function readHistory() {
-        if (storePeer >= storePeers.length) return
+        if (historyStoreBusy) return
+        if (deliveryState !== "running") return
+        var peers = activeStorePeers()
+        if (!peers || !peers.length) {
+            stampLog("Store pass failed: no store nodes")
+            scheduleStoreRetry()
+            return
+        }
+        if (storePeer >= peers.length) {
+            stampLog("Store pass failed: all " + peers.length + " nodes failed")
+            storePeer = 0
+            scheduleStoreRetry()
+            return
+        }
+        var peer = peers[storePeer]
+        var t0 = Date.now()
+        stampLog("Store query start node=" + shortPeer(peer))
+        historyStoreBusy = true
         var query = JSON.stringify({
-            requestId: "parallel-shelf-" + storePeer,
+            requestId: "parallel-shelf-" + storePeer + "-" + t0,
             includeData: true,
             paginationForward: false,
             contentTopics: [lib.catalogTopic],
             paginationLimit: 50
         })
-        call("delivery_module", "storeQuery", [query, storePeers[storePeer], 15000], function (answer) {
-            var page = typeof answer.value === "string" ? Catalog.readJson(answer.value) : answer.value
+        call("delivery_module", "storeQuery", [query, peer, 15000], function (answer) {
+            historyStoreBusy = false
+            var ms = Date.now() - t0
+            var err = (answer && answer.error) ? String(answer.error) : ""
+            var page = answer && typeof answer.value === "string"
+                ? Catalog.readJson(answer.value) : (answer ? answer.value : null)
             var messages = page && page.messages ? page.messages : []
-            if (!answer.ok || !messages.length) {
-                storePeer++
+            if (!answer || !answer.ok) {
+                stampLog("Store query fail node=" + shortPeer(peer)
+                    + " result=error duration=" + ms + "ms " + clipLog(err, 160))
+                storePeer += 1
                 readHistory()
+                return
+            }
+            stampLog("Store query ok node=" + shortPeer(peer)
+                + " result=ok messages=" + messages.length + " duration=" + ms + "ms")
+            if (!messages.length) {
+                stampLog("Store query empty (node answered)")
                 return
             }
             var i
@@ -1754,24 +2214,146 @@ Item {
         }
         var gen = ++announceGen
         lastAnnounceCid = cid
-        var payload = Catalog.catalogPointer(cid, works, announcePriority())
-        call("delivery_module", "send", [lib.catalogTopic, payload], function (sent) {
+        attachInlineCovers(works, function () {
             if (gen !== announceGen) return
-            if (!sent.ok) {
-                log("announce: " + sent.error)
-                if (!unannounced && cid) unannounced = cid
-                announcePending = true
-                scheduleAnnounceRetry()
+            var payload = Catalog.catalogPointer(cid, works, announcePriority())
+            var inlineN = 0
+            var listed = Catalog.readAnnouncement(payload)
+            var i
+            if (listed && listed.works) {
+                for (i = 0; i < listed.works.length; i++) {
+                    if (listed.works[i] && listed.works[i].coverPng)
+                        inlineN++
+                }
+            }
+            stampLog("announce bytes=" + payload.length + " inlineCovers=" + inlineN)
+            call("delivery_module", "send", [lib.catalogTopic, payload], function (sent) {
+                if (gen !== announceGen) return
+                if (!sent.ok) {
+                    log("announce: " + sent.error)
+                    if (!unannounced && cid) unannounced = cid
+                    announcePending = true
+                    scheduleAnnounceRetry()
+                    return
+                }
+                var hash = extractMessageHash(sent.value)
+                if (hash) {
+                    lastAnnounceHash = hash
+                    rememberSeenMessage(hash)
+                }
+                if (unannounced === cid) unannounced = ""
+                announcePending = false
+            }, Math.max(200, Math.min(15000, lib.shareTimeoutMs)))
+        })
+    }
+
+    function attachInlineCovers(list, done) {
+        if (typeof done !== "function")
+            done = function () {}
+        var mine = []
+        var i
+        for (i = 0; i < (list || []).length; i++) {
+            if (list[i] && isMine(list[i]) && !Catalog.cleanInlineCover(list[i].coverPng))
+                mine.push(list[i])
+        }
+        if (!mine.length) {
+            done()
+            return
+        }
+        var idx = 0
+        var settled = false
+        function finish() {
+            if (settled)
+                return
+            settled = true
+            done()
+        }
+        afterMs(12000, finish)
+        function next() {
+            if (settled)
+                return
+            if (idx >= mine.length) {
+                finish()
                 return
             }
-            var hash = extractMessageHash(sent.value)
-            if (hash) {
-                lastAnnounceHash = hash
-                rememberSeenMessage(hash)
+            fillInlineCover(mine[idx++], next)
+        }
+        next()
+    }
+
+    function fillInlineCover(work, then) {
+        if (typeof then !== "function")
+            then = function () {}
+        if (!work) {
+            then()
+            return
+        }
+        function acceptBytes(bytes) {
+            bytes = String(bytes || "")
+            if ((!Catalog.isPng(bytes) && !Catalog.isJpeg(bytes))
+                    || bytes.length < 24 || bytes.length > Catalog.COVER_PNG_MAX) {
+                stampLog("cover inline skip cid=" + Catalog.cleanText(work.cid, 200)
+                    + " png=" + bytes.length)
+                then()
+                return
             }
-            if (unannounced === cid) unannounced = ""
-            announcePending = false
-        }, Math.max(200, Math.min(15000, lib.shareTimeoutMs)))
+            work.coverPng = Catalog.b64encode(bytes)
+            stampLog("cover inline ready cid=" + Catalog.cleanText(work.cid, 200)
+                + " png=" + bytes.length
+                + " kind=" + (Catalog.isJpeg(bytes) ? "jpeg" : "png"))
+            then()
+        }
+        function takeRaster(dataUrl, rawBytes) {
+            var bytes = String(rawBytes || Catalog.rasterFromDataUrl(dataUrl) || "")
+            if (bytes && bytes.length >= 24 && bytes.length <= Catalog.COVER_PNG_MAX
+                    && (Catalog.isPng(bytes) || Catalog.isJpeg(bytes))) {
+                acceptBytes(bytes)
+                return
+            }
+            var url = String(dataUrl || "")
+            if (!url && bytes && Catalog.isPng(bytes))
+                url = "data:image/png;base64," + Catalog.b64encode(bytes)
+            else if (!url && bytes && Catalog.isJpeg(bytes))
+                url = "data:image/jpeg;base64," + Catalog.b64encode(bytes)
+            if (!url || typeof coverShrink.shrink !== "function") {
+                acceptBytes(bytes)
+                return
+            }
+            coverShrink.shrink(url, function (smallUrl) {
+                var small = Catalog.rasterFromDataUrl(smallUrl)
+                stampLog("cover shrink cid=" + Catalog.cleanText(work.cid, 200)
+                    + " from=" + bytes.length
+                    + " to=" + (small ? small.length : 0))
+                acceptBytes(small)
+            })
+        }
+        var coverCid = Catalog.cleanText(work.cover, 200)
+        var dest = coverCid ? coverDestPath(coverCid) : ""
+        if (dest && files && typeof files.fileSize === "function") {
+            var n = Number(files.fileSize(dest)) || 0
+            if (n >= 24 && n <= 2000000 && typeof files.readAll === "function") {
+                files.readAll(dest, 0, function () {}, function (bytes) {
+                    takeRaster("", bytes)
+                })
+                return
+            }
+        }
+        var ext = Catalog.extensionOf(work.filename)
+        if (ext === "pdf" && files && typeof files.caller === "function") {
+            files.caller("parallel_shelf_core", "renderPageDataUrl", [work.cid, 0, 400], function (r) {
+                var val = (r && r.ok && typeof r.value === "string") ? r.value : ""
+                takeRaster(val, Catalog.pngFromDataUrl(val))
+            }, 4000)
+            return
+        }
+        if (ext === "epub" && files && typeof files.epubInfo === "function") {
+            files.epubInfo(work.cid, function (info) {
+                var dataUrl = (info && info.coverDataUrl) ? String(info.coverDataUrl) : ""
+                takeRaster(dataUrl, Catalog.rasterFromDataUrl(dataUrl))
+            })
+            return
+        }
+        then()
     }
 
     // ---- Fetching from Storage --------------------------------------------
@@ -1828,6 +2410,12 @@ Item {
         log("catalog " + (cid || "") + " listed=" + listed.length
             + " shelf=" + works.length + " added=" + (works.length - before)
             + (names.length ? (" titles=" + names.join(", ")) : ""))
+        if (!firstNonEmptyLogged && listed.length) {
+            firstNonEmptyLogged = true
+            stampLog("first non-empty list n=" + listed.length
+                + " shelf=" + works.length
+                + (names.length ? (" titles=" + names.slice(0, 8).join(", ")) : ""))
+        }
     }
 
     function ingestCatalog(text, cid, announce) {
@@ -5093,6 +5681,18 @@ Item {
             finish("")
             return
         }
+        stampLog("cover share start cid=" + bookCid)
+        var coverStarted = true
+        var _finish = finish
+        finish = function (coverCid) {
+            if (coverStarted) {
+                if (coverCid)
+                    stampLog("cover share finish cid=" + coverCid)
+                else
+                    stampLog("cover share fail cid=" + bookCid)
+            }
+            _finish(coverCid)
+        }
         if (!files) {
             finish("")
             return
@@ -5174,8 +5774,12 @@ Item {
         for (k in coverFetches) next[k] = coverFetches[k]
         next[coverCid] = rec
         coverFetches = next
+        var coverSettled = false
 
         function settle(path) {
+            if (coverSettled)
+                return
+            coverSettled = true
             var cur = coverFetches[coverCid]
             var waiters = (cur && cur.waiters) ? cur.waiters.slice(0) : []
             var rest = {}
@@ -5183,6 +5787,13 @@ Item {
                 if (k !== coverCid) rest[k] = coverFetches[k]
             }
             coverFetches = rest
+            if (path) {
+                stampLog("cover finish cid=" + coverCid)
+                clearCoverRetry(coverCid)
+                catalogCoverReady(coverCid)
+            } else {
+                stampLog("cover fail cid=" + coverCid)
+            }
             var i
             for (i = 0; i < waiters.length; i++) {
                 try { waiters[i](path || "") } catch (e) {}
@@ -5197,37 +5808,55 @@ Item {
             return false
         }
 
-        function poll(left) {
+        function failCover() {
+            settle("")
+            scheduleCoverRetry(coverCid)
+        }
+
+        function pollUntil(t0) {
+            if (coverSettled)
+                return
             if (!files || typeof files.probe !== "function") {
-                settle("")
+                failCover()
                 return
             }
             files.probe(dest, function (n) {
-                if (ready(n)) return
-                if (left <= 0) {
-                    settle("")
+                if (ready(n)) {
+                    clearCoverRetry(coverCid)
                     return
                 }
-                Qt.callLater(function () { poll(left - 1) })
+                if (Date.now() - t0 >= lib.coverTimeoutMs) {
+                    failCover()
+                    return
+                }
+                afterMs(400, function () { pollUntil(t0) })
             })
         }
 
         function startDownload() {
             function go() {
+                stampLog("cover start cid=" + coverCid)
+                var t0 = Date.now()
                 call("storage_module", "downloadToUrl",
                      [coverCid, dest, false, Catalog.BLOCK, false, true], function (accepted) {
+                    if (coverSettled)
+                        return
                     if (accepted && accepted.ok) {
-                        poll(20)
+                        pollUntil(t0)
                         return
                     }
                     if (files && typeof files.probe === "function") {
                         files.probe(dest, function (n) {
-                            settle(ready(n) ? dest : "")
+                            if (ready(n)) {
+                                clearCoverRetry(coverCid)
+                                return
+                            }
+                            failCover()
                         })
                         return
                     }
-                    settle("")
-                }, 20000)
+                    failCover()
+                }, Math.max(200, lib.coverTimeoutMs + 2000))
             }
             if (typeof files.ensureDir === "function") {
                 files.ensureDir(dest, function () { go() })
@@ -5238,7 +5867,10 @@ Item {
 
         if (typeof files.probe === "function") {
             files.probe(dest, function (n) {
-                if (ready(n)) return
+                if (ready(n)) {
+                    clearCoverRetry(coverCid)
+                    return
+                }
                 startDownload()
             })
             return
@@ -5563,8 +6195,167 @@ Item {
         })
     }
 
+    // Off-screen 96px JPEG encoder. Core page rasters are 200-800 KiB;
+    // Delivery only takes a cover under COVER_PNG_MAX (12 KiB).
+    Item {
+        id: coverShrink
+        width: 96
+        height: 144
+        x: 8
+        y: 8
+        z: -20
+        visible: true
+        opacity: 0.01
+        property var thumbJobs: []
+        property bool thumbBusy: false
+        property var thumbJob: null
+        property int thumbTries: 0
+        property bool thumbAwaitPaint: false
+
+        Image {
+            id: coverShrinkSrc
+            width: 96
+            height: 144
+            fillMode: Image.PreserveAspectFit
+            asynchronous: false
+            cache: false
+            sourceSize.width: 96
+            sourceSize.height: 144
+            onStatusChanged: {
+                if (!coverShrink.thumbBusy || coverShrink.thumbJob === null)
+                    return
+                if (status === Image.Ready) {
+                    coverShrink.thumbTries = 0
+                    Qt.callLater(coverShrink.encodeOnce)
+                } else if (status === Image.Error) {
+                    coverShrink.failJob()
+                }
+            }
+        }
+
+        Canvas {
+            id: coverShrinkCanvas
+            width: 96
+            height: 144
+            renderTarget: Canvas.Image
+            renderStrategy: Canvas.Immediate
+            onPaint: {
+                if (!coverShrink.thumbAwaitPaint)
+                    return
+                var ctx = getContext("2d")
+                var w = width
+                var h = height
+                if (!ctx || w < 8 || h < 8)
+                    return
+                ctx.reset()
+                ctx.fillStyle = "#ffffff"
+                ctx.fillRect(0, 0, w, h)
+                ctx.drawImage(coverShrinkSrc, 0, 0, w, h)
+            }
+            onPainted: {
+                if (!coverShrink.thumbAwaitPaint)
+                    return
+                coverShrink.thumbAwaitPaint = false
+                Qt.callLater(coverShrink.afterPaint)
+            }
+        }
+
+        function shrink(dataUrl, done) {
+            if (typeof done !== "function")
+                done = function () {}
+            var url = String(dataUrl || "")
+            if (!url) {
+                done("")
+                return
+            }
+            var mapped = url
+            if (typeof lib.sandboxSourceFor === "function") {
+                try { mapped = String(lib.sandboxSourceFor(url) || url) } catch (e) { mapped = url }
+            }
+            thumbJobs.push({ url: url, mapped: mapped, done: done, usedSandbox: mapped !== url })
+            if (!thumbBusy)
+                nextJob()
+        }
+
+        function nextJob() {
+            if (!thumbJobs.length) {
+                thumbBusy = false
+                thumbJob = null
+                thumbAwaitPaint = false
+                coverShrinkSrc.source = ""
+                return
+            }
+            thumbBusy = true
+            thumbTries = 0
+            thumbAwaitPaint = false
+            thumbJob = thumbJobs.shift()
+            coverShrinkCanvas.width = 96
+            coverShrinkCanvas.height = 144
+            coverShrinkSrc.source = ""
+            coverShrinkSrc.source = thumbJob.mapped || thumbJob.url
+            if (coverShrinkSrc.status === Image.Ready)
+                Qt.callLater(encodeOnce)
+        }
+
+        function failJob() {
+            if (thumbJob && thumbJob.usedSandbox && thumbJob.url
+                    && coverShrinkSrc.source !== thumbJob.url) {
+                thumbJob.usedSandbox = false
+                coverShrinkSrc.source = thumbJob.url
+                return
+            }
+            var cb = thumbJob && thumbJob.done
+            thumbJob = null
+            thumbAwaitPaint = false
+            if (typeof cb === "function")
+                cb("")
+            Qt.callLater(nextJob)
+        }
+
+        function encodeOnce() {
+            if (!thumbBusy || thumbJob === null)
+                return
+            if (thumbTries >= 6) {
+                failJob()
+                return
+            }
+            thumbTries += 1
+            var w = Math.max(32, Math.floor(96 * Math.pow(0.75, thumbTries - 1)))
+            var iw = Number(coverShrinkSrc.paintedWidth) || Number(coverShrinkSrc.implicitWidth) || w
+            var ih = Number(coverShrinkSrc.paintedHeight) || Number(coverShrinkSrc.implicitHeight) || Math.round(w * 1.45)
+            var h = Math.max(32, Math.min(160, Math.round(w * ih / Math.max(1, iw))))
+            coverShrinkCanvas.width = w
+            coverShrinkCanvas.height = h
+            thumbAwaitPaint = true
+            coverShrinkCanvas.requestPaint()
+        }
+
+        function afterPaint() {
+            if (!thumbBusy || thumbJob === null)
+                return
+            var url = ""
+            try { url = String(coverShrinkCanvas.toDataURL("image/jpeg") || "") } catch (e) { url = "" }
+            var bytes = Catalog.rasterFromDataUrl(url)
+            if ((!bytes || bytes.length > Catalog.COVER_PNG_MAX) && thumbTries < 6) {
+                Qt.callLater(encodeOnce)
+                return
+            }
+            if (!bytes || bytes.length > Catalog.COVER_PNG_MAX) {
+                try { url = String(coverShrinkCanvas.toDataURL("image/png") || "") } catch (e2) { url = "" }
+                bytes = Catalog.rasterFromDataUrl(url)
+            }
+            var cb = thumbJob.done
+            thumbJob = null
+            if (typeof cb === "function")
+                cb(bytes && bytes.length <= Catalog.COVER_PNG_MAX ? url : "")
+            Qt.callLater(nextJob)
+        }
+    }
+
     Component.onCompleted: {
         pinSettingsToDataFolder()
         restoreShelf()
+        if (lib.parent)
+            coverShrink.parent = lib.parent
     }
 }

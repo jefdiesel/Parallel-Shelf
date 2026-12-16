@@ -20,7 +20,9 @@ var FILE_BYTES_MAX = 2000000000
 var QUEUE_MAX = 20
 var PAGE_CHARS = 5000
 var DELIVERY_WORKS_MAX = 50
-var DELIVERY_BYTES_MAX = 32768
+var DELIVERY_BYTES_MAX = 49152
+var COVER_INLINE_MAX = 16000
+var COVER_PNG_MAX = 12000
 var BOOK_EXT = ["txt", "md", "pdf", "epub"]
 var AUDIO_EXT = ["mp3", "m4a", "ogg"]
 var TEXT_FONT_MIN = 12
@@ -255,12 +257,49 @@ function isPng(bytes) {
         && s.charCodeAt(3) === 71
 }
 
+function isJpeg(bytes) {
+    var s = String(bytes || "")
+    return s.length >= 3
+        && s.charCodeAt(0) === 0xff
+        && s.charCodeAt(1) === 0xd8
+        && s.charCodeAt(2) === 0xff
+}
+
 function pngFromDataUrl(dataUrl) {
     var s = String(dataUrl || "")
     var prefix = "data:image/png;base64,"
     if (s.indexOf(prefix) !== 0) return ""
     var bytes = b64decode(s.substring(prefix.length))
     return isPng(bytes) ? bytes : ""
+}
+
+function rasterFromDataUrl(dataUrl) {
+    var s = String(dataUrl || "")
+    var png = "data:image/png;base64,"
+    var jpg = "data:image/jpeg;base64,"
+    var b64 = ""
+    if (s.indexOf(png) === 0)
+        b64 = s.substring(png.length)
+    else if (s.indexOf(jpg) === 0)
+        b64 = s.substring(jpg.length)
+    else
+        return ""
+    var bytes = b64decode(b64)
+    if (isPng(bytes) || isJpeg(bytes))
+        return bytes
+    return ""
+}
+
+function inlineCoverDataUrl(raw) {
+    var b64 = cleanInlineCover(raw)
+    if (!b64)
+        return ""
+    var bytes = b64decode(b64)
+    if (isJpeg(bytes))
+        return "data:image/jpeg;base64," + b64
+    if (isPng(bytes))
+        return "data:image/png;base64," + b64
+    return ""
 }
 
 function coverDestName(coverCid) {
@@ -459,6 +498,8 @@ function takeWork(map, order, work, keepSource) {
         }
         var inCover = cleanText(work.cover, 200)
         if (inCover && !existing.cover) existing.cover = inCover
+        var inPng = cleanInlineCover(work.coverPng)
+        if (inPng && !existing.coverPng) existing.coverPng = inPng
         return
     }
     if (order.length >= WORKS_MAX) return
@@ -486,6 +527,8 @@ function takeWork(map, order, work, keepSource) {
     }
     var cover = cleanText(work.cover, 200)
     if (cover) item.cover = cover
+    var png = cleanInlineCover(work.coverPng)
+    if (png) item.coverPng = png
     map[id] = item
     map["cid:" + cid] = item
     order.push(id)
@@ -858,7 +901,25 @@ function publicWork(w) {
     if (chain) item.chain = chain
     var name = isValidLnsName(w.name) ? w.name : ""
     if (name) item.name = name
+    var cover = cleanText(w.cover, 200)
+    if (cover) item.cover = cover
     return item
+}
+
+function cleanInlineCover(raw) {
+    var s = String(raw || "").replace(/\s+/g, "")
+    if (s.indexOf("data:image/png;base64,") === 0)
+        s = s.substring("data:image/png;base64,".length)
+    else if (s.indexOf("data:image/jpeg;base64,") === 0)
+        s = s.substring("data:image/jpeg;base64,".length)
+    if (s.length < 32 || s.length > COVER_INLINE_MAX)
+        return ""
+    var bytes = b64decode(s)
+    if (!isPng(bytes) && !isJpeg(bytes))
+        return ""
+    if (bytes.length < 24 || bytes.length > COVER_PNG_MAX)
+        return ""
+    return s
 }
 
 function cidSetOf(spec) {
@@ -889,7 +950,8 @@ function cidSetOf(spec) {
 // 0.1.x installs still parse it; 0.2.0 fills the shelf even when the catalog
 // CID cannot be fetched from Storage.
 // Delivery max message size is 150 KiB on logos.dev / logos.test; we cap at
-// DELIVERY_WORKS_MAX entries and DELIVERY_BYTES_MAX bytes (32 KiB) for margin.
+// DELIVERY_WORKS_MAX entries and DELIVERY_BYTES_MAX bytes (48 KiB) for margin.
+// Optional small coverPng (base64) is packed after the works list if it fits.
 // Priority order within the cap: own shared works first, F9 kept works second,
 // then others (newest-first within each tier).
 function catalogPointer(cid, works, priority) {
@@ -933,6 +995,30 @@ function catalogPointer(cid, works, priority) {
         return JSON.stringify({ kind: "shelf", cid: cid })
     }
     picked = byAddTime(picked)
+    var byCid = {}
+    for (i = 0; i < deduped.length; i++) {
+        if (deduped[i] && deduped[i].cid)
+            byCid[cleanText(deduped[i].cid, 200)] = deduped[i]
+    }
+    for (i = picked.length - 1; i >= 0; i--) {
+        var src = byCid[cleanText(picked[i].cid, 200)]
+        var png = src ? cleanInlineCover(src.coverPng) : ""
+        if (!png)
+            continue
+        var withPng = {}
+        var k
+        for (k in picked[i]) {
+            if (Object.prototype.hasOwnProperty.call(picked[i], k))
+                withPng[k] = picked[i][k]
+        }
+        withPng.coverPng = png
+        var oldEnc = escapeAscii(JSON.stringify(picked[i]))
+        var newEnc = escapeAscii(JSON.stringify(withPng))
+        if (used - oldEnc.length + newEnc.length > DELIVERY_BYTES_MAX)
+            continue
+        used += newEnc.length - oldEnc.length
+        picked[i] = withPng
+    }
     return escapeAscii(JSON.stringify({ kind: "shelf", cid: cid, works: picked }))
 }
 

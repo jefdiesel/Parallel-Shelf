@@ -1793,6 +1793,8 @@ Item {
                             deliveryNetwork = guessed || deliveryNetwork || "unknown"
                             stampLog("network=" + deliveryNetwork + " (reused node)")
                         } else {
+                            if (guessed)
+                                deliveryNetwork = guessed
                             stampLog("network=" + (deliveryNetwork || "logos.dev") + " (created)")
                         }
                         call("delivery_module", "getNodeInfo", ["ENR"], function (enr) {
@@ -1800,8 +1802,10 @@ Item {
                             if (enrVal)
                                 stampLog("node ENR=" + clipLog(stringifySmall(enrVal), 160))
                             var guessed2 = guessNetwork(rlnVal, configs, "", enrVal)
-                            if (reused && guessed2)
+                            if (guessed2 && guessed2 !== deliveryNetwork) {
                                 deliveryNetwork = guessed2
+                                stampLog("network=" + deliveryNetwork + " (from node)")
+                            }
                         })
                     })
                 })

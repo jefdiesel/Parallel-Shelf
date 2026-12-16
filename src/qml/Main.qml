@@ -119,7 +119,7 @@ Item {
 
     Timer {
         id: refreshPinRelease
-        interval: 250
+        interval: 800
         repeat: false
         onTriggered: root.releaseRefreshPins()
     }
@@ -596,17 +596,38 @@ Item {
         return true
     }
 
-    function cachedCoverUrlForWork(work) {
-        if (!work || !work.cid || work.kind === "audiobook") return ""
-        if (!root.sandboxImageRegistry || !root.hasSandboxImagesApi()) return ""
+    function cachedCoverUrlsForWork(work) {
+        var urls = []
+        var seen = {}
+        function add(u) {
+            u = String(u || "")
+            if (!u || seen[u]) return
+            seen[u] = true
+            urls.push(u)
+        }
+        if (!work || !work.cid || work.kind === "audiobook") return urls
+        if (!root.sandboxImageRegistry || !root.hasSandboxImagesApi()) return urls
         var cid = Catalog.cleanText(work.cid, 200)
-        if (!cid) return ""
+        if (!cid) return urls
         var ext = Catalog.extensionOf(work.filename)
         var key = ""
         if (ext === "pdf") key = SandboxImg.pageCacheKey(cid, 0, 640)
         else if (ext === "epub") key = SandboxImg.epubCoverCacheKey(cid)
-        if (!key) return ""
-        return SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry, key)
+        if (key)
+            add(SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry, key))
+        var coverCid = Catalog.cleanText(work.cover, 200)
+        if (coverCid)
+            add(SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry, "cover:" + coverCid))
+        var inlinePng = Catalog.cleanInlineCover(work.coverPng)
+        if (inlinePng)
+            add(SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry,
+                "coverpng:" + inlinePng.substring(0, 48)))
+        return urls
+    }
+
+    function cachedCoverUrlForWork(work) {
+        var urls = root.cachedCoverUrlsForWork(work)
+        return urls.length ? urls[0] : ""
     }
 
     function refresh() {
@@ -687,11 +708,15 @@ Item {
             if (othersChanged) resetting = resetting.concat(nextOthers)
             for (i = 0; i < resetting.length; i++) {
                 var rw = resetting[i]
-                var url = root.cachedCoverUrlForWork(rw)
-                if (url && !pinnedUrlSet[url]) {
-                    root.retainSandboxImageUrl(url)
-                    pinnedUrlSet[url] = true
-                    keptPins.push({ cid: Catalog.cleanText(rw.cid, 200), url: url })
+                var pinned = root.cachedCoverUrlsForWork(rw)
+                var p
+                for (p = 0; p < pinned.length; p++) {
+                    var url = pinned[p]
+                    if (url && !pinnedUrlSet[url]) {
+                        root.retainSandboxImageUrl(url)
+                        pinnedUrlSet[url] = true
+                        keptPins.push({ cid: Catalog.cleanText(rw.cid, 200), url: url })
+                    }
                 }
             }
         }

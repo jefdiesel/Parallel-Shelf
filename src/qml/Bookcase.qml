@@ -354,11 +354,10 @@ Item {
                             }
                             property string coverCidKey: card.modelData
                                 ? (String(card.modelData.cid || "") + ":"
-                                   + String(card.modelData.filename || "") + ":"
-                                   + String(card.modelData.cover || "") + ":"
-                                   + String((card.modelData.coverPng || "").length)) : ""
+                                   + String(card.modelData.filename || "")) : ""
                             property string coverSrc: ""
                             property string coverSandboxUrl: ""
+                            property string armedCid: ""
                             property int coverGen: 0
                             property bool coverDestroyed: false
                             property bool coverWait: false
@@ -368,18 +367,28 @@ Item {
                             function releaseCoverSandbox() {
                                 var prev = coverArt.coverSandboxUrl
                                 coverArt.coverSandboxUrl = ""
+                                coverArt.armedCid = ""
                                 if (prev && coverArt.coverSrc === prev)
                                     coverArt.coverSrc = ""
                                 if (prev && bay.app && typeof bay.app.releaseSandboxImageUrl === "function")
                                     bay.app.releaseSandboxImageUrl(prev)
                             }
                             function armCover() {
+                                var scid = card.modelData ? Catalog.cleanText(card.modelData.cid, 200) : ""
+                                // Add/announce mutates coverPng and refresh() rebuilds the
+                                // shelf list. Do not drop a cover that is already showing
+                                // for this same book.
+                                if (scid && coverArt.armedCid === scid
+                                        && coverArt.status === Image.Ready
+                                        && coverArt.coverSandboxUrl) {
+                                    coverWait = false
+                                    return
+                                }
                                 coverRetry.stop()
                                 coverTries = 0
                                 coverWait = false
                                 var gen = ++coverArt.coverGen
                                 if (coverArt.useSandboxImages) {
-                                    var scid = card.modelData ? Catalog.cleanText(card.modelData.cid, 200) : ""
                                     var ext = card.modelData ? Catalog.extensionOf(card.modelData.filename) : ""
                                     var isPdf = !!(scid && card.modelData && card.modelData.kind !== "audiobook"
                                                    && ext === "pdf")
@@ -395,35 +404,46 @@ Item {
                                         coverWait = false
                                         if (gotUrl) {
                                             var prev = coverArt.coverSandboxUrl
+                                            coverArt.armedCid = scid
                                             coverArt.coverSandboxUrl = gotUrl
                                             coverArt.coverSrc = gotUrl
-                                            if (prev && bay.app && typeof bay.app.releaseSandboxImageUrl === "function")
+                                            if (prev && prev !== gotUrl && bay.app
+                                                    && typeof bay.app.releaseSandboxImageUrl === "function")
                                                 bay.app.releaseSandboxImageUrl(prev)
                                             return
                                         }
+                                        if (coverArt.status === Image.Ready && coverArt.coverSandboxUrl)
+                                            return
                                         coverArt.releaseCoverSandbox()
                                     }
                                     var catalogCover = card.modelData
                                         ? Catalog.cleanText(card.modelData.cover, 200) : ""
                                     var inlineCover = card.modelData
                                         ? Catalog.cleanInlineCover(card.modelData.coverPng) : ""
+                                    // Local page/EPUB rasters beat Delivery thumbnails. Inline
+                                    // JPEG is for the catalog announce, not a reason to replace
+                                    // a cover already on this card.
+                                    if (isPdf && bay.app && typeof bay.app.requestSandboxPage === "function") {
+                                        coverWait = true
+                                        bay.app.requestSandboxPage(scid, 0, 640, onCoverDone)
+                                        return
+                                    }
+                                    if (isEpub && bay.app && typeof bay.app.requestSandboxEpubCover === "function") {
+                                        coverWait = true
+                                        bay.app.requestSandboxEpubCover(scid, onCoverDone)
+                                        return
+                                    }
                                     if ((catalogCover || inlineCover) && bay.app
                                             && typeof bay.app.requestCatalogCover === "function") {
                                         coverWait = true
                                         bay.app.requestCatalogCover(card.modelData, onCoverDone)
                                         return
                                     }
-                                    if (!isPdf && !isEpub) {
-                                        coverArt.releaseCoverSandbox()
-                                        coverArt.coverSrc = ""
-                                        coverWait = false
+                                    if (coverArt.status === Image.Ready && coverArt.coverSandboxUrl)
                                         return
-                                    }
-                                    coverWait = true
-                                    if (isPdf && bay.app && typeof bay.app.requestSandboxPage === "function")
-                                        bay.app.requestSandboxPage(scid, 0, 640, onCoverDone)
-                                    else if (isEpub && bay.app && typeof bay.app.requestSandboxEpubCover === "function")
-                                        bay.app.requestSandboxEpubCover(scid, onCoverDone)
+                                    coverArt.releaseCoverSandbox()
+                                    coverArt.coverSrc = ""
+                                    coverWait = false
                                     return
                                 }
                                 coverArt.releaseCoverSandbox()

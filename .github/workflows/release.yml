@@ -49,8 +49,10 @@ jobs:
       # macos-14 and macos-15-xlarge fail immediately (no runner). macos-15
       # queues without starting. macos-latest is the hosted Darwin pool that
       # can still acquire; leave it queued rather than cancel for linux-only.
+      # Skip a published core so a forced view rebuild can take that runner
+      # instead of sitting behind a second Darwin queue.
       build_runners: '{"darwin-arm64":"macos-latest"}'
-      skip_if_published: ${{ inputs.force != true && inputs.force != 'true' }}
+      skip_if_published: true
   release:
     needs: release-core
     uses: logos-co/logos-modules-release-action/.github/workflows/release.yml@bbdc52871dc4305c8007923e1b08738ad2dd6b50

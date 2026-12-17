@@ -539,6 +539,7 @@ test("release publishes core as its own module_path, then the view", () => {
   assert.match(release, /macos-latest/)
   assert.match(release, /build_runners: '\{\"darwin-arm64\":\"macos-latest\"\}'/)
   assert.doesNotMatch(release, /"darwin-arm64":"macos-15"/)
+  assert.match(release, /skip_if_published: true/)
   assert.match(release, /skip_if_published/)
 })
 

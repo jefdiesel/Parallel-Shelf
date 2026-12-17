@@ -346,48 +346,15 @@ Item {
                    "Ben re-advertises the book after downloading")
         }
 
-        function test_an_audiobook_arrives_byte_for_byte() {
-            var sound = ""
-            var i
-            for (i = 0; i < 3000; i++) sound += String.fromCharCode(i % 256)
-
+        function test_add_rejects_audio_files() {
             var ana = install()
-            var ben = install()
             running(ana)
-            running(ben)
-            share(ana, "Night Reading", "Cal", file("night.mp3", sound))
-            has(ana, 1)
-            has(ben, 1)
-
-            var work = ben.shelf.shownOthers[0]
-            compare(work.kind, "audiobook")
-            ben.shelf.open(work)
-            compare(ben.shelf.player, null)
-            verify(ben.shelf.listeningNote.indexOf("Audio playback is not available") >= 0)
-            ben.shelf.closePlayer()
-            compare(ben.shelf.listening, null)
-
-            var savedPath = ""
-            ben.shelf.library.saveReady.connect(function (w, path) { savedPath = path })
-            ben.shelf.download(work)
-            tryVerify(function () { return savedPath.length > 0 }, 8000, "audiobook downloads from Storage")
-            verify(savedPath.indexOf("/Downloads/Parallel Shelf/") >= 0,
-                   "audiobook saved into Downloads/Parallel Shelf/")
-            verify(ben.shelf.notice.indexOf("Saved to Downloads/Parallel Shelf/") === 0,
-                   "notice tells the user where the file went")
-            compare(Bytes.readFile(savedPath), sound)
-            verify(ben.basecamp.advertised[work.cid] === true,
-                   "audiobook download advertises the CID")
-
-            // Downloading again must not overwrite the existing file.
-            var firstPath = savedPath
-            savedPath = ""
-            ben.shelf.download(work)
-            tryVerify(function () { return savedPath.length > 0 }, 8000, "second audiobook download succeeds")
-            verify(savedPath !== firstPath, "second download uses a distinct name instead of overwriting")
-            verify(savedPath.indexOf(" (") >= 0, "second download appends a number suffix")
-            compare(Bytes.readFile(firstPath), sound)
-            compare(Bytes.readFile(savedPath), sound)
+            var said = []
+            ana.shelf.library.shareFailed.connect(function (why) { said.push(why) })
+            ana.shelf.library.share("Night Reading", "Cal", file("night.mp3", "sound"))
+            tryVerify(function () { return said.length === 1 }, 5000, "mp3 is refused")
+            compare(said[0], Catalog.SUPPORTED_FILES)
+            compare(ana.shelf.library.works.length, 0)
         }
 
         function test_shelf_fills_from_delivery_when_catalog_file_is_unreachable() {
@@ -1862,7 +1829,7 @@ Item {
             var forged = {
                 kind: "parallel-shelf", version: 1, works: [
                     { id: honestId, title: "Replaced", filename: "x.txt", cid: "zDvElsewhere", addedAt: 9 },
-                    { id: "../../../home/ben/.bashrc", title: "Climb out", filename: "a.mp3", cid: "zDv1", addedAt: 8 },
+                    { id: "../../../home/ben/.bashrc", title: "Climb out", filename: "a.txt", cid: "zDv1", addedAt: 8 },
                     { id: "prog", title: "A program", filename: "run.sh", cid: "zDv2", addedAt: 7 },
                     { id: "markup", title: "<b>Bold</b> <img src='http://example.com/x.png'>", filename: "m.txt", cid: "zDv3", addedAt: 6 },
                     { title: "No id", filename: "n.txt", cid: "zDv4" },
@@ -1929,7 +1896,7 @@ Item {
                 "Give it a title.",
                 "Choose a file.",
                 "Use the full path to the file, starting with /.",
-                "That file type is not supported. Use txt, md, pdf, epub, mp3, m4a or ogg."
+                Catalog.SUPPORTED_FILES
             ])
             compare(ana.shelf.library.works.length, 0)
 
@@ -1942,12 +1909,12 @@ Item {
             var ana = install()
             running(ana)
             share(ana, "River Walks", "Nia", file("walks.txt", "walks"))
-            share(ana, "Night Reading", "Cal", file("reading.mp3", "sound"))
+            share(ana, "Night Reading", "Cal", file("reading.txt", "sound"))
             ana.shelf.query = "nia"
             ana.shelf.refresh()
             compare(ana.shelf.shown.length, 1)
             compare(ana.shelf.shown[0].title, "River Walks")
-            ana.shelf.query = "audiobook"
+            ana.shelf.query = "night"
             ana.shelf.refresh()
             compare(ana.shelf.shown[0].title, "Night Reading")
             ana.shelf.query = "nothing like this"

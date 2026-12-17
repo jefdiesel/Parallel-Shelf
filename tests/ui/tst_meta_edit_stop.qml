@@ -131,11 +131,11 @@ Item {
 
         function test_autofill_keeps_typed_title_and_refills_auto_fields() {
             var f1 = file("Documents/first-book.epub", "dummy1")
-            var f2 = file("Documents/second-book.mp3", "dummy2")
+            var f2 = file("Documents/second-book.pdf", "dummy2")
             var f3 = file("Documents/third-note.txt", "dummy3")
             var map = {}
             map[f1] = { title: "Auto One", author: "Author One", source: "epub" }
-            map[f2] = { title: "Auto Two", author: "Author Two", source: "audio" }
+            map[f2] = { title: "Auto Two", author: "Author Two", source: "pdf" }
             map[f3] = { title: "Auto Three", author: "", source: "filename" }
 
             var ana = install({ fileMetaMap: map })

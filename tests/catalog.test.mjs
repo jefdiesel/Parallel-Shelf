@@ -22,6 +22,7 @@ const bytes = (text) => Buffer.from(text, "utf8").toString("latin1")
 
 const river = { id: "a1", title: "River", author: "Nia", filename: "river.txt", cid: "zDvRiver", size: 12, addedAt: 1 }
 const night = { id: "b2", title: "Night", author: "Cal", filename: "night.mp3", cid: "zDvNight", size: 40, addedAt: 2 }
+const tide = { id: "c3", title: "Tide", author: "Bo", filename: "tide.txt", cid: "zDvTide", size: 20, addedAt: 3 }
 
 test("text is trimmed, flattened to one line and capped", () => {
   assert.equal(c.cleanText("  Ada \n  Lovelace  ", 80), "Ada Lovelace")
@@ -30,14 +31,17 @@ test("text is trimmed, flattened to one line and capped", () => {
   assert.equal(c.cleanText("a\u0000b", 10), "ab")
 })
 
-test("the file extension decides book or audiobook", () => {
+test("the file extension decides a supported book, and rejects audio", () => {
   assert.equal(c.kindOf("notes.MD"), "book")
   assert.equal(c.kindOf("scan.pdf"), "book")
   assert.equal(c.kindOf("novel.epub"), "book")
   assert.equal(c.kindOf("NOVEL.EPUB"), "book")
-  assert.equal(c.kindOf("talk.mp3"), "audiobook")
+  assert.equal(c.kindOf("talk.mp3"), "")
+  assert.equal(c.kindOf("talk.m4a"), "")
+  assert.equal(c.kindOf("radio.ogg"), "")
   assert.equal(c.kindOf("setup.exe"), "")
   assert.equal(c.kindOf("no-extension"), "")
+  assert.equal(c.SUPPORTED_FILES, "That file type is not supported. Use pdf, epub, txt or md.")
   assert.equal(c.isText("a.txt"), true)
   assert.equal(c.isText("a.pdf"), false)
   assert.equal(c.isText("a.epub"), false)
@@ -127,10 +131,11 @@ test("a PDF in memory becomes reader pages without a dest file", () => {
 })
 
 test("merging two shelves keeps every work once, oldest first", () => {
-  const merged = c.merge([river], [night, river])
-  same(merged.map((w) => w.id), ["a1", "b2"])
+  const merged = c.merge([river], [tide, river])
+  same(merged.map((w) => w.id), ["a1", "c3"])
   assert.equal(merged[0].kind, "book")
-  assert.equal(merged[1].kind, "audiobook")
+  assert.equal(merged[1].kind, "book")
+  assert.equal(c.merge([river], [night, river]).length, 1)
 })
 
 test("a later catalog cannot rewrite a work that is already listed", () => {
@@ -372,22 +377,22 @@ test("a full shelf takes nothing new and loses nothing", () => {
 })
 
 test("a date in the future does not put a work first", () => {
-  const future = { ...night, id: "f1", addedAt: Date.now() + 10 * c.DAY_MS }
+  const future = { ...tide, id: "f1", addedAt: Date.now() + 10 * c.DAY_MS }
   const today = { ...river, addedAt: Date.now() }
   same(c.merge([future, today], null).map((w) => w.id), ["a1", "f1"])
 })
 
 test("search looks at title, author and kind", () => {
-  const [work] = c.merge([night], null)
-  assert.equal(c.matches(work, "nig"), true)
-  assert.equal(c.matches(work, "CAL"), true)
-  assert.equal(c.matches(work, "audiobook"), true)
+  const [work] = c.merge([tide], null)
+  assert.equal(c.matches(work, "tid"), true)
+  assert.equal(c.matches(work, "BO"), true)
+  assert.equal(c.matches(work, "book"), true)
   assert.equal(c.matches(work, "river"), false)
   assert.equal(c.matches(work, ""), true)
 })
 
 test("a catalog document is plain ASCII and reads back unchanged", () => {
-  const works = c.merge([{ ...river, title: "Књига о реци", author: "Ana 🌊" }, night], null)
+  const works = c.merge([{ ...river, title: "Књига о реци", author: "Ana 🌊" }, tide], null)
   const text = c.catalogDocument(works)
   assert.match(text, /^[\x00-\x7e]*$/)
   same(c.readCatalog(text), works)
@@ -419,7 +424,7 @@ test("0.2.0 announcement carries inline entries, stays small, and is 0.1.x compa
     holdPath: "/Users/me/hold",
     mine: true,
   }
-  const msg = c.catalogPointer("zDvCatalog", [localRiver, night])
+  const msg = c.catalogPointer("zDvCatalog", [localRiver, tide])
   // Pure ASCII and strictly under Delivery's 150 KiB limit (capped at 48 KiB)
   assert.match(msg, /^[\x00-\x7e]*$/)
   assert.ok(msg.length <= c.DELIVERY_BYTES_MAX)
@@ -435,7 +440,7 @@ test("0.2.0 announcement carries inline entries, stays small, and is 0.1.x compa
   assert.equal(ann.cid, "zDvCatalog")
   assert.equal(ann.works.length, 2)
   assert.equal(ann.works[0].title, "Књига о реци")
-  assert.equal(ann.works[1].title, "Night")
+  assert.equal(ann.works[1].title, "Tide")
   const annB64 = c.readAnnouncement(base64(msg))
   assert.equal(annB64.cid, "zDvCatalog")
   assert.equal(annB64.works.length, 2)
@@ -622,13 +627,13 @@ test("isPageStub spots the page-count placeholder and nothing else", () => {
   assert.equal(c.isPageStub("hello"), false)
 })
 
-test("picker kindLabel maps supported extensions to Book or Audiobook", () => {
+test("picker kindLabel maps supported extensions to Book", () => {
   assert.equal(c.kindLabel("book.pdf"), "Book")
   assert.equal(c.kindLabel("notes.MD"), "Book")
   assert.equal(c.kindLabel("story.txt"), "Book")
-  assert.equal(c.kindLabel("chapter.mp3"), "Audiobook")
-  assert.equal(c.kindLabel("talk.m4a"), "Audiobook")
-  assert.equal(c.kindLabel("radio.ogg"), "Audiobook")
+  assert.equal(c.kindLabel("chapter.mp3"), "")
+  assert.equal(c.kindLabel("talk.m4a"), "")
+  assert.equal(c.kindLabel("radio.ogg"), "")
   assert.equal(c.kindLabel("archive.zip"), "")
   assert.equal(c.kindLabel("photo.png"), "")
 })
@@ -660,7 +665,7 @@ test("pickerRows puts supported files first newest-first, hides others, folders 
       modified: new Date(2025, 6, 14, 10, 0, 0).getTime() },
     { name: "zebra-new.pdf", path: "/d/zebra-new.pdf", dir: false, size: 2400000,
       modified: new Date(2026, 11, 6, 16, 51, 0).getTime() },
-    { name: "mid.mp3", path: "/d/mid.mp3", dir: false, size: 500000,
+    { name: "mid.md", path: "/d/mid.md", dir: false, size: 500000,
       modified: new Date(2026, 11, 3, 9, 0, 0).getTime() },
     { name: "ignore.exe", path: "/d/ignore.exe", dir: false, size: 999, modified: now },
     { name: "photo.jpg", path: "/d/photo.jpg", dir: false, size: 999, modified: now },
@@ -668,7 +673,7 @@ test("pickerRows puts supported files first newest-first, hides others, folders 
   const rows = c.pickerRows(entries, "", now)
   same(rows.map((r) => r.rowType + ":" + r.name), [
     "file:zebra-new.pdf",
-    "file:mid.mp3",
+    "file:mid.md",
     "file:alpha-old.txt",
     "heading:Folders",
     "folder:Alpha",
@@ -677,7 +682,7 @@ test("pickerRows puts supported files first newest-first, hides others, folders 
   assert.equal(rows[0].kind, "Book")
   assert.equal(rows[0].sizeText, "2.4 MB")
   assert.equal(rows[0].dateText, "Today 4:51 PM")
-  assert.equal(rows[1].kind, "Audiobook")
+  assert.equal(rows[1].kind, "Book")
   assert.equal(rows[1].dateText, "Dec 3")
   assert.equal(rows[2].dateText, "2025-07-14")
 })
@@ -686,10 +691,10 @@ test("pickerRows sorts files A-Z when dates are absent and omits Folders heading
   const entries = [
     { name: "zebra.pdf", path: "/d/zebra.pdf", dir: false, size: 100 },
     { name: "Alpha.txt", path: "/d/Alpha.txt", dir: false, size: 50 },
-    { name: "mid.ogg", path: "/d/mid.ogg", dir: false, size: 75 },
+    { name: "mid.md", path: "/d/mid.md", dir: false, size: 75 },
   ]
   const rows = c.pickerRows(entries, "")
-  same(rows.map((r) => r.name), ["Alpha.txt", "mid.ogg", "zebra.pdf"])
+  same(rows.map((r) => r.name), ["Alpha.txt", "mid.md", "zebra.pdf"])
   assert.equal(rows.some((r) => r.rowType === "heading"), false)
   assert.equal(rows[0].dateText, "")
 })
@@ -779,17 +784,18 @@ test("epub works are accepted, checked by shareHit, and ignored cleanly by old c
                      filename: "pride.epub", cid: "zDvPride", size: 600000, addedAt: 3 }
   const doc = c.catalogDocument([river, epubWork, night])
   const parsed = c.readCatalog(doc)
-  assert.equal(parsed.length, 3)
-  assert.equal(parsed[2].kind, "book")
-  assert.equal(parsed[2].filename, "pride.epub")
+  assert.equal(parsed.length, 2)
+  assert.equal(parsed[1].kind, "book")
+  assert.equal(parsed[1].filename, "pride.epub")
+  assert.equal(parsed.some((w) => w.filename === "night.mp3"), false)
 
   // Simulate an older client whose BOOK_EXT does not include "epub"
   const oldSandbox = {}
   vm.runInNewContext(source, oldSandbox)
   oldSandbox.BOOK_EXT = ["txt", "md", "pdf"]
   const oldParsed = oldSandbox.readCatalog(doc)
-  assert.equal(oldParsed.length, 2)
-  same(oldParsed.map((w) => w.id), ["a1", "b2"])
+  assert.equal(oldParsed.length, 1)
+  same(oldParsed.map((w) => w.id), ["a1"])
 
   const ann = c.catalogPointer("zDvCatWithEpub", [river, epubWork])
   const oldAnn = oldSandbox.readAnnouncement(ann)
@@ -1215,6 +1221,21 @@ test("LNS resolve, readLezFile parsing, missing-module detection, and type check
   assert.equal(c.sniffExtension("%PDF-1.7\n"), "pdf")
   assert.equal(c.sniffExtension("PK\x03\x04epub"), "epub")
   assert.equal(c.sniffExtension("Hello plain book\n"), "txt")
+  assert.equal(c.sniffExtension("ID3audio"), "")
+  assert.equal(c.sniffExtension("OggS...."), "")
+})
+
+test("hidden cards keep title and author for Dashboard rows", () => {
+  let raw = c.addHiddenCard("", { cid: river.cid, title: "River", author: "Nia" })
+  const listed = c.readHiddenCards(raw)
+  assert.equal(listed.length, 1)
+  assert.equal(listed[0].cid, river.cid)
+  assert.equal(listed[0].title, "River")
+  assert.equal(listed[0].author, "Nia")
+  raw = c.addHiddenCard(raw, { cid: river.cid, title: "River again", author: "Nia" })
+  assert.equal(c.readHiddenCards(raw).length, 1)
+  raw = c.removeHiddenCard(raw, river.cid)
+  same(c.readHiddenCards(raw), [])
 })
 
 test("kept works store cleans, dedupes by CID, removes, and survives serialization", () => {
@@ -1236,13 +1257,13 @@ test("kept works store cleans, dedupes by CID, removes, and survives serializati
   assert.equal(list2.length, 1)
   assert.equal(list2[0].addedAt, river.addedAt)
 
-  raw = c.addKept(raw, night)
+  raw = c.addKept(raw, tide)
   assert.equal(c.readKept(raw).length, 2)
-  assert.equal(c.isKeptCid(raw, night.cid), true)
+  assert.equal(c.isKeptCid(raw, tide.cid), true)
 
   raw = c.removeKept(raw, river.cid)
   assert.equal(c.isKeptCid(raw, river.cid), false)
-  assert.equal(c.isKeptCid(raw, night.cid), true)
+  assert.equal(c.isKeptCid(raw, tide.cid), true)
   assert.equal(c.readKept(raw).length, 1)
 })
 

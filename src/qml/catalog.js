@@ -23,8 +23,9 @@ var DELIVERY_WORKS_MAX = 50
 var DELIVERY_BYTES_MAX = 49152
 var COVER_INLINE_MAX = 16000
 var COVER_PNG_MAX = 12000
-var BOOK_EXT = ["txt", "md", "pdf", "epub"]
+var BOOK_EXT = ["pdf", "epub", "txt", "md"]
 var AUDIO_EXT = ["mp3", "m4a", "ogg"]
+var SUPPORTED_FILES = "That file type is not supported. Use pdf, epub, txt or md."
 var TEXT_FONT_MIN = 12
 var TEXT_FONT_MAX = 28
 var TEXT_FONT_DEFAULT = 17
@@ -73,7 +74,6 @@ function extensionOf(name) {
 
 function kindOf(filename) {
     var ext = extensionOf(filename)
-    if (AUDIO_EXT.indexOf(ext) >= 0) return "audiobook"
     if (BOOK_EXT.indexOf(ext) >= 0) return "book"
     return ""
 }
@@ -1831,6 +1831,58 @@ function filterWithdrawn(works, rawOrList) {
     return out
 }
 
+function readHiddenCards(raw) {
+    var arr = Array.isArray(raw) ? raw : readJson(String(raw || ""))
+    if (!Array.isArray(arr)) return []
+    var out = []
+    var seen = {}
+    var i
+    for (i = 0; i < arr.length; i++) {
+        var item = arr[i]
+        if (!item || typeof item !== "object") continue
+        var cid = cleanText(item.cid, 200)
+        if (!cid || seen[cid]) continue
+        seen[cid] = true
+        out.push({
+            cid: cid,
+            title: cleanText(item.title, TITLE_MAX) || cid,
+            author: cleanText(item.author, AUTHOR_MAX)
+        })
+    }
+    if (out.length > WITHDRAWN_MAX)
+        out = out.slice(out.length - WITHDRAWN_MAX)
+    return out
+}
+
+function addHiddenCard(raw, work) {
+    var cid = cleanText(work && work.cid, 200)
+    var list = readHiddenCards(raw)
+    if (!cid) return JSON.stringify(list)
+    var title = cleanText(work && work.title, TITLE_MAX) || cid
+    var author = cleanText(work && work.author, AUTHOR_MAX)
+    var next = []
+    var i
+    for (i = 0; i < list.length; i++) {
+        if (list[i].cid !== cid) next.push(list[i])
+    }
+    next.push({ cid: cid, title: title, author: author })
+    if (next.length > WITHDRAWN_MAX)
+        next = next.slice(next.length - WITHDRAWN_MAX)
+    return JSON.stringify(next)
+}
+
+function removeHiddenCard(raw, cid) {
+    var key = cleanText(cid, 200)
+    var list = readHiddenCards(raw)
+    if (!key) return JSON.stringify(list)
+    var out = []
+    var i
+    for (i = 0; i < list.length; i++) {
+        if (list[i].cid !== key) out.push(list[i])
+    }
+    return JSON.stringify(out)
+}
+
 function readKept(raw) {
     var arr = Array.isArray(raw) ? raw : readJson(String(raw || ""))
     if (!Array.isArray(arr)) return []
@@ -2071,9 +2123,6 @@ function extensionForContentType(contentType) {
     if (ct === "application/epub+zip") return "epub"
     if (ct === "text/plain") return "txt"
     if (ct === "text/markdown" || ct === "text/x-markdown") return "md"
-    if (ct === "audio/mpeg" || ct === "audio/mp3") return "mp3"
-    if (ct === "audio/mp4" || ct === "audio/x-m4a" || ct === "audio/m4a" || ct === "audio/aac") return "m4a"
-    if (ct === "audio/ogg" || ct === "application/ogg") return "ogg"
     return ""
 }
 
@@ -2108,11 +2157,11 @@ function sniffExtension(bytes) {
     if (s.length >= 4 && s.charCodeAt(0) === 0x50 && s.charCodeAt(1) === 0x4b
             && s.charCodeAt(2) === 0x03 && s.charCodeAt(3) === 0x04)
         return "epub"
-    if (s.length >= 3 && s.substring(0, 3) === "ID3") return "mp3"
+    if (s.length >= 3 && s.substring(0, 3) === "ID3") return ""
     if (s.length >= 2 && (s.charCodeAt(0) & 0xff) === 0xff && ((s.charCodeAt(1) & 0xe0) === 0xe0))
-        return "mp3"
-    if (s.length >= 8 && s.substring(4, 8) === "ftyp") return "m4a"
-    if (s.length >= 4 && s.substring(0, 4) === "OggS") return "ogg"
+        return ""
+    if (s.length >= 8 && s.substring(4, 8) === "ftyp") return ""
+    if (s.length >= 4 && s.substring(0, 4) === "OggS") return ""
     var i, bad = 0, limit = Math.min(s.length, 512)
     for (i = 0; i < limit; i++) {
         var code = s.charCodeAt(i) & 0xff

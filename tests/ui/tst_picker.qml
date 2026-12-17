@@ -52,7 +52,7 @@ Item {
             writeBytes(recentDownloads + "/Nested/nested-deep.pdf", "%PDF-1.4 nested")
             wait(1150)
 
-            writeBytes(recentDesktop + "/mmm-mid.mp3", "ID3audio")
+            writeBytes(recentDesktop + "/mmm-mid.md", "# mid note")
             wait(1150)
 
             writeBytes(pickerDir + "/zebra-new.pdf", "%PDF-1.4 newer book")
@@ -189,9 +189,9 @@ Item {
             compare(picker.rows[0].folderLabel, "Downloads")
             compare(picker.rows[0].kind, "Book")
 
-            compare(picker.rows[1].name, "mmm-mid.mp3")
+            compare(picker.rows[1].name, "mmm-mid.md")
             compare(picker.rows[1].folderLabel, "Desktop")
-            compare(picker.rows[1].kind, "Audiobook")
+            compare(picker.rows[1].kind, "Book")
 
             compare(picker.rows[2].name, "aaa-old.md")
             compare(picker.rows[2].folderLabel, "Documents")
@@ -292,12 +292,12 @@ Item {
                 { name: "ZFolder", path: "/books/ZFolder", dir: true },
                 { name: "AFolder", path: "/books/AFolder", dir: true },
                 { name: "zebra.pdf", path: "/books/zebra.pdf", dir: false, size: 1200 },
-                { name: "alpha.mp3", path: "/books/alpha.mp3", dir: false, size: 5000 },
+                { name: "alpha.md", path: "/books/alpha.md", dir: false, size: 5000 },
                 { name: "junk.bin", path: "/books/junk.bin", dir: false, size: 10 }
             ])
             compare(p.rows.length, 5)
-            compare(p.rows[0].name, "alpha.mp3")
-            compare(p.rows[0].kind, "Audiobook")
+            compare(p.rows[0].name, "alpha.md")
+            compare(p.rows[0].kind, "Book")
             compare(p.rows[1].name, "zebra.pdf")
             compare(p.rows[2].rowType, "heading")
             compare(p.rows[3].name, "AFolder")
@@ -349,7 +349,7 @@ Item {
             // Clicking a folder emits listed
             p.show("/books", [
                 { name: "AFolder", path: "/books/AFolder", dir: true },
-                { name: "alpha.mp3", path: "/books/alpha.mp3", dir: false, size: 5000 }
+                { name: "alpha.md", path: "/books/alpha.md", dir: false, size: 5000 }
             ])
             tryVerify(function () { return p.listView.itemAtIndex(2) !== null }, 2000)
             mouseClick(p.listView.itemAtIndex(2))
@@ -357,7 +357,7 @@ Item {
 
             // Escape closes
             p.show("/books", [
-                { name: "alpha.mp3", path: "/books/alpha.mp3", dir: false, size: 5000 }
+                { name: "alpha.md", path: "/books/alpha.md", dir: false, size: 5000 }
             ])
             tryVerify(function () { return search.activeFocus }, 2000)
             keyClick(Qt.Key_Escape)

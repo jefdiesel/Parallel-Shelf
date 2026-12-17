@@ -291,6 +291,7 @@ Item {
         property string readingPositions: ""
         property string overrides: ""
         property string withdrawn: ""
+        property string hiddenCards: ""
         property string kept: ""
         // Test runs set this to a /parallel-shelf-test/... topic (Catalog.topicFor).
         property string topicOverride: ""
@@ -368,11 +369,23 @@ Item {
         saved.withdrawn = Catalog.addWithdrawn(saved.withdrawn, cid)
     }
 
+    function rememberHiddenCard(work) {
+        var cid = Catalog.cleanText(work && work.cid, 200)
+        if (!cid) return
+        rememberWithdrawn(cid)
+        saved.hiddenCards = Catalog.addHiddenCard(saved.hiddenCards, work)
+    }
+
+    function hiddenCardList() {
+        return Catalog.readHiddenCards(saved.hiddenCards)
+    }
+
     function forgetWithdrawn(cid) {
         cid = Catalog.cleanText(cid, 200)
         if (!cid) return
         if (isWithdrawnCid(cid))
             saved.withdrawn = Catalog.removeWithdrawn(saved.withdrawn, cid)
+        saved.hiddenCards = Catalog.removeHiddenCard(saved.hiddenCards, cid)
     }
 
     onHostChanged: if (lib.host && !lib.bridge) lib.findBridge()
@@ -1491,8 +1504,50 @@ Item {
             + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds())
     }
 
-    function stampLog(line) {
+    function bookPhrase(work) {
+        var shown = work
+        if (work && typeof lib.displayWork === "function")
+            shown = lib.displayWork(work) || work
+        var title = Catalog.cleanText(shown && shown.title, Catalog.TITLE_MAX)
+        var author = Catalog.cleanText(shown && shown.author, Catalog.AUTHOR_MAX)
+        if (title && author)
+            return "“" + title + "” by " + author
+        if (title)
+            return "“" + title + "”"
+        return "a book"
+    }
+
+    function bookPhraseForCid(cid) {
+        cid = Catalog.cleanText(cid, 200)
+        if (!cid)
+            return "a book"
+        var i
+        var list = works || []
+        for (i = 0; i < list.length; i++) {
+            var w = list[i]
+            if (!w)
+                continue
+            if (Catalog.cleanText(w.cid, 200) === cid
+                    || Catalog.cleanText(w.cover, 200) === cid)
+                return bookPhrase(w)
+        }
+        var hidden = hiddenCardList()
+        for (i = 0; i < hidden.length; i++) {
+            if (hidden[i] && Catalog.cleanText(hidden[i].cid, 200) === cid)
+                return bookPhrase(hidden[i])
+        }
+        return "a book"
+    }
+
+    function hideIdsInLog(line) {
         line = String(line || "")
+        return line.replace(/zDv[A-Za-z0-9]{8,197}/g, function (cid) {
+            return lib.bookPhraseForCid(cid)
+        })
+    }
+
+    function stampLog(line) {
+        line = hideIdsInLog(String(line || ""))
         var row = stampNow() + "  " + line
         var next = (syncLogLines || []).slice()
         next.push(row)
@@ -1551,7 +1606,8 @@ Item {
             ms = coverRetryBackoffMs[step]
         coverRetryStep[coverCid] = step + 1
         coverRetryDue[coverCid] = Date.now() + ms
-        stampLog("cover retry later cid=" + coverCid + " in " + (ms / 1000) + "s")
+        stampLog("Will try the cover for " + bookPhraseForCid(coverCid)
+            + " again in " + (ms / 1000) + "s")
         if (!coverRetryWatch.running)
             coverRetryWatch.start()
     }
@@ -1727,7 +1783,7 @@ Item {
             return
         if (s !== deliveryConnection) {
             deliveryConnection = s
-            stampLog("connection " + s)
+            stampLog("Delivery " + s)
         }
         deliveryConnected = (s === "Connected")
         if (deliveryConnected)
@@ -1754,8 +1810,8 @@ Item {
     function inspectDeliveryNode(reused) {
         deliveryNodeReused = !!reused
         stampLog(reused
-            ? "createNode already initialized - not assuming logos.dev"
-            : "createNode created with preset logos.dev")
+            ? "Delivery was already running on this computer."
+            : "Starting Delivery with the logos.dev preset.")
         if (!reused)
             deliveryNetwork = "logos.dev"
         pollConnection()
@@ -1766,45 +1822,40 @@ Item {
         call("delivery_module", "getNodeInfo", ["Version"], function (ver) {
             deliveryVersion = String((ver && ver.value) || "")
             if (deliveryVersion)
-                stampLog("node Version=" + clipLog(deliveryVersion, 80))
+                stampLog("Delivery version " + clipLog(deliveryVersion, 80))
             call("delivery_module", "getNodeInfo", ["PeerId"], function (pid) {
                 deliveryPeerId = String((pid && pid.value) || "")
-                if (deliveryPeerId)
-                    stampLog("node PeerId=" + clipLog(deliveryPeerId, 48))
                 call("delivery_module", "rlnState", [], function (rln) {
                     var rlnVal = unwrapValue(rln && rln.value)
-                    stampLog("node rlnState=" + clipLog(stringifySmall(rlnVal), 120))
                     call("delivery_module", "getAvailableConfigs", [], function (cfg) {
                         var configs = unwrapValue(cfg && cfg.value)
-                        stampLog("node configs=" + clipLog(stringifySmall(configs), 240))
                         var addrs = []
                         var seen = ({})
                         collectStoreAddrs(configs, addrs, seen, false)
                         if (addrs.length) {
                             liveStorePeers = addrs
-                            stampLog("Store nodes from preset/config n=" + addrs.length)
+                            stampLog("Using " + addrs.length + " Store node"
+                                + (addrs.length === 1 ? "" : "s") + " from this node.")
                         } else {
                             liveStorePeers = []
-                            stampLog("Store nodes not advertised by node - fallback logos.dev list n="
-                                + storePeers.length)
+                            stampLog("This node did not list Store nodes. Using the logos.dev list ("
+                                + storePeers.length + ").")
                         }
                         var guessed = guessNetwork(rlnVal, configs, "", "")
                         if (reused) {
                             deliveryNetwork = guessed || deliveryNetwork || "unknown"
-                            stampLog("network=" + deliveryNetwork + " (reused node)")
+                            stampLog("Network: " + deliveryNetwork + ".")
                         } else {
                             if (guessed)
                                 deliveryNetwork = guessed
-                            stampLog("network=" + (deliveryNetwork || "logos.dev") + " (created)")
+                            stampLog("Network: " + (deliveryNetwork || "logos.dev") + ".")
                         }
                         call("delivery_module", "getNodeInfo", ["ENR"], function (enr) {
                             var enrVal = unwrapValue(enr && enr.value)
-                            if (enrVal)
-                                stampLog("node ENR=" + clipLog(stringifySmall(enrVal), 160))
                             var guessed2 = guessNetwork(rlnVal, configs, "", enrVal)
                             if (guessed2 && guessed2 !== deliveryNetwork) {
                                 deliveryNetwork = guessed2
-                                stampLog("network=" + deliveryNetwork + " (from node)")
+                                stampLog("Network: " + deliveryNetwork + ".")
                             }
                         })
                     })
@@ -1826,15 +1877,15 @@ Item {
         storePeer = 0
         historyBackoffStep = 0
         connectionPoll.interval = 8000
-        stampLog("Connected - Store history pass")
+        stampLog("Connected. Asking Store for the book list.")
         readHistory()
     }
 
     function onConnectedGiveUp() {
         if (historyStoreStarted)
             return
-        stampLog("waited 2min without Connected status="
-            + (deliveryConnection || "unknown") + " - Store pass anyway")
+        stampLog("Still not Connected after 2 minutes ("
+            + (deliveryConnection || "unknown") + "). Asking Store anyway.")
         historyWaitingConnected = false
         historyStoreStarted = true
         storePeer = 0
@@ -1848,7 +1899,7 @@ Item {
             ms = historyBackoffMs[historyBackoffStep]
         if (historyBackoffStep < historyBackoffMs.length)
             historyBackoffStep += 1
-        stampLog("Store retry in " + (ms / 1000) + "s")
+        stampLog("Will ask Store again in " + (ms / 1000) + "s.")
         historyFallback.interval = ms
         historyFallback.restart()
     }
@@ -1876,7 +1927,7 @@ Item {
         deliveryProbe.stop()
         deliveryStartPending = false
         var startGen = ++deliveryStartGen
-        stampLog("createNode preset=logos.dev")
+        stampLog("Starting Delivery (logos.dev preset).")
         call("delivery_module", "createNode",
              ['{"mode":"Edge","preset":"logos.dev","messagingOverrides":{"backfillEnabled":true}}'],
              function (created) {
@@ -1892,9 +1943,11 @@ Item {
                 if (startGen !== deliveryStartGen || deliveryState === "running") return
                 if (started.ok || Catalog.alreadyDone(started.error)
                         || Catalog.startInProgress(started.error)) {
-                    stampLog("start "
-                        + (Catalog.startInProgress(started.error) ? "in progress"
-                            : (Catalog.alreadyDone(started.error) ? "already running" : "ok")))
+                    stampLog(Catalog.startInProgress(started.error)
+                        ? "Delivery is still starting."
+                        : (Catalog.alreadyDone(started.error)
+                            ? "Delivery was already running."
+                            : "Delivery started."))
                     startDeliveryProbe()
                     return
                 }
@@ -2009,7 +2062,7 @@ Item {
             historyWaitingConnected = true
             historyStoreStarted = false
             historyBackoffStep = 0
-            stampLog("subscribe ok topic=" + lib.catalogTopic + " - wait for Connected before Store")
+            stampLog("Listening for books. Waiting until Connected, then asking Store.")
             pollConnection()
             if (!connectionPoll.running)
                 connectionPoll.start()
@@ -2030,7 +2083,7 @@ Item {
         deliveryProbe.stop()
         deliveryStartPending = false
         deliveryStartGen++
-        stampLog("delivery fail step=" + step + " " + clipLog(why, 160))
+        stampLog("Delivery could not " + step + ". " + clipLog(why, 160))
         log("delivery " + step + ": " + why)
         if (deliveryTries < 2) {
             deliveryTries++
@@ -2095,19 +2148,19 @@ Item {
         if (deliveryState !== "running") return
         var peers = activeStorePeers()
         if (!peers || !peers.length) {
-            stampLog("Store pass failed: no store nodes")
+            stampLog("Could not ask Store: no Store nodes.")
             scheduleStoreRetry()
             return
         }
         if (storePeer >= peers.length) {
-            stampLog("Store pass failed: all " + peers.length + " nodes failed")
+            stampLog("Could not ask Store: all " + peers.length + " nodes failed.")
             storePeer = 0
             scheduleStoreRetry()
             return
         }
         var peer = peers[storePeer]
         var t0 = Date.now()
-        stampLog("Store query start node=" + shortPeer(peer))
+        stampLog("Asking Store for books.")
         historyStoreBusy = true
         var query = JSON.stringify({
             requestId: "parallel-shelf-" + storePeer + "-" + t0,
@@ -2124,16 +2177,16 @@ Item {
                 ? Catalog.readJson(answer.value) : (answer ? answer.value : null)
             var messages = page && page.messages ? page.messages : []
             if (!answer || !answer.ok) {
-                stampLog("Store query fail node=" + shortPeer(peer)
-                    + " result=error duration=" + ms + "ms " + clipLog(err, 160))
+                stampLog("Store did not answer (" + ms + " ms). " + clipLog(err, 160))
                 storePeer += 1
                 readHistory()
                 return
             }
-            stampLog("Store query ok node=" + shortPeer(peer)
-                + " result=ok messages=" + messages.length + " duration=" + ms + "ms")
+            stampLog("Store answered with "
+                + messages.length + " message" + (messages.length === 1 ? "" : "s")
+                + " (" + ms + " ms).")
             if (!messages.length) {
-                stampLog("Store query empty (node answered)")
+                stampLog("Store had no book lists yet.")
                 return
             }
             var i
@@ -2230,7 +2283,9 @@ Item {
                         inlineN++
                 }
             }
-            stampLog("announce bytes=" + payload.length + " inlineCovers=" + inlineN)
+            stampLog("Shared the shelf list"
+                + (inlineN ? (" with covers for " + inlineN + " book" + (inlineN === 1 ? "" : "s")) : "")
+                + ".")
             call("delivery_module", "send", [lib.catalogTopic, payload], function (sent) {
                 if (gen !== announceGen) return
                 if (!sent.ok) {
@@ -2296,15 +2351,12 @@ Item {
             bytes = String(bytes || "")
             if ((!Catalog.isPng(bytes) && !Catalog.isJpeg(bytes))
                     || bytes.length < 24 || bytes.length > Catalog.COVER_PNG_MAX) {
-                stampLog("cover inline skip cid=" + Catalog.cleanText(work.cid, 200)
-                    + " png=" + bytes.length)
+                stampLog("Skipped a tiny cover for " + bookPhrase(work) + ".")
                 then()
                 return
             }
             work.coverPng = Catalog.b64encode(bytes)
-            stampLog("cover inline ready cid=" + Catalog.cleanText(work.cid, 200)
-                + " png=" + bytes.length
-                + " kind=" + (Catalog.isJpeg(bytes) ? "jpeg" : "png"))
+            stampLog("Cover ready for " + bookPhrase(work) + ".")
             then()
         }
         function takeRaster(dataUrl, rawBytes) {
@@ -2325,9 +2377,7 @@ Item {
             }
             coverShrink.shrink(url, function (smallUrl) {
                 var small = Catalog.rasterFromDataUrl(smallUrl)
-                stampLog("cover shrink cid=" + Catalog.cleanText(work.cid, 200)
-                    + " from=" + bytes.length
-                    + " to=" + (small ? small.length : 0))
+                stampLog("Made a small cover for " + bookPhrase(work) + ".")
                 acceptBytes(small)
             })
         }
@@ -2416,9 +2466,9 @@ Item {
             + (names.length ? (" titles=" + names.join(", ")) : ""))
         if (!firstNonEmptyLogged && listed.length) {
             firstNonEmptyLogged = true
-            stampLog("first non-empty list n=" + listed.length
-                + " shelf=" + works.length
-                + (names.length ? (" titles=" + names.slice(0, 8).join(", ")) : ""))
+            stampLog("Heard a list of books from others"
+                + (names.length ? (": " + names.slice(0, 8).join(", ")) : "")
+                + ".")
         }
     }
 
@@ -2582,6 +2632,7 @@ Item {
             readingPositions: saved.readingPositions,
             overrides: saved.overrides,
             withdrawn: saved.withdrawn,
+            hiddenCards: saved.hiddenCards,
             kept: saved.kept,
             topicOverride: saved.topicOverride
         }
@@ -2599,6 +2650,7 @@ Item {
         saved.readingPositions = snap.readingPositions
         saved.overrides = snap.overrides
         saved.withdrawn = snap.withdrawn
+        saved.hiddenCards = snap.hiddenCards
         saved.kept = snap.kept
         saved.topicOverride = snap.topicOverride
         try { saved.sync() } catch (e4) {}
@@ -5006,7 +5058,7 @@ Item {
                 if (gen !== chainFetchGen || !fetchingChain) return
                 var ext = Catalog.sniffExtension(head)
                 if (!ext) {
-                    failAddFetch("That file type is not supported. Use txt, md, pdf, epub, mp3, m4a or ogg.")
+                    failAddFetch(Catalog.SUPPORTED_FILES)
                     return
                 }
                 var stem = Catalog.isValidLnsName(lnsName) ? lnsName : "book"
@@ -5085,7 +5137,7 @@ Item {
             }
             var resolvedName = Catalog.resolveFetchedFilename(filename, contentType, lnsName)
             if (!resolvedName) {
-                failAddFetch("That file type is not supported. Use txt, md, pdf, epub, mp3, m4a or ogg.")
+                failAddFetch(Catalog.SUPPORTED_FILES)
                 return
             }
             if (!Catalog.isSha256Hex(sha)) {
@@ -5258,7 +5310,7 @@ Item {
         if (!Catalog.cleanText(title, Catalog.TITLE_MAX)) problem = "Give it a title."
         else if (!path) problem = "Choose a file."
         else if (path.charAt(0) !== "/") problem = "Use the full path to the file, starting with /."
-        else if (!Catalog.kindOf(filename)) problem = "That file type is not supported. Use txt, md, pdf, epub, mp3, m4a or ogg."
+        else if (!Catalog.kindOf(filename)) problem = Catalog.SUPPORTED_FILES
         else if (works.length >= Catalog.WORKS_MAX) problem = "The shelf is full."
         else if (storageState === "starting") problem = "Logos Storage is still starting. Try again in a moment."
         else if (storageState !== "running") problem = "Logos Storage is not running, so nothing can be added."
@@ -5685,15 +5737,15 @@ Item {
             finish("")
             return
         }
-        stampLog("cover share start cid=" + bookCid)
+        stampLog("Preparing a cover for " + bookPhraseForCid(bookCid) + ".")
         var coverStarted = true
         var _finish = finish
         finish = function (coverCid) {
             if (coverStarted) {
                 if (coverCid)
-                    stampLog("cover share finish cid=" + coverCid)
+                    stampLog("Cover saved for " + bookPhraseForCid(bookCid) + ".")
                 else
-                    stampLog("cover share fail cid=" + bookCid)
+                    stampLog("Could not save a cover for " + bookPhraseForCid(bookCid) + ".")
             }
             _finish(coverCid)
         }
@@ -5792,11 +5844,11 @@ Item {
             }
             coverFetches = rest
             if (path) {
-                stampLog("cover finish cid=" + coverCid)
+                stampLog("Cover arrived for " + bookPhraseForCid(coverCid) + ".")
                 clearCoverRetry(coverCid)
                 catalogCoverReady(coverCid)
             } else {
-                stampLog("cover fail cid=" + coverCid)
+                stampLog("Could not fetch a cover for " + bookPhraseForCid(coverCid) + ".")
             }
             var i
             for (i = 0; i < waiters.length; i++) {
@@ -5839,7 +5891,7 @@ Item {
 
         function startDownload() {
             function go() {
-                stampLog("cover start cid=" + coverCid)
+                stampLog("Fetching a cover for " + bookPhraseForCid(coverCid) + ".")
                 var t0 = Date.now()
                 call("storage_module", "downloadToUrl",
                      [coverCid, dest, false, Catalog.BLOCK, false, true], function (accepted) {
@@ -6093,7 +6145,7 @@ Item {
         var cid = work ? Catalog.cleanText(work.cid, 200) : ""
         var shownWork = work ? (displayWork(work) || work) : null
         var title = shownWork && shownWork.title ? String(shownWork.title) : ""
-        if (!work || !cid || !isMine(work)) {
+        if (!work || !cid || !(isMine(work) || isKept(work))) {
             stopShareDone(cid, title, false, "Only books you shared can be stopped.")
             return
         }
@@ -6134,7 +6186,9 @@ Item {
                 if (Catalog.cleanText(w.cid, 200) === cid) continue
                 kept.push(w)
             }
-            rememberWithdrawn(cid)
+            rememberHiddenCard(work)
+            saved.kept = Catalog.removeKept(saved.kept, cid)
+            keptRev++
             works = kept
             persistShelf()
 

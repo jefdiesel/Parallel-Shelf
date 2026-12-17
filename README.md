@@ -1,8 +1,8 @@
 # Parallel Shelf
 
-A public library in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). People add books and audiobooks; other people can open them.
+A public library in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). People add books; other people can open them.
 
-You need **Logos Basecamp 0.4.1 or newer**. The published packages are **0.3.4** (the app and Parallel Shelf Core).
+You need **Logos Basecamp 0.4.1 or newer**. The published packages are **0.3.5** (the app and Parallel Shelf Core).
 
 There are two shelves:
 
@@ -26,7 +26,7 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 
 ## Use
 
-**Add / Share.** Click **Add to the shelf**, type a title and an author, choose a file, then **Share**. Only add work you have the right to share. It appears on Your Shelf. Other people see it on Parallel Shelf.
+**Add / Share.** Click **Add to the shelf**, type a title and an author, choose a file, then **Share**. Books: pdf, epub, txt, md. Only add work you have the right to share. It appears on Your Shelf. Other people see it on Parallel Shelf.
 
 **Open.** Click a book to read it.
 
@@ -34,9 +34,15 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 
 **Stop sharing.** Stops offering your file. Copies people already downloaded stay with them.
 
+**Dashboard.** The status bar **Dashboard** opens Yours and Parallel rows (state, kept tag, Open / Download / Stop sharing) and a Logs tab with the timestamped copyable log.
+
 **LEZ.** Books stored as LEZ files open in Parallel Shelf. You do not need the LNS Browser for that.
 
-**Audiobooks.** Basecamp 0.4.1 cannot play audio in the app. Use **Download** and play the file with a player on your computer.
+## 0.3.5
+
+Dashboard replaces Sync log. Two tabs: shelf state and the timestamped log with Copy. Each row shows title, author, and state (`sharing`, `Living on Parallel Shelf`, `hidden here`). Books taken from Parallel onto Yours get the same green **kept** tag as the cards. Open, Download, and Stop sharing are the same actions as the card. Add lists **Books: pdf, epub, txt, md.** Logs name books by title (and author when present).
+
+The Delivery topic stays `/parallel-shelf/3/catalog/json`. The shelf epoch stays `0.3.0`.
 
 ## 0.3.4
 

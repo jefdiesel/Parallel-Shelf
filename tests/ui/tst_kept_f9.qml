@@ -216,7 +216,7 @@ Item {
             var sound = ""
             var i
             for (i = 0; i < 1500; i++) sound += String.fromCharCode((i * 7) % 256)
-            var work = publishRemoteBook("f9-audio-1", "Evening Radio", "K. Cho", "evening.mp3", sound)
+            var work = publishRemoteBook("f9-book-2", "Evening Radio", "K. Cho", "evening.txt", sound)
             tryVerify(function () { return ben.shelf.shownOthers.length === 1 }, 5000)
 
             var savedPath = ""
@@ -224,7 +224,7 @@ Item {
                 if (w && w.cid === work.cid) savedPath = p
             })
             ben.shelf.download(ben.shelf.shownOthers[0])
-            tryVerify(function () { return savedPath.length > 0 }, 8000, "audiobook downloaded")
+            tryVerify(function () { return savedPath.length > 0 }, 8000, "book downloaded")
             tryVerify(function () {
                 return ben.shelf.shownMine.length === 1
                     && ben.shelf.shownMine[0].cid === work.cid

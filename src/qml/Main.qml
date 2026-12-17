@@ -65,7 +65,10 @@ Item {
     property bool stopFinished: false
     property string stopResultText: ""
     property bool stopResultOk: true
-    property bool syncLogOpen: false
+    property bool dashboardOpen: false
+    property var dashYours: []
+    property var dashOthers: []
+    property double dashClickReadyAt: 0
 
     readonly property var player: null
     property alias library: library
@@ -462,6 +465,7 @@ Item {
         }
         if (library && typeof library.savedTextFontSize === "function")
             root.textFontSize = library.savedTextFontSize()
+        root.dashClickReadyAt = Date.now() + 5000
     }
 
     Component.onDestruction: {
@@ -732,7 +736,74 @@ Item {
             shownOthers = nextOthers
         if (mineChanged || othersChanged || !root.sameWorkList(shown, nextShown))
             shown = nextShown
+        root.rebuildDashboard()
         root.paintAllCovers()
+    }
+
+    function dashRowFor(work, state, canStop) {
+        var shownWork = (library && typeof library.displayWork === "function")
+            ? (library.displayWork(work) || work) : work
+        return {
+            cid: shownWork && shownWork.cid ? String(shownWork.cid) : "",
+            title: shownWork && shownWork.title ? String(shownWork.title) : "",
+            author: shownWork && shownWork.author ? String(shownWork.author) : "",
+            state: state,
+            kept: !!(shownWork && shownWork.kept),
+            canStop: !!canStop,
+            work: shownWork
+        }
+    }
+
+    function sameDashList(a, b) {
+        if (a === b) return true
+        if (!a || !b || a.length !== b.length) return false
+        var i
+        for (i = 0; i < a.length; i++) {
+            if (!a[i] || !b[i]) return false
+            if (String(a[i].cid || "") !== String(b[i].cid || "")) return false
+            if (String(a[i].title || "") !== String(b[i].title || "")) return false
+            if (String(a[i].author || "") !== String(b[i].author || "")) return false
+            if (String(a[i].state || "") !== String(b[i].state || "")) return false
+            if (!!a[i].kept !== !!b[i].kept) return false
+            if (!!a[i].canStop !== !!b[i].canStop) return false
+        }
+        return true
+    }
+
+    function rebuildDashboard() {
+        var yours = []
+        var others = []
+        var seen = {}
+        var i
+        var mine = shownMine || []
+        for (i = 0; i < mine.length; i++) {
+            var w = mine[i]
+            if (!w || !w.cid) continue
+            var cid = String(w.cid)
+            seen[cid] = true
+            if (root.isOwn(w) || root.isKept(w))
+                yours.push(root.dashRowFor(w, "sharing", true))
+            else
+                yours.push(root.dashRowFor(w, "Living on Parallel Shelf", false))
+        }
+        var hidden = (library && typeof library.hiddenCardList === "function")
+            ? library.hiddenCardList() : []
+        for (i = 0; i < hidden.length; i++) {
+            var h = hidden[i]
+            if (!h || !h.cid || seen[String(h.cid)]) continue
+            seen[String(h.cid)] = true
+            yours.push(root.dashRowFor(h, "hidden here", false))
+        }
+        var para = shownOthers || []
+        for (i = 0; i < para.length; i++) {
+            var o = para[i]
+            if (!o || !o.cid || seen[String(o.cid)]) continue
+            others.push(root.dashRowFor(o, "Living on Parallel Shelf", false))
+        }
+        if (!root.sameDashList(dashYours, yours))
+            dashYours = yours
+        if (!root.sameDashList(dashOthers, others))
+            dashOthers = others
     }
 
     function networkLine() {
@@ -1175,7 +1246,8 @@ Item {
             : work
         if (library && typeof library.displayWork === "function")
             target = library.displayWork(target) || target
-        if (!target || !target.cid || !root.isOwn(target)) return
+        if (!target || !target.cid) return
+        if (!root.isOwn(target) && !root.isKept(target)) return
         stoppingWork = target
         stopFinished = false
         stopResultText = ""
@@ -1566,8 +1638,8 @@ Item {
         }
 
         Text {
-            id: syncLogToggle
-            objectName: "shelf.syncLogToggle"
+            id: dashboardToggle
+            objectName: "shelf.dashboardToggle"
             z: 8
             anchors.left: statusText.right
             anchors.leftMargin: 10
@@ -1578,86 +1650,15 @@ Item {
             font.underline: true
             style: Text.Outline
             styleColor: "#071018"
-            text: root.syncLogOpen ? "Hide log" : "Sync log"
+            text: "Dashboard"
             MouseArea {
                 anchors.fill: parent
                 anchors.margins: -6
                 cursorShape: Qt.PointingHandCursor
-                onClicked: root.syncLogOpen = !root.syncLogOpen
-            }
-        }
-
-        Rectangle {
-            id: syncLogPanel
-            objectName: "shelf.syncLogPanel"
-            visible: root.syncLogOpen
-            z: 20
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: statusText.top
-            anchors.leftMargin: 12
-            anchors.rightMargin: 12
-            anchors.bottomMargin: 8
-            height: Math.min(220, Math.max(120, parent.height * 0.32))
-            radius: 8
-            color: "#f2071018"
-            border.color: "#88f5fbff"
-            border.width: 1
-            clip: true
-
-            Text {
-                id: copySyncLogBtn
-                objectName: "shelf.copySyncLog"
-                z: 2
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.rightMargin: 10
-                anchors.topMargin: 8
-                color: "#d0e4f0"
-                font.pixelSize: 12
-                font.family: "Avenir Next"
-                font.underline: true
-                text: "Copy"
-                MouseArea {
-                    anchors.fill: parent
-                    anchors.margins: -6
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        syncLogView.selectAll()
-                        syncLogView.copy()
-                        syncLogView.deselect()
-                        syncLogView.cursorPosition = syncLogView.length
-                    }
-                }
-            }
-
-            Flickable {
-                id: syncLogFlick
-                anchors.fill: parent
-                anchors.topMargin: 28
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                anchors.bottomMargin: 8
-                clip: true
-                contentWidth: width
-                contentHeight: syncLogView.contentHeight
-                boundsBehavior: Flickable.StopAtBounds
-
-                TextEdit {
-                    id: syncLogView
-                    objectName: "shelf.syncLog"
-                    width: syncLogFlick.width
-                    readOnly: true
-                    selectByMouse: true
-                    wrapMode: TextEdit.Wrap
-                    color: "#f5fbff"
-                    font.pixelSize: 11
-                    font.family: "Menlo"
-                    text: library.syncLogText
-                    onTextChanged: {
-                        if (syncLogFlick.contentHeight > syncLogFlick.height)
-                            syncLogFlick.contentY = syncLogFlick.contentHeight - syncLogFlick.height
-                    }
+                onClicked: {
+                    if (Date.now() < root.dashClickReadyAt)
+                        return
+                    root.setDashboardOpen(!root.dashboardOpen)
                 }
             }
         }
@@ -2124,6 +2125,77 @@ Item {
         }
         onCancelRequested: root.closeStopSharing()
         onCloseRequested: root.closeStopSharing()
+    }
+
+    function setDashboardOpen(on) {
+        if (on) {
+            root.rebuildDashboard()
+            if (!root.dashboardOpen && library && typeof library.stampLog === "function") {
+                var y = root.dashYours ? root.dashYours.length : 0
+                var p = root.dashOthers ? root.dashOthers.length : 0
+                var keptN = 0
+                var r
+                for (r = 0; r < (root.dashYours || []).length; r++) {
+                    if (root.dashYours[r] && root.dashYours[r].kept)
+                        keptN++
+                }
+                library.stampLog("Opened Dashboard: " + y + " of yours"
+                                 + (keptN ? (" (" + keptN + " kept)") : "")
+                                 + ", " + p + " on Parallel Shelf.")
+            }
+            root.dashboardOpen = true
+        } else {
+            root.dashboardOpen = false
+        }
+    }
+
+    Rectangle {
+        z: 40
+        anchors.fill: parent
+        color: "#aa1c2321"
+        visible: root.dashboardOpen
+        MouseArea {
+            anchors.fill: parent
+            onWheel: function (wheel) { wheel.accepted = true }
+            onClicked: root.setDashboardOpen(false)
+        }
+    }
+
+    Rectangle {
+        id: dashboardWindow
+        objectName: "shelf.dashboard.window"
+        z: 41
+        visible: root.dashboardOpen
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 20, 760)
+        height: Math.min(parent.height - 20, 600)
+        radius: 10
+        color: root.pal.paper
+        border.color: root.pal.line
+        border.width: 1
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: {}
+        }
+
+        DashboardPanel {
+            anchors.fill: parent
+            pal: root.pal
+            yours: root.dashYours
+            others: root.dashOthers
+            logText: library.syncLogText
+            onCloseRequested: root.setDashboardOpen(false)
+            onOpenRequested: function (w) {
+                root.setDashboardOpen(false)
+                root.open(w)
+            }
+            onDownloadRequested: function (w) {
+                root.setDashboardOpen(false)
+                root.download(w)
+            }
+            onStopRequested: function (w) { root.openStopSharing(w) }
+        }
     }
 
 }

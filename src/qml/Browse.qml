@@ -371,7 +371,7 @@ Item {
             showDirsFirst: false
             showDotAndDotDot: false
             caseSensitive: false
-            nameFilters: ["*.txt", "*.md", "*.pdf", "*.epub", "*.mp3", "*.m4a", "*.ogg"]
+            nameFilters: ["*.pdf", "*.epub", "*.txt", "*.md"]
             folder: "file://" + box.here
             onStatusChanged: {
                 if (status === FolderListModel.Ready) {
@@ -405,7 +405,7 @@ Item {
                 showFiles: true
                 showDotAndDotDot: false
                 caseSensitive: false
-                nameFilters: ["*.txt", "*.md", "*.pdf", "*.epub", "*.mp3", "*.m4a", "*.ogg"]
+                nameFilters: ["*.pdf", "*.epub", "*.txt", "*.md"]
                 folder: (recItem.modelData && recItem.modelData.path)
                         ? ("file://" + recItem.modelData.path) : ""
                 onStatusChanged: {

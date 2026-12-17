@@ -291,6 +291,8 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   const coreFlake = readFileSync(new URL("../core/flake.nix", import.meta.url), "utf8")
   assert.match(coreFlake, /stage-pdftoppm\.sh/)
   const rootFlake = readFileSync(new URL("../flake.nix", import.meta.url), "utf8")
+  assert.match(rootFlake, new RegExp(`manifest version is %r, want ${view.version}`))
+  assert.match(rootFlake, new RegExp(`mf\\.get\\("version"\\) != "${view.version}"`))
   assert.match(rootFlake, /pdftoppm\/pdftotext\/pdfinfo\/libpoppler must not sit beside the plugin/)
   assert.match(rootFlake, /find "\$plugdir" -maxdepth 1/)
   assert.match(rootFlake, /for tool in pdftoppm pdftotext pdfinfo/)

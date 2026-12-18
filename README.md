@@ -40,7 +40,7 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 
 ## 0.3.6
 
-Dest files under `module_data` stay across quit. Add refuses a CID already on Your Shelf or Parallel Shelf. PDF/EPUB covers fall through to the catalog cover or inline JPEG when the dest raster is missing. Pages raster at 150 dpi, honor width, and cache by size. Page images stay relative sandbox URLs.
+Dest files under `module_data` stay across quit. Add refuses a CID already on Your Shelf or Parallel, a title already listed, or a title that matches an existing author (the title-in-author trick). Same title two CIDs keep the oldest card. PDF/EPUB covers fall through to the catalog cover or inline JPEG when the dest raster is missing. Pages raster at 150 dpi in the real plugin, honor width, and cache by size. Page images stay relative sandbox URLs. Reconnect waits 5–10s, then every 30s, with Retry. The PDF Text dump control is off. EPUB Chapters stay.
 
 The Delivery topic stays `/parallel-shelf/3/catalog/json`. The shelf epoch stays `0.3.0`.
 

@@ -232,18 +232,30 @@ int main(int argc, char **argv)
             std::printf("FORGET_HOLD deleted file inside install dir!\n");
             return 8;
         }
-        const QString destKeep = QDir(QFileInfo(hold).absolutePath())
-                .filePath(QStringLiteral("parallel-shelf-keepdest.pdf"));
-        QFile dk(destKeep);
-        if (!dk.open(QIODevice::WriteOnly | QIODevice::Truncate) || dk.write("%PDF-keepdest") != 14)
+        const QString destKeep = parallelShelfFetchDest(QStringLiteral("keepdest"),
+                                                       QStringLiteral("pdf"));
+        if (destKeep.isEmpty()) {
+            std::fprintf(stderr, "FORGET_HOLD fetchDest keepdest.pdf is empty\n");
             return 10;
+        }
+        QFile dk(destKeep);
+        if (!dk.open(QIODevice::WriteOnly | QIODevice::Truncate)
+                || dk.write("%PDF-keepdest") != 14) {
+            std::fprintf(stderr, "FORGET_HOLD could not write dest %s\n",
+                         qPrintable(destKeep));
+            return 10;
+        }
         dk.close();
         const QString dCid = QStringLiteral("zDvKeepDestCid");
-        if (!parallelShelfRememberSource(dCid, destKeep))
+        if (!parallelShelfRememberSource(dCid, destKeep)) {
+            std::fprintf(stderr, "FORGET_HOLD rememberSource dest failed path=%s\n",
+                         qPrintable(destKeep));
             return 10;
+        }
         parallelShelfForgetHold(dCid);
         if (!QFileInfo::exists(destKeep)) {
-            std::printf("FORGET_HOLD deleted dest file %s\n", qPrintable(destKeep));
+            std::fprintf(stderr, "FORGET_HOLD deleted dest file %s\n",
+                         qPrintable(destKeep));
             return 10;
         }
         QFile::remove(destKeep);

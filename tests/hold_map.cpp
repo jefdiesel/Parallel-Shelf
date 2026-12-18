@@ -232,17 +232,18 @@ int main(int argc, char **argv)
             std::printf("FORGET_HOLD deleted file inside install dir!\n");
             return 8;
         }
-        const QString destKeep = parallelShelfFetchDest(QStringLiteral("keepdest"),
-                                                       QStringLiteral("pdf"));
-        if (destKeep.isEmpty()) {
-            std::fprintf(stderr, "FORGET_HOLD fetchDest keepdest.pdf is empty\n");
+        const QString destKeep = QDir(QFileInfo(hold).absolutePath())
+                .filePath(QStringLiteral("parallel-shelf-keepdest.pdf"));
+        QDir().mkpath(QFileInfo(destKeep).absolutePath());
+        QFile dk(destKeep);
+        if (!dk.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            std::fprintf(stderr, "FORGET_HOLD dest open %s err=%s\n",
+                         qPrintable(destKeep), qPrintable(dk.errorString()));
             return 10;
         }
-        QFile dk(destKeep);
-        if (!dk.open(QIODevice::WriteOnly | QIODevice::Truncate)
-                || dk.write("%PDF-keepdest") != 14) {
-            std::fprintf(stderr, "FORGET_HOLD could not write dest %s\n",
-                         qPrintable(destKeep));
+        if (dk.write("%PDF-keepdest") != 14) {
+            std::fprintf(stderr, "FORGET_HOLD dest write %s err=%s\n",
+                         qPrintable(destKeep), qPrintable(dk.errorString()));
             return 10;
         }
         dk.close();

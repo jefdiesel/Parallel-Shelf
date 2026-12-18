@@ -264,8 +264,30 @@ function titleKey(title) {
     return cleanText(title, TITLE_MAX).toLowerCase()
 }
 
+function authorKey(author) {
+    var key = cleanText(author, AUTHOR_MAX).toLowerCase()
+    if (!key || key === "unknown author")
+        return ""
+    return key
+}
+
 function titleOnShelf(works, title) {
     var key = titleKey(title)
+    if (!key) return false
+    var i
+    for (i = 0; i < (works || []).length; i++) {
+        var w = works[i]
+        if (!w) continue
+        if (titleKey(w.title) === key)
+            return true
+        if (authorKey(w.author) === key)
+            return true
+    }
+    return false
+}
+
+function writerIsListedTitle(works, author) {
+    var key = authorKey(author)
     if (!key) return false
     var i
     for (i = 0; i < (works || []).length; i++) {
@@ -273,6 +295,10 @@ function titleOnShelf(works, title) {
             return true
     }
     return false
+}
+
+function nameOnShelf(works, title, author) {
+    return titleOnShelf(works, title) || writerIsListedTitle(works, author)
 }
 
 function isTransientDest(path) {
@@ -670,7 +696,25 @@ function uniqueTitle(list) {
 }
 
 function uniqueCards(list) {
-    return uniqueTitle(uniqueCid(list))
+    var ordered = byAddTime(uniqueCid(list))
+    var titles = {}
+    var authors = {}
+    var out = []
+    var i
+    for (i = 0; i < ordered.length; i++) {
+        var w = ordered[i]
+        if (!w) continue
+        var t = titleKey(w.title)
+        var a = authorKey(w.author)
+        if (t && (titles[t] || authors[t]))
+            continue
+        if (a && titles[a])
+            continue
+        if (t) titles[t] = true
+        if (a) authors[a] = true
+        out.push(w)
+    }
+    return out
 }
 
 // Oldest original add time first (catalog addedAt / Delivery announce).

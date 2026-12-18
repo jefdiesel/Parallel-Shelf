@@ -2841,9 +2841,11 @@ Item {
         return false
     }
 
-    function titleAlreadyListed(title) {
-        if (Catalog.titleOnShelf(displayWorks(works), title)) return true
-        if (Catalog.titleOnShelf(readHiddenCards(), title)) return true
+    function titleAlreadyListed(title, author) {
+        var shown = displayWorks(works)
+        var hidden = readHiddenCards()
+        if (Catalog.nameOnShelf(shown, title, author)) return true
+        if (Catalog.nameOnShelf(hidden, title, author)) return true
         return false
     }
 
@@ -2854,21 +2856,23 @@ Item {
         var i
         for (i = 0; i < shown.length; i++) {
             var cid = Catalog.cleanText(shown[i] && shown[i].cid, 200)
-            var key = Catalog.titleKey(shown[i] && shown[i].title)
+            var tkey = Catalog.titleKey(shown[i] && shown[i].title)
+            var akey = Catalog.authorKey(shown[i] && shown[i].author)
             if (cid) shownCids[cid] = true
-            if (key) shownTitles[key] = true
+            if (tkey) shownTitles[tkey] = true
+            if (akey) shownTitles[akey] = true
         }
         var kept = readKeptList()
         var out = []
         for (i = 0; i < kept.length; i++) {
             var item = kept[i]
             var kcid = Catalog.cleanText(item && item.cid, 200)
-            var tkey = Catalog.titleKey(item && item.title)
+            var titleKey = Catalog.titleKey(item && item.title)
             if (kcid && shownCids[kcid]) {
                 out.push(item)
                 continue
             }
-            if (tkey && shownTitles[tkey])
+            if (titleKey && shownTitles[titleKey])
                 continue
             if (item) out.push(item)
         }
@@ -5565,7 +5569,7 @@ Item {
         else if (!Catalog.kindOf(filename)) problem = Catalog.SUPPORTED_FILES
         else if (works.length >= Catalog.WORKS_MAX) problem = "The shelf is full."
         else if (chainCid && cidAlreadyListed(chainCid)) problem = Catalog.ALREADY_ON_SHELF
-        else if (titleAlreadyListed(title)) problem = Catalog.ALREADY_ON_SHELF
+        else if (titleAlreadyListed(title, author)) problem = Catalog.ALREADY_ON_SHELF
         else if (storageState === "starting") problem = "Logos Storage is still starting. Try again in a moment."
         else if (storageState !== "running") problem = "Logos Storage is not running, so nothing can be added."
         if (problem) {
@@ -5738,7 +5742,7 @@ Item {
         armShareWatch("finish")
         if (p.size) draft.size = p.size
         var cid = Catalog.cleanText(String(p.cid), 200)
-        if (cidAlreadyListed(cid) || titleAlreadyListed(draft.title)) {
+        if (cidAlreadyListed(cid) || titleAlreadyListed(draft.title, draft.author)) {
             failShare(Catalog.ALREADY_ON_SHELF)
             return
         }

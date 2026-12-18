@@ -218,6 +218,40 @@ test("uniqueCards keeps oldest title and folds case/space", () => {
   assert.equal(listed.find((w) => c.titleKey(w.title) === c.titleKey(older.title)).cid, "zDvOld")
 })
 
+test("title-in-author is a duplicate; same author with two titles is not", () => {
+  const pride = { id: "p", title: "Pride and Prejudice", author: "Jane Austen",
+                  filename: "p.epub", cid: "zDvPride", addedAt: 1 }
+  const swapped = { id: "s", title: "Austen scan", author: "Pride and Prejudice",
+                    filename: "s.pdf", cid: "zDvSwap", addedAt: 2 }
+  const murphy = { id: "m", title: "Joseph Murphy",
+                   author: "The Power of Your Subconcious Mind",
+                   filename: "m.pdf", cid: "zDvMurph", addedAt: 3 }
+  const ray = { id: "r", title: "Raymond Eric S The Cathedral and the Bazaar",
+                author: "The Cathedral and the Bazaar",
+                filename: "r.pdf", cid: "zDvRay", addedAt: 4 }
+  const eric = { id: "e", title: "Eric S Raymond",
+                 author: "The Cathedral and the Bazaar",
+                 filename: "e.pdf", cid: "zDvEric", addedAt: 5 }
+  assert.equal(c.titleOnShelf([pride], "pride and prejudice"), true)
+  assert.equal(c.titleOnShelf([murphy], "The Power of Your Subconcious Mind"), true)
+  assert.equal(c.titleOnShelf([pride], "Jane Austen"), true)
+  assert.equal(c.writerIsListedTitle([pride], "Pride and Prejudice"), true)
+  assert.equal(c.nameOnShelf([pride], "Austen scan", "Pride and Prejudice"), true)
+  assert.equal(c.nameOnShelf([pride, eric], "LAN Zine", "Unknown author"), false)
+  const collapsed = c.uniqueCards([pride, swapped])
+  assert.equal(collapsed.length, 1)
+  assert.equal(collapsed[0].cid, "zDvPride")
+  const laterTitle = c.uniqueCards([murphy, {
+    id: "m2", title: "The Power of Your Subconcious Mind", author: "Joseph Murphy",
+    filename: "m2.pdf", cid: "zDvReal", addedAt: 6,
+  }])
+  assert.equal(laterTitle.length, 1)
+  assert.equal(laterTitle[0].cid, "zDvMurph")
+  const twoEric = c.uniqueCards([ray, eric])
+  assert.equal(twoEric.length, 2)
+  assert.equal(twoEric.map((w) => w.cid).sort().join(","), "zDvEric,zDvRay")
+})
+
 test("cidOnShelf is true for Your Shelf and Parallel catalog CIDs", () => {
   const mine = { id: "id1", title: "Farewell", filename: "a.pdf", cid: "zDvMine", mine: true }
   const other = { id: "id2", title: "Pride", filename: "b.epub", cid: "zDvPride" }

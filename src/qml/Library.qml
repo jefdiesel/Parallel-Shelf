@@ -2837,13 +2837,13 @@ Item {
         cid = Catalog.cleanText(cid, 200)
         if (!cid) return false
         if (Catalog.cidOnShelf(works, cid)) return true
-        if (Catalog.cidOnShelf(readHiddenCards(), cid)) return true
+        if (Catalog.cidOnShelf(hiddenCardList(), cid)) return true
         return false
     }
 
     function titleAlreadyListed(title, author) {
         var shown = displayWorks(works)
-        var hidden = readHiddenCards()
+        var hidden = hiddenCardList()
         if (Catalog.nameOnShelf(shown, title, author)) return true
         if (Catalog.nameOnShelf(hidden, title, author)) return true
         return false

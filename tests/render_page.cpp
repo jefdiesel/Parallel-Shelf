@@ -90,8 +90,20 @@ int main(int argc, char **argv)
     }
 
     const QString cid = QStringLiteral("zDvRenderPage48-%1").arg(QCoreApplication::applicationPid());
-    if (!parallelShelfWriteHold(cid, pdf)) {
-        std::fprintf(stderr, "RENDER_FAIL writeHold\n");
+    // QTemporaryDir is under /tmp, and skipPaintPath refuses global tmp (and
+    // Downloads). Copy into a dest in the app folder, then hold that path —
+    // same place a real 0.3.6 dest lives after fetch.
+    const QString destPdf = parallelShelfFetchDest(cid, QStringLiteral("pdf"));
+    if (destPdf.isEmpty() || !parallelShelfCopyFile(pdf, destPdf)
+            || parallelShelfFileSize(destPdf) <= 4) {
+        std::fprintf(stderr, "RENDER_FAIL dest copy dest=%s size=%lld pdf=%s\n",
+                     qPrintable(destPdf),
+                     static_cast<long long>(parallelShelfFileSize(destPdf)),
+                     qPrintable(pdf));
+        return 1;
+    }
+    if (!parallelShelfWriteHold(cid, destPdf)) {
+        std::fprintf(stderr, "RENDER_FAIL writeHold dest=%s\n", qPrintable(destPdf));
         return 1;
     }
 
@@ -247,7 +259,13 @@ int main(int argc, char **argv)
     if (path.isEmpty() || path.at(0) != QLatin1Char('/')
             || !path.endsWith(QLatin1String(".png"))
             || path.startsWith(QLatin1String("data:"))) {
-        std::fprintf(stderr, "RENDER_FAIL path=%s\n", qPrintable(path.left(80)));
+        std::fprintf(stderr,
+                     "RENDER_FAIL path=%s pdfForCid=%s hold=%s skip=%d ppm=%s\n",
+                     qPrintable(path.left(80)),
+                     qPrintable(parallelShelfPdfForCid(cid).left(80)),
+                     qPrintable(parallelShelfReadHold(cid).left(80)),
+                     int(parallelShelfSkipPaintPath(parallelShelfReadHold(cid))),
+                     qPrintable(parallelShelfPdftoppmBin()));
         return 1;
     }
     QFile f(path);

@@ -10,6 +10,8 @@ Item {
     property string heading: ""
     property string emptyLine: ""
     property bool syncing: false
+    property bool canRetry: false
+    signal retryRequested()
     property alias grid: grid
     property int post: 18
     property int rail: 16
@@ -361,6 +363,7 @@ Item {
                             property int coverGen: 0
                             property bool coverDestroyed: false
                             property bool coverWait: false
+                            property bool triedCatalogCover: false
                             property int coverTries: 0
                             property int maxCoverTries: 250  // 120 ms a try = 30 s
                             source: coverSrc
@@ -394,6 +397,10 @@ Item {
                                                    && ext === "pdf")
                                     var isEpub = !!(scid && card.modelData && card.modelData.kind !== "audiobook"
                                                     && ext === "epub")
+                                    var catalogCover = card.modelData
+                                        ? Catalog.cleanText(card.modelData.cover, 200) : ""
+                                    var inlineCover = card.modelData
+                                        ? Catalog.cleanInlineCover(card.modelData.coverPng) : ""
                                     var onCoverDone = function (res) {
                                         var gotUrl = (res && res.ok && res.source) ? String(res.source) : ""
                                         if (coverArt.coverDestroyed || gen !== coverArt.coverGen) {
@@ -414,15 +421,27 @@ Item {
                                         }
                                         if (coverArt.status === Image.Ready && coverArt.coverSandboxUrl)
                                             return
+                                        if (coverArt.triedCatalogCover) {
+                                            coverArt.releaseCoverSandbox()
+                                            return
+                                        }
+                                        coverArt.triedCatalogCover = true
+                                        if (useCatalogCover())
+                                            return
                                         coverArt.releaseCoverSandbox()
                                     }
-                                    var catalogCover = card.modelData
-                                        ? Catalog.cleanText(card.modelData.cover, 200) : ""
-                                    var inlineCover = card.modelData
-                                        ? Catalog.cleanInlineCover(card.modelData.coverPng) : ""
-                                    // Local page/EPUB rasters beat Delivery thumbnails. Inline
-                                    // JPEG is for the catalog announce, not a reason to replace
-                                    // a cover already on this card.
+                                    function useCatalogCover() {
+                                        if ((catalogCover || inlineCover) && bay.app
+                                                && typeof bay.app.requestCatalogCover === "function") {
+                                            coverWait = true
+                                            bay.app.requestCatalogCover(card.modelData, onCoverDone)
+                                            return true
+                                        }
+                                        return false
+                                    }
+                                    coverArt.triedCatalogCover = false
+                                    // Local page/EPUB rasters beat Delivery thumbnails. If dest
+                                    // raster fails, fall through to catalog cover / inline JPEG.
                                     if (isPdf && bay.app && typeof bay.app.requestSandboxPage === "function") {
                                         coverWait = true
                                         bay.app.requestSandboxPage(scid, 0, 640, onCoverDone)
@@ -433,12 +452,8 @@ Item {
                                         bay.app.requestSandboxEpubCover(scid, onCoverDone)
                                         return
                                     }
-                                    if ((catalogCover || inlineCover) && bay.app
-                                            && typeof bay.app.requestCatalogCover === "function") {
-                                        coverWait = true
-                                        bay.app.requestCatalogCover(card.modelData, onCoverDone)
+                                    if (useCatalogCover())
                                         return
-                                    }
                                     if (coverArt.status === Image.Ready && coverArt.coverSandboxUrl)
                                         return
                                     coverArt.releaseCoverSandbox()
@@ -502,7 +517,7 @@ Item {
                             objectName: "coverLaterTimer"
                             interval: 20000
                             repeat: true
-                            running: !!(card.modelData && (card.modelData.cover || card.modelData.coverPng))
+                            running: !!(card.modelData && card.modelData.cid)
                                      && coverArt.useSandboxImages
                                      && coverArt.status !== Image.Ready
                                      && !coverArt.coverWait
@@ -916,7 +931,7 @@ Item {
             width: Math.max(0, parent.width - 24)
             y: Math.max(0, (Math.min(parent.height, grid.cellHeight - 22) - height) / 2)
             spacing: 12
-            visible: bay.works.length === 0 && (bay.emptyLine.length > 0 || bay.syncing)
+            visible: bay.works.length === 0 && (bay.emptyLine.length > 0 || bay.syncing || bay.canRetry)
             z: 2
 
             Item {
@@ -972,6 +987,31 @@ Item {
                 font.pixelSize: 14
                 font.family: "Avenir Next"
                 text: bay.emptyLine
+            }
+
+            Rectangle {
+                objectName: "shelfRetryButton"
+                visible: bay.canRetry
+                width: Math.max(72, retryLabel.implicitWidth + 22)
+                height: 28
+                radius: 6
+                color: "#f5fbff"
+                anchors.horizontalCenter: parent.horizontalCenter
+
+                Text {
+                    id: retryLabel
+                    anchors.centerIn: parent
+                    text: "Retry"
+                    color: "#1c120c"
+                    font.pixelSize: 13
+                    font.family: "Avenir Next"
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: bay.retryRequested()
+                }
             }
         }
     }

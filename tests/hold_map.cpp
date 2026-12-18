@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QMutexLocker>
 #include <QString>
 #include <QTemporaryDir>
 #include <cstdio>
@@ -100,6 +101,38 @@ int main(int argc, char **argv)
     if (!parallelShelfRememberSource(sourceCid, choose))
         return 4;
     parallelShelfRememberSource(sourceCid, QString());
+
+    {
+        const QString cidA = QStringLiteral("zDvSourceMergeA");
+        const QString cidB = QStringLiteral("zDvSourceMergeB");
+        const QString pathA = home + QStringLiteral("/Downloads/merge-a.pdf");
+        const QString pathB = home + QStringLiteral("/Downloads/merge-b.pdf");
+        QFile fa(pathA);
+        QFile fb(pathB);
+        if (!fa.open(QIODevice::WriteOnly | QIODevice::Truncate) || fa.write("%PDF-a") != 6)
+            return 9;
+        fa.close();
+        if (!fb.open(QIODevice::WriteOnly | QIODevice::Truncate) || fb.write("%PDF-b") != 6)
+            return 9;
+        fb.close();
+        if (!parallelShelfRememberSource(cidA, pathA))
+            return 9;
+        {
+            QMutexLocker lock(&parallelShelfHoldLock());
+            parallelShelfSourcePaths().clear();
+        }
+        if (!parallelShelfRememberSource(cidB, pathB))
+            return 9;
+        const QString gotA = parallelShelfReadSource(cidA);
+        const QString gotB = parallelShelfReadSource(cidB);
+        if (gotA.isEmpty() || gotB.isEmpty()) {
+            std::printf("SOURCE_MERGE dropped A=%s B=%s\n", qPrintable(gotA), qPrintable(gotB));
+            return 9;
+        }
+        parallelShelfRememberSource(cidA, QString());
+        parallelShelfRememberSource(cidB, QString());
+        std::printf("SOURCE_MERGE_OK\n");
+    }
 
     const QString copyDest = QDir(QFileInfo(hold).absolutePath())
             .filePath(QStringLiteral("parallel-shelf-copy.bin"));
@@ -199,6 +232,21 @@ int main(int argc, char **argv)
             std::printf("FORGET_HOLD deleted file inside install dir!\n");
             return 8;
         }
+        const QString destKeep = QDir(QFileInfo(hold).absolutePath())
+                .filePath(QStringLiteral("parallel-shelf-keepdest.pdf"));
+        QFile dk(destKeep);
+        if (!dk.open(QIODevice::WriteOnly | QIODevice::Truncate) || dk.write("%PDF-keepdest") != 14)
+            return 10;
+        dk.close();
+        const QString dCid = QStringLiteral("zDvKeepDestCid");
+        if (!parallelShelfRememberSource(dCid, destKeep))
+            return 10;
+        parallelShelfForgetHold(dCid);
+        if (!QFileInfo::exists(destKeep)) {
+            std::printf("FORGET_HOLD deleted dest file %s\n", qPrintable(destKeep));
+            return 10;
+        }
+        QFile::remove(destKeep);
         std::printf("FORGET_HOLD_OK\n");
     }
 

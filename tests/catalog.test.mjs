@@ -179,6 +179,10 @@ test("uniqueCid keeps one card per CID and two CIDs with the same title", () => 
   assert.equal(u.length, 2)
   assert.equal(u[0].id, "a")
   assert.equal(u[1].cid, "zDvB")
+  const oldest = c.uniqueCid([a2, a, b])
+  assert.equal(oldest.length, 2)
+  assert.equal(oldest[0].id, "a")
+  assert.equal(oldest[0].addedAt, 1)
 })
 
 test("two different CIDs stay two cards even with the same title", () => {
@@ -191,6 +195,21 @@ test("two different CIDs stay two cards even with the same title", () => {
   const merged = c.merge([a, b, sameTitle], null)
   assert.equal(merged.length, 3)
   assert.equal(merged.map((w) => w.cid).sort().join(","), "zDvA,zDvB,zDvC")
+})
+
+test("cidOnShelf is true for Your Shelf and Parallel catalog CIDs", () => {
+  const mine = { id: "id1", title: "Farewell", filename: "a.pdf", cid: "zDvMine", mine: true }
+  const other = { id: "id2", title: "Pride", filename: "b.epub", cid: "zDvPride" }
+  assert.equal(c.cidOnShelf([mine, other], "zDvMine"), true)
+  assert.equal(c.cidOnShelf([mine, other], "zDvPride"), true)
+  assert.equal(c.cidOnShelf([mine, other], "zDvMissing"), false)
+  assert.equal(c.cidOnShelf([], "zDvMine"), false)
+  assert.ok(c.ALREADY_ON_SHELF.indexOf("already") >= 0)
+  assert.equal(c.isTransientDest("/tmp/parallel-shelf-stage-1-book.pdf"), true)
+  assert.equal(c.isTransientDest("/Users/me/module_data/parallel_shelf_core/parallel-shelf/parallel-shelf-id.pdf"), false)
+  const doc = c.destsDocument({ a: "/Users/me/book.pdf", bad: "" })
+  assert.equal(JSON.parse(doc).a, "/Users/me/book.pdf")
+  assert.equal(c.readDests(doc).a, "/Users/me/book.pdf")
 })
 
 test("keepShare updates the matching CID and leaves a second CID as its own card", () => {

@@ -328,6 +328,28 @@ inline void parallelShelfWriteIndex(const QString &indexPath, const QHash<QStrin
     parallelShelfWriteJsonAtomic(resolved, QJsonDocument(obj).toJson(QJsonDocument::Compact));
 }
 
+inline void parallelShelfLoadIndexInto(const QString &indexPath, QHash<QString, QString> *map)
+{
+    if (!map || indexPath.isEmpty())
+        return;
+    const QString resolved = parallelShelfResolvePath(indexPath);
+    if (resolved.isEmpty() || !parallelShelfAllowDiskRead(resolved))
+        return;
+    QFile existing(resolved);
+    if (!existing.open(QIODevice::ReadOnly))
+        return;
+    const QJsonObject obj = QJsonDocument::fromJson(existing.readAll()).object();
+    existing.close();
+    for (auto it = obj.begin(); it != obj.end(); ++it) {
+        const QString key = it.key();
+        const QString path = parallelShelfPath(it.value().toString());
+        if (key.isEmpty() || path.isEmpty())
+            continue;
+        if (!map->contains(key))
+            map->insert(key, path);
+    }
+}
+
 // Must be called with parallelShelfHoldLock() held.
 inline bool parallelShelfUpdateHoldsIndexLocked(const QString &indexPath,
                                                 const QString &cid,
@@ -499,11 +521,12 @@ inline bool parallelShelfRememberSource(const QString &rawCid, const QString &ra
     const QString cid = rawCid.trimmed();
     if (cid.isEmpty())
         return false;
+    const QString sourcesIdx = parallelShelfWorkIndex(QStringLiteral("parallel-shelf-sources.json"));
     if (rawPath.trimmed().isEmpty()) {
         QMutexLocker lock(&parallelShelfHoldLock());
+        parallelShelfLoadIndexInto(sourcesIdx, &parallelShelfSourcePaths());
         parallelShelfSourcePaths().remove(cid);
-        parallelShelfWriteIndex(parallelShelfWorkIndex(QStringLiteral("parallel-shelf-sources.json")),
-                                parallelShelfSourcePaths());
+        parallelShelfWriteIndex(sourcesIdx, parallelShelfSourcePaths());
         return true;
     }
     if (!parallelShelfAllowDiskRead(rawPath))
@@ -513,9 +536,9 @@ inline bool parallelShelfRememberSource(const QString &rawCid, const QString &ra
         return false;
     {
         QMutexLocker lock(&parallelShelfHoldLock());
+        parallelShelfLoadIndexInto(sourcesIdx, &parallelShelfSourcePaths());
         parallelShelfSourcePaths().insert(cid, resolved);
-        parallelShelfWriteIndex(parallelShelfWorkIndex(QStringLiteral("parallel-shelf-sources.json")),
-                                parallelShelfSourcePaths());
+        parallelShelfWriteIndex(sourcesIdx, parallelShelfSourcePaths());
     }
     return true;
 }
@@ -647,6 +670,15 @@ inline QJsonObject parallelShelfForgetHold(const QString &rawCid)
     QStringList removedFiles;
     QStringList skippedPaths;
 
+    auto isKeptDestFile = [](const QString &candidate) {
+        const QString name = QFileInfo(candidate).fileName();
+        if (name.startsWith(QLatin1String("parallel-shelf-hold-")))
+            return false;
+        if (name.startsWith(QLatin1String("parallel-shelf-stage-")))
+            return false;
+        return name.startsWith(QLatin1String("parallel-shelf-")) && name.contains(QLatin1Char('.'));
+    };
+
     auto tryRemove = [&](const QString &candidate, bool recordSkip) {
         const QString resolved = parallelShelfResolvePath(candidate);
         if (resolved.isEmpty())
@@ -659,6 +691,11 @@ inline QJsonObject parallelShelfForgetHold(const QString &rawCid)
         const QFileInfo fi(resolved);
         if (!fi.exists() || fi.isDir())
             return;
+        if (isKeptDestFile(resolved)) {
+            if (recordSkip && !skippedPaths.contains(resolved))
+                skippedPaths.append(resolved);
+            return;
+        }
         if (QFile::remove(resolved)) {
             if (!removedFiles.contains(resolved))
                 removedFiles.append(resolved);

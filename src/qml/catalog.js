@@ -26,6 +26,7 @@ var COVER_PNG_MAX = 12000
 var BOOK_EXT = ["pdf", "epub", "txt", "md"]
 var AUDIO_EXT = ["mp3", "m4a", "ogg"]
 var SUPPORTED_FILES = "That file type is not supported. Use pdf, epub, txt or md."
+var ALREADY_ON_SHELF = "This book is already on the shelf."
 var TEXT_FONT_MIN = 12
 var TEXT_FONT_MAX = 28
 var TEXT_FONT_DEFAULT = 17
@@ -246,6 +247,47 @@ function destPath(work, appData) {
     if (fileNameOf(root) === "parallel-shelf")
         return root + "/" + destFileName(work)
     return root + "/parallel-shelf/" + destFileName(work)
+}
+
+function cidOnShelf(works, cid) {
+    cid = cleanText(cid, 200)
+    if (!cid) return false
+    var i
+    for (i = 0; i < (works || []).length; i++) {
+        if (cleanText(works[i] && works[i].cid, 200) === cid)
+            return true
+    }
+    return false
+}
+
+function isTransientDest(path) {
+    var s = pathOf(path)
+    if (!s) return true
+    if (s.indexOf("parallel-shelf-stage-") >= 0) return true
+    if (s.indexOf("/Downloads/") >= 0) return true
+    if (isGlobalTmp(s)) return true
+    return false
+}
+
+function destsDocument(map) {
+    var obj = {}
+    var k
+    if (!map || typeof map !== "object") return "{}"
+    for (k in map) {
+        var p = pathOf(map[k])
+        if (!k || !p || p.charAt(0) !== "/") continue
+        obj[String(k)] = p
+    }
+    try { return JSON.stringify(obj) } catch (e) { return "{}" }
+}
+
+function readDests(raw) {
+    try {
+        var obj = JSON.parse(raw || "{}")
+        return obj && typeof obj === "object" && !Array.isArray(obj) ? obj : {}
+    } catch (e) {
+        return {}
+    }
 }
 
 function isPng(bytes) {
@@ -561,18 +603,29 @@ function merge(works, extra, keepSource) {
 }
 
 // One card per CID. Same title with two CIDs stays two cards.
+// When the same CID appears twice, keep the oldest dated card.
 function uniqueCid(list) {
-    var seen = {}
-    var next = []
+    var best = {}
+    var order = []
     var i
     for (i = 0; i < (list || []).length; i++) {
         var w = list[i]
         if (!w) continue
         var cid = cleanText(w.cid, 200)
-        if (!cid || seen[cid]) continue
-        seen[cid] = true
-        next.push(w)
+        if (!cid) continue
+        var prev = best[cid]
+        if (!prev) {
+            best[cid] = w
+            order.push(cid)
+            continue
+        }
+        var pa = stampAddedAt(prev.addedAt)
+        var wa = stampAddedAt(w.addedAt)
+        if (wa && (!pa || wa < pa))
+            best[cid] = w
     }
+    var next = []
+    for (i = 0; i < order.length; i++) next.push(best[order[i]])
     return next
 }
 

@@ -972,7 +972,7 @@ Item {
         }
         cid = Catalog.cleanText(cid, 200)
         var n = Math.max(0, Math.floor(Number(page) || 0))
-        var w = Math.max(400, Math.min(800, Math.floor(Number(width) || 640)))
+        var w = Math.max(400, Math.min(2400, Math.floor(Number(width) || 640)))
         if (!cid || typeof files.caller !== "function") {
             fail("Could not draw this page.")
             return

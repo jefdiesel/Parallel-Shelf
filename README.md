@@ -2,7 +2,7 @@
 
 A public library in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). People add books; other people can open them.
 
-You need **Logos Basecamp 0.4.1 or newer**. The published packages are **0.3.5** (the app and Parallel Shelf Core).
+You need **Logos Basecamp 0.4.1 or newer**. The published packages are **0.3.6** (the app and Parallel Shelf Core).
 
 There are two shelves:
 
@@ -37,6 +37,12 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 **Dashboard.** The status bar **Dashboard** opens Yours and Parallel rows (state, kept tag, Open / Download / Stop sharing) and a Logs tab with the timestamped copyable log.
 
 **LEZ.** Books stored as LEZ files open in Parallel Shelf. You do not need the LNS Browser for that.
+
+## 0.3.6
+
+Dest files under `module_data` stay across quit. Add refuses a CID already on Your Shelf or Parallel Shelf. PDF/EPUB covers fall through to the catalog cover or inline JPEG when the dest raster is missing. Pages raster at 150 dpi, honor width, and cache by size. Page images stay relative sandbox URLs.
+
+The Delivery topic stays `/parallel-shelf/3/catalog/json`. The shelf epoch stays `0.3.0`.
 
 ## 0.3.5
 

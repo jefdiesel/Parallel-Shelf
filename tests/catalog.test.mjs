@@ -197,6 +197,27 @@ test("two different CIDs stay two cards even with the same title", () => {
   assert.equal(merged.map((w) => w.cid).sort().join(","), "zDvA,zDvB,zDvC")
 })
 
+test("uniqueCards keeps oldest title and folds case/space", () => {
+  const older = { id: "a", title: "The era of internet anonymity is over",
+                  filename: "a.pdf", cid: "zDvOld", addedAt: 1797348206333 }
+  const newer = { id: "b", title: "  THE ERA OF INTERNET ANONYMITY IS OVER  ",
+                  filename: "b.pdf", cid: "zz3New", addedAt: 1797349730682 }
+  const other = { id: "c", title: "Eric S Raymond", filename: "c.pdf",
+                  cid: "zDvEric", addedAt: 1797510534370 }
+  assert.equal(c.titleKey("  THE ERA OF INTERNET ANONYMITY IS OVER  "),
+               "the era of internet anonymity is over")
+  assert.equal(c.titleOnShelf([older, other], "The ERA of internet anonymity is over"), true)
+  assert.equal(c.titleOnShelf([older, other], "Eric S Raymond"), true)
+  assert.equal(c.titleOnShelf([older, other], "Pride and Prejudice"), false)
+  const u = c.uniqueCards([newer, older, other])
+  assert.equal(u.length, 2)
+  assert.equal(u[0].cid, "zDvOld")
+  assert.equal(u[1].cid, "zDvEric")
+  const listed = c.uniqueCards(c.merge([older, other, newer], null))
+  assert.equal(listed.length, 2)
+  assert.equal(listed.find((w) => c.titleKey(w.title) === c.titleKey(older.title)).cid, "zDvOld")
+})
+
 test("cidOnShelf is true for Your Shelf and Parallel catalog CIDs", () => {
   const mine = { id: "id1", title: "Farewell", filename: "a.pdf", cid: "zDvMine", mine: true }
   const other = { id: "id2", title: "Pride", filename: "b.epub", cid: "zDvPride" }

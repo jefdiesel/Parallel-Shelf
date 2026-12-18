@@ -336,7 +336,7 @@ Item {
     }
 
     function displayWorks(list) {
-        return Catalog.uniqueCid(Catalog.applyOverrides(list || [], saved.overrides))
+        return Catalog.uniqueCards(Catalog.applyOverrides(list || [], saved.overrides))
     }
 
     function hasOverride(cid) {
@@ -1007,7 +1007,7 @@ Item {
         if (!isSettingsTestOrg() && !settingsIniPath(destRoot()))
             return
         saved.epoch = shelfEpoch
-        var mine = Catalog.uniqueCid(onlyMine(works))
+        var mine = Catalog.uniqueCards(onlyMine(works))
         // Catalog cards are not-mine. Do not blank an existing Your Shelf
         // when works is temporarily catalog-only (Mac restart wipe).
         if (!mine.length)
@@ -1151,6 +1151,8 @@ Item {
         if (!cid || isWithdrawnCid(cid)) return
         var resolvedPath = Catalog.safeSource(localPath)
         saved.kept = Catalog.addKept(saved.kept, work)
+        works = stampLocals(Catalog.uniqueCards(works || []))
+        persistUniqueKept()
         rememberDownloaded(cid)
         if (resolvedPath) {
             rememberHold(cid, resolvedPath)
@@ -1391,9 +1393,13 @@ Item {
                 restoreMine()
             if (keptList.length) {
                 var merged = Catalog.filterWithdrawn(Catalog.merge(works, keptList), saved.withdrawn)
+                merged = Catalog.uniqueCards(merged)
                 if (merged.length !== works.length)
                     works = stampLocals(merged)
+            } else {
+                works = stampLocals(Catalog.uniqueCards(works))
             }
+            persistUniqueKept()
             restoreDests()
             return
         }
@@ -1402,7 +1408,8 @@ Item {
             ? Catalog.filterWithdrawn(Catalog.merge(listed, keptList), saved.withdrawn)
             : listed
         if (combined.length) {
-            works = stampLocals(combined)
+            works = stampLocals(Catalog.uniqueCards(combined))
+            persistUniqueKept()
             persistShelf()
         }
         restoreDests()
@@ -2538,14 +2545,15 @@ Item {
                     listed[i].addedAt = at
             }
         }
-        listed = Catalog.uniqueCid(listed)
+        listed = Catalog.uniqueCards(listed)
         var seed = Catalog.filterWithdrawn(Catalog.merge(
             onlyMine(Catalog.readCatalog(saved.shelf, true) || []),
             readKeptList()
         ), saved.withdrawn)
         var before = works.length
-        works = stampLocals(Catalog.uniqueCid(Catalog.filterWithdrawn(
+        works = stampLocals(Catalog.uniqueCards(Catalog.filterWithdrawn(
             Catalog.merge(Catalog.merge(seed, works), listed), saved.withdrawn)))
+        persistUniqueKept()
         restoreDests()
         var names = []
         for (i = 0; i < listed.length; i++) {
@@ -2831,6 +2839,44 @@ Item {
         if (Catalog.cidOnShelf(works, cid)) return true
         if (Catalog.cidOnShelf(readHiddenCards(), cid)) return true
         return false
+    }
+
+    function titleAlreadyListed(title) {
+        if (Catalog.titleOnShelf(displayWorks(works), title)) return true
+        if (Catalog.titleOnShelf(readHiddenCards(), title)) return true
+        return false
+    }
+
+    function persistUniqueKept() {
+        var shown = Catalog.uniqueCards(works || [])
+        var shownCids = {}
+        var shownTitles = {}
+        var i
+        for (i = 0; i < shown.length; i++) {
+            var cid = Catalog.cleanText(shown[i] && shown[i].cid, 200)
+            var key = Catalog.titleKey(shown[i] && shown[i].title)
+            if (cid) shownCids[cid] = true
+            if (key) shownTitles[key] = true
+        }
+        var kept = readKeptList()
+        var out = []
+        for (i = 0; i < kept.length; i++) {
+            var item = kept[i]
+            var kcid = Catalog.cleanText(item && item.cid, 200)
+            var tkey = Catalog.titleKey(item && item.title)
+            if (kcid && shownCids[kcid]) {
+                out.push(item)
+                continue
+            }
+            if (tkey && shownTitles[tkey])
+                continue
+            if (item) out.push(item)
+        }
+        var next = JSON.stringify(Catalog.uniqueCards(out))
+        if (next !== String(saved.kept || "")) {
+            saved.kept = next
+            keptRev++
+        }
     }
 
     function applyDestMap(map) {
@@ -3228,8 +3274,9 @@ Item {
             ownCid(mine.cid)
             list.push(mine)
         }
-        works = Catalog.byAddTime(stampLocals(Catalog.uniqueCid(
+        works = Catalog.byAddTime(stampLocals(Catalog.uniqueCards(
             Catalog.filterWithdrawn(list, saved.withdrawn))))
+        persistUniqueKept()
         persistShelf()
         log("restore mine n=" + onlyMine(works).length + " shelf=" + works.length)
         return onlyMine(works).length
@@ -5518,6 +5565,7 @@ Item {
         else if (!Catalog.kindOf(filename)) problem = Catalog.SUPPORTED_FILES
         else if (works.length >= Catalog.WORKS_MAX) problem = "The shelf is full."
         else if (chainCid && cidAlreadyListed(chainCid)) problem = Catalog.ALREADY_ON_SHELF
+        else if (titleAlreadyListed(title)) problem = Catalog.ALREADY_ON_SHELF
         else if (storageState === "starting") problem = "Logos Storage is still starting. Try again in a moment."
         else if (storageState !== "running") problem = "Logos Storage is not running, so nothing can be added."
         if (problem) {
@@ -5690,7 +5738,7 @@ Item {
         armShareWatch("finish")
         if (p.size) draft.size = p.size
         var cid = Catalog.cleanText(String(p.cid), 200)
-        if (cidAlreadyListed(cid)) {
+        if (cidAlreadyListed(cid) || titleAlreadyListed(draft.title)) {
             failShare(Catalog.ALREADY_ON_SHELF)
             return
         }

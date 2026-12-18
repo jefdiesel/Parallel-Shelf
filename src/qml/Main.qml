@@ -676,9 +676,18 @@ Item {
         for (i = 0; i < mine.length; i++)
             if (mine[i] && mine[i].cid) mineCids[String(mine[i].cid)] = true
         others = others.filter(function (o) { return !(o && o.cid && mineCids[String(o.cid)]) })
-        var nextMine = Catalog.byAddTime(Catalog.uniqueCid(mine))
-        var nextOthers = Catalog.byAddTime(Catalog.uniqueCid(others))
-        var nextShown = mine.concat(others)
+        var combined = Catalog.uniqueCards(mine.concat(others))
+        var nextMine = []
+        var nextOthers = []
+        for (i = 0; i < combined.length; i++) {
+            var card = combined[i]
+            var cardCid = card && card.cid ? String(card.cid) : ""
+            if (cardCid && mineCids[cardCid]) nextMine.push(card)
+            else nextOthers.push(card)
+        }
+        nextMine = Catalog.byAddTime(nextMine)
+        nextOthers = Catalog.byAddTime(nextOthers)
+        var nextShown = nextMine.concat(nextOthers)
         var mineChanged = !root.sameWorkList(shownMine, nextMine)
         var othersChanged = !root.sameWorkList(shownOthers, nextOthers)
 

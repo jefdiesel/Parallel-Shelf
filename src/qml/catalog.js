@@ -260,6 +260,21 @@ function cidOnShelf(works, cid) {
     return false
 }
 
+function titleKey(title) {
+    return cleanText(title, TITLE_MAX).toLowerCase()
+}
+
+function titleOnShelf(works, title) {
+    var key = titleKey(title)
+    if (!key) return false
+    var i
+    for (i = 0; i < (works || []).length; i++) {
+        if (titleKey(works[i] && works[i].title) === key)
+            return true
+    }
+    return false
+}
+
 function isTransientDest(path) {
     var s = pathOf(path)
     if (!s) return true
@@ -602,8 +617,7 @@ function merge(works, extra, keepSource) {
     return byAddTime(next)
 }
 
-// One card per CID. Same title with two CIDs stays two cards.
-// When the same CID appears twice, keep the oldest dated card.
+// One card per CID. When the same CID appears twice, keep the oldest dated card.
 function uniqueCid(list) {
     var best = {}
     var order = []
@@ -627,6 +641,36 @@ function uniqueCid(list) {
     var next = []
     for (i = 0; i < order.length; i++) next.push(best[order[i]])
     return next
+}
+
+// One card per title (case/space folded). Same title with two CIDs keeps the oldest dated card.
+function uniqueTitle(list) {
+    var best = {}
+    var order = []
+    var i
+    for (i = 0; i < (list || []).length; i++) {
+        var w = list[i]
+        if (!w) continue
+        var key = titleKey(w.title)
+        if (!key) continue
+        var prev = best[key]
+        if (!prev) {
+            best[key] = w
+            order.push(key)
+            continue
+        }
+        var pa = stampAddedAt(prev.addedAt)
+        var wa = stampAddedAt(w.addedAt)
+        if (wa && (!pa || wa < pa))
+            best[key] = w
+    }
+    var next = []
+    for (i = 0; i < order.length; i++) next.push(best[order[i]])
+    return next
+}
+
+function uniqueCards(list) {
+    return uniqueTitle(uniqueCid(list))
 }
 
 // Oldest original add time first (catalog addedAt / Delivery announce).
@@ -696,8 +740,8 @@ function keepShare(works, shared) {
             next.push(w)
         }
     }
-    if (!replaced) return merge(works, shared, true)
-    return merge(next, null, true)
+    if (!replaced) return uniqueCards(merge(works, shared, true))
+    return uniqueCards(merge(next, null, true))
 }
 
 // If the card CID is not in local manifests, use the stored CID with the
@@ -1014,7 +1058,7 @@ function catalogPointer(cid, works, priority) {
     }
     var ownSet = cidSetOf(priority && priority.ownCids)
     var keptSet = cidSetOf(priority && priority.keptCids)
-    var deduped = uniqueCid(works)
+    var deduped = uniqueCards(works)
     var own = []
     var kept = []
     var other = []
@@ -1948,6 +1992,7 @@ function readKept(raw) {
         seen[item.cid] = true
         out.push(item)
     }
+    out = uniqueCards(out)
     if (out.length > KEPT_MAX)
         out = out.slice(out.length - KEPT_MAX)
     return out
@@ -1972,6 +2017,7 @@ function addKept(raw, work) {
         list.splice(found, 1)
     }
     list.push(item)
+    list = uniqueCards(list)
     if (list.length > KEPT_MAX)
         list = list.slice(list.length - KEPT_MAX)
     return JSON.stringify(list)

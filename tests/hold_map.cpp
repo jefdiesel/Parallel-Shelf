@@ -232,22 +232,26 @@ int main(int argc, char **argv)
             std::printf("FORGET_HOLD deleted file inside install dir!\n");
             return 8;
         }
-        const QString destKeep = QDir(QFileInfo(hold).absolutePath())
-                .filePath(QStringLiteral("parallel-shelf-keepdest.pdf"));
-        QDir().mkpath(QFileInfo(destKeep).absolutePath());
-        QFile dk(destKeep);
-        if (!dk.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            std::fprintf(stderr, "FORGET_HOLD dest open %s err=%s\n",
-                         qPrintable(destKeep), qPrintable(dk.errorString()));
-            return 10;
-        }
-        if (dk.write("%PDF-keepdest") != 14) {
-            std::fprintf(stderr, "FORGET_HOLD dest write %s err=%s\n",
-                         qPrintable(destKeep), qPrintable(dk.errorString()));
-            return 10;
-        }
-        dk.close();
+        // Same write path as a real dest (fetchDest + writePiece), not a raw
+        // QFile in the work dir — that open-then-write failed on ubuntu-24.04
+        // Qt 6.8 with UnspecifiedError after a successful Truncate open.
         const QString dCid = QStringLiteral("zDvKeepDestCid");
+        const QString destKeep = parallelShelfFetchDest(dCid, QStringLiteral("pdf"));
+        if (destKeep.isEmpty()) {
+            std::fprintf(stderr, "FORGET_HOLD fetchDest empty\n");
+            return 10;
+        }
+        if (!parallelShelfWritePiece(destKeep, 0, QStringLiteral("%PDF-keepdest"))) {
+            QFileInfo fi(destKeep);
+            std::fprintf(stderr,
+                         "FORGET_HOLD writePiece dest failed path=%s exists=%d dir=%d writable=%d size=%lld\n",
+                         qPrintable(destKeep),
+                         fi.exists() ? 1 : 0,
+                         fi.isDir() ? 1 : 0,
+                         fi.isWritable() ? 1 : 0,
+                         static_cast<long long>(fi.size()));
+            return 10;
+        }
         if (!parallelShelfRememberSource(dCid, destKeep)) {
             std::fprintf(stderr, "FORGET_HOLD rememberSource dest failed path=%s\n",
                          qPrintable(destKeep));

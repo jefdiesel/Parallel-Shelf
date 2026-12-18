@@ -112,11 +112,8 @@ inline QString parallelShelfFileForCid(const QString &cid)
     return parallelShelfPdfForCid(cid);
 }
 
-inline QString parallelShelfPagePngPath(const QString &cid, int page)
+inline QString parallelShelfPageCacheKey(const QString &cid)
 {
-    const QString dir = parallelShelfCacheDir();
-    if (dir.isEmpty() || dir.at(0) != QLatin1Char('/') || !parallelShelfAllowMkdir(dir))
-        return QString();
     QString key;
     for (int i = 0; i < cid.size() && key.size() < 40; ++i) {
         const QChar c = cid.at(i);
@@ -125,11 +122,58 @@ inline QString parallelShelfPagePngPath(const QString &cid, int page)
     }
     if (key.isEmpty())
         key = QStringLiteral("page");
-    const QString out = QDir(dir).filePath(QStringLiteral("%1-p%2.png").arg(key, QString::number(qMax(0, page))));
+    return key;
+}
+
+inline int parallelShelfPngPixelWidth(const QString &path)
+{
+    if (path.isEmpty() || !parallelShelfAllowDiskRead(path))
+        return 0;
+    QFile f(parallelShelfResolvePath(path));
+    if (!f.open(QIODevice::ReadOnly))
+        return 0;
+    const QByteArray head = f.read(24);
+    if (head.size() < 24 || !head.startsWith("\x89PNG"))
+        return 0;
+    const auto *p = reinterpret_cast<const unsigned char *>(head.constData() + 16);
+    return (int(p[0]) << 24) | (int(p[1]) << 16) | (int(p[2]) << 8) | int(p[3]);
+}
+
+inline int parallelShelfHonorWidth(int width)
+{
+    if (width <= 0)
+        return 640;
+    return qBound(400, width, 2400);
+}
+
+inline QString parallelShelfPagePngPathAt(const QString &cid, int page, const QString &suffix)
+{
+    const QString dir = parallelShelfCacheDir();
+    if (dir.isEmpty() || dir.at(0) != QLatin1Char('/') || !parallelShelfAllowMkdir(dir))
+        return QString();
+    const QString key = parallelShelfPageCacheKey(cid);
+    const QString out = QDir(dir).filePath(
+        QStringLiteral("%1-p%2%3.png").arg(key, QString::number(qMax(0, page)), suffix));
     if (!parallelShelfAllowDiskWrite(out))
         return QString();
     QDir().mkpath(dir);
     return parallelShelfResolvePath(out);
+}
+
+inline QString parallelShelfPagePngPath(const QString &cid, int page)
+{
+    return parallelShelfPagePngPathAt(cid, page, QString());
+}
+
+inline QString parallelShelfPagePngPathWidth(const QString &cid, int page, int width)
+{
+    return parallelShelfPagePngPathAt(cid, page,
+        QStringLiteral("-w%1").arg(parallelShelfHonorWidth(width)));
+}
+
+inline QString parallelShelfPagePngPathDpi(const QString &cid, int page, int dpi)
+{
+    return parallelShelfPagePngPathAt(cid, page, QStringLiteral("-r%1").arg(qMax(150, dpi)));
 }
 
 inline bool parallelShelfPngReady(const QString &path)
@@ -412,19 +456,56 @@ inline void parallelShelfKillProc(QProcess *proc)
     proc->waitForFinished(1000);
 }
 
+inline bool parallelShelfKeepPngCopy(const QString &src, const QString &dest)
+{
+    if (src.isEmpty() || dest.isEmpty() || src == dest)
+        return parallelShelfPngReady(dest);
+    if (!parallelShelfAllowDiskWrite(dest) || !parallelShelfPngReady(src))
+        return false;
+    QFile::remove(dest);
+    if (!QFile::copy(src, dest))
+        return false;
+    return parallelShelfPngReady(dest);
+}
+
 inline QString parallelShelfRasterPng(const QString &cid, const QString &pdf, int page, int width)
 {
-    Q_UNUSED(width);
+    const int wantWidth = parallelShelfHonorWidth(width);
     if (!parallelShelfAllowDiskRead(pdf))
         return QString();
     const QString resolvedPdf = parallelShelfResolvePath(pdf);
     if (resolvedPdf.isEmpty())
         return QString();
-    const QString dest = parallelShelfPagePngPath(cid, page);
-    if (dest.isEmpty() || !parallelShelfAllowDiskWrite(dest))
+    const QString live = parallelShelfPagePngPath(cid, page);
+    const QString sized = parallelShelfPagePngPathWidth(cid, page, wantWidth);
+    const QString r150 = parallelShelfPagePngPathDpi(cid, page, 150);
+    if (sized.isEmpty() || live.isEmpty() || r150.isEmpty())
         return QString();
-    if (parallelShelfPngReady(dest))
-        return dest;
+
+    auto acceptCached = [&](const QString &path) -> QString {
+        if (!parallelShelfPngReady(path))
+            return QString();
+        const int px = parallelShelfPngPixelWidth(path);
+        // Old 72 dpi rasters are ~438–612 px. 150 dpi floor is sharper.
+        if (px > 0 && px < 700)
+            return QString();
+        if (px > 0 && px + 8 < wantWidth)
+            return QString();
+        return path;
+    };
+
+    QString dest = acceptCached(sized);
+    if (dest.isEmpty())
+        dest = acceptCached(r150);
+    if (dest.isEmpty())
+        dest = acceptCached(live);
+    if (!dest.isEmpty()) {
+        parallelShelfKeepPngCopy(dest, sized);
+        parallelShelfKeepPngCopy(dest, r150);
+        parallelShelfKeepPngCopy(dest, live);
+        return sized.isEmpty() ? dest : (parallelShelfPngReady(sized) ? sized : dest);
+    }
+    dest = sized;
 
     const QStringList cands = parallelShelfPdftoppmCandidates();
     QStringList present;
@@ -454,11 +535,14 @@ inline QString parallelShelfRasterPng(const QString &cid, const QString &pdf, in
             QDir::Files);
         for (const QString &name : leftover) {
             const QString p = QDir(dir).filePath(name);
-            if (p != keep && p != dest)
+            if (p != keep && p != dest && p != live && p != sized && p != r150)
                 QFile::remove(p);
         }
     };
-    const int dpi = 72;
+    int dpi = 150;
+    const int have150 = parallelShelfPngPixelWidth(r150);
+    if (have150 > 0 && wantWidth > have150)
+        dpi = qMax(150, int(qRound(150.0 * double(wantWidth) / double(have150))));
     auto run = [&](const QString &rawBin, bool single) -> bool {
         const QString bin = parallelShelfPreparePdftoppm(rawBin);
         if (bin.isEmpty())
@@ -478,8 +562,10 @@ inline QString parallelShelfRasterPng(const QString &cid, const QString &pdf, in
             args << QStringLiteral("-singlefile");
         args << QStringLiteral("-f") << QString::number(page + 1)
              << QStringLiteral("-l") << QString::number(page + 1)
-             << QStringLiteral("-r") << QString::number(dpi)
-             << resolvedPdf
+             << QStringLiteral("-r") << QString::number(dpi);
+        if (dpi > 150)
+            args << QStringLiteral("-scale-to-x") << QString::number(wantWidth);
+        args << resolvedPdf
              << prefix;
         proc.start(bin, args);
         if (!proc.waitForStarted(2000)) {
@@ -533,7 +619,10 @@ inline QString parallelShelfRasterPng(const QString &cid, const QString &pdf, in
         QFile::remove(dest);
         return QString();
     }
-    return dest;
+    parallelShelfKeepPngCopy(dest, sized);
+    parallelShelfKeepPngCopy(dest, r150);
+    parallelShelfKeepPngCopy(dest, live);
+    return parallelShelfPngReady(sized) ? sized : dest;
 }
 
 inline constexpr qint64 kParallelShelfMaxSandboxImageBytes = qint64(6) * 1024 * 1024;
@@ -570,18 +659,19 @@ inline QString parallelShelfRenderPage(const QString &rawCid, int page, int widt
             return QString();
     }
 
-    const QString cached = parallelShelfPagePngPath(cid, page);
+    const int wantWidth = parallelShelfHonorWidth(width);
+    const QString cached = parallelShelfPagePngPathWidth(cid, page, wantWidth);
     if (cached.isEmpty())
         return QString();
 
     QString readyCache;
-    if (parallelShelfPngReady(cached)) {
+    if (parallelShelfPngReady(cached) && parallelShelfPngPixelWidth(cached) >= 700) {
         readyCache = cached;
     } else {
         const QString pdf = parallelShelfPdfForCid(cid);
         if (pdf.isEmpty())
             return QString();
-        readyCache = parallelShelfRasterPng(cid, pdf, page, qBound(400, width, 800));
+        readyCache = parallelShelfRasterPng(cid, pdf, page, wantWidth);
         if (readyCache.isEmpty() || !parallelShelfPngReady(readyCache))
             return QString();
     }
@@ -610,15 +700,18 @@ inline QString parallelShelfRenderPageDataUrl(const QString &rawCid, int page, i
     if (cid.isEmpty() || page < 0)
         return QString();
 
-    const QString pagePng = parallelShelfPagePngPath(cid, page);
-    if ((pagePng.isEmpty() || !parallelShelfPngReady(pagePng))
-            && parallelShelfPdfForCid(cid).isEmpty()) {
+    const int wantWidth = parallelShelfHonorWidth(width);
+    const QString pagePng = parallelShelfPagePngPathWidth(cid, page, wantWidth);
+    const QString livePng = parallelShelfPagePngPath(cid, page);
+    const bool haveCache = (parallelShelfPngReady(pagePng) && parallelShelfPngPixelWidth(pagePng) >= 700)
+            || (parallelShelfPngReady(livePng) && parallelShelfPngPixelWidth(livePng) >= 700);
+    if (!haveCache && parallelShelfPdfForCid(cid).isEmpty()) {
         if (errorOut)
             *errorOut = QStringLiteral("No local copy of this book.");
         return QString();
     }
 
-    const QString cached = parallelShelfRenderPage(cid, page, qBound(400, width, 800), QString());
+    const QString cached = parallelShelfRenderPage(cid, page, wantWidth, QString());
     if (cached.isEmpty())
         return QString();
 

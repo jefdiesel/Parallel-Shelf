@@ -265,44 +265,13 @@ Item {
             }, 20000, "PDF opens in Pages mode")
 
             compare(reader.textMode, false)
-            verify(reader.textModeButton.visible, "Text button is visible on PDF")
-            compare(reader.textModeButton.text, "Text")
-
-            // Move to page 5 before switching to Text mode
-            reader.page = 5
-            var callsBefore = countCoreCalls(ana, "pdfText")
-            waitForRendering(reader)
-            mouseClick(reader.textModeButton)
-            compare(reader.textMode, true)
-            compare(reader.textModeButton.text, "Pages")
-
-            tryVerify(function () {
-                return reader.inTextReader && reader.textReader.screenCount > 1
-            }, 20000, "PDF Text mode extracts and paginates text")
-            compare(countCoreCalls(ana, "pdfText"), callsBefore + 1, "pdfText called once")
-            verify(ana.shelf.pdfTextCache[work.cid] !== undefined, "PDF text cached in memory per CID")
-
-            // Turn screens in PDF text mode
-            var beforeScreen = reader.textReader.screenIndex
-            reader.focusReader()
-            keyClick(Qt.Key_Right)
-            compare(reader.textReader.screenIndex, beforeScreen + 1, "Right arrow turns screen in PDF text mode")
-
-            // Toggle back to Pages mode
+            verify(!reader.textModeButton.visible, "Text dump control is not offered on PDF")
+            verify(!reader.inTextReader)
             mouseClick(reader.textModeButton)
             compare(reader.textMode, false)
-            compare(reader.textModeButton.text, "Text")
             verify(!reader.inTextReader)
 
-            // Toggle back to Text mode again: uses cache, no second core pdfText call
-            mouseClick(reader.textModeButton)
-            tryVerify(function () {
-                return reader.inTextReader && reader.textReader.screenCount > 1
-            }, 5000, "second Text toggle reuses cached PDF text")
-            compare(countCoreCalls(ana, "pdfText"), callsBefore + 1, "cached PDF text avoids second core call")
-
             ana.shelf.closeReader()
-            compare(Object.keys(ana.shelf.pdfTextCache).length, 0, "closing reader clears PDF text cache")
         }
 
         function test_split_block_reopen() {

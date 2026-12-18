@@ -37,7 +37,8 @@ import "catalog.js" as Catalog
 // parallel_shelf_v1 with Settings.location in module_data. Delivery
 // catalog epoch/topic is 0.3.0 / /parallel-shelf/3/catalog/json so
 // 0.2.x catalogs are not merged. persistShelf stores only mine and
-// never blanks an existing shelf. Incoming catalogs merge without
+// never blanks an existing shelf. Dest files live under module_data
+// so Parallel copies survive quit. Incoming catalogs merge without
 // mine. Open of others fetches from Storage. Page count is a relative
 // count-<cid>.png (width = pages), never file:// listing.
 // The card CID is storageUploadDone's; manifests() never replaces it.
@@ -148,7 +149,8 @@ Item {
     property bool historyWaitingConnected: false
     property bool historyStoreStarted: false
     property int historyBackoffStep: 0
-    property var historyBackoffMs: [5000, 30000, 120000]
+    property bool reconnectNeeded: false
+    property int reconnectDelayMs: 0
     property bool firstNonEmptyLogged: false
     property string syncLogText: ""
     property var syncLogLines: []
@@ -293,6 +295,8 @@ Item {
         property string withdrawn: ""
         property string hiddenCards: ""
         property string kept: ""
+        // Dest files under module_data (Your Shelf and Parallel). Survives quit.
+        property string dests: ""
         // Test runs set this to a /parallel-shelf-test/... topic (Catalog.topicFor).
         property string topicOverride: ""
     }
@@ -332,7 +336,7 @@ Item {
     }
 
     function displayWorks(list) {
-        return Catalog.applyOverrides(list || [], saved.overrides)
+        return Catalog.uniqueCards(Catalog.applyOverrides(list || [], saved.overrides))
     }
 
     function hasOverride(cid) {
@@ -395,7 +399,8 @@ Item {
     Timer { id: storageStartPoll; interval: 1000; repeat: true; onTriggered: lib.pollStorageStart() }
     Timer { id: deliveryRetry; interval: 1500; onTriggered: lib.startDelivery() }
     Timer { id: deliveryProbe; interval: 1500; repeat: true; onTriggered: lib.probeDelivery() }
-    Timer { id: historyFallback; interval: lib.historyFallbackMs; repeat: false; onTriggered: lib.onHistoryFallback() }
+    Timer { id: historyFallback; interval: lib.historyFallbackMs; repeat: false; onTriggered: lib.onReconnectTimer() }
+    Timer { id: reconnectTimer; interval: 5000; repeat: false; onTriggered: lib.onReconnectTimer() }
     Timer { id: connectionPoll; interval: 2000; repeat: true; onTriggered: lib.pollConnection() }
     Timer { id: connectedGiveUp; interval: 120000; repeat: false; onTriggered: lib.onConnectedGiveUp() }
     Timer { id: persistSyncLogTimer; interval: 800; repeat: false; onTriggered: lib.flushSyncLog() }
@@ -592,8 +597,7 @@ Item {
             if (bridge) return
             if (++bridgeTries > 30) {
                 bridgeSearch.stop()
-                storageState = "down"
-                deliveryState = "down"
+                markModulesDown("no Logos bridge")
                 log("no Logos bridge, so this is not running inside Basecamp")
             }
             return
@@ -616,8 +620,7 @@ Item {
         }
         if (++bridgeTries > 30) {
             bridgeSearch.stop()
-            storageState = "down"
-            deliveryState = "down"
+            markModulesDown("no Logos bridge")
             log("no Logos bridge, so this is not running inside Basecamp")
         }
     }
@@ -712,8 +715,100 @@ Item {
     }
 
     function stopWaiting() {
-        if (storageState === "starting") storageState = "down"
-        if (deliveryState === "starting" && !deliveryStartPending) deliveryState = "down"
+        if (storageState === "starting") storageWentDown()
+        if (deliveryState === "starting" && !deliveryStartPending)
+            deliveryWentDown()
+    }
+
+    function markModulesDown(why) {
+        storageWentDown()
+        deliveryWentDown()
+        if (why)
+            stampLog("The shelf cannot be reached. " + why + ".")
+    }
+
+    function storageWentDown() {
+        if (storageState !== "down")
+            storageState = "down"
+        scheduleReconnect()
+    }
+
+    function deliveryWentDown() {
+        if (deliveryState !== "down")
+            deliveryState = "down"
+        scheduleReconnect()
+    }
+
+    function nextReconnectMs() {
+        if (historyBackoffStep <= 0) {
+            historyBackoffStep = 1
+            return 5000 + (Date.now() % 5001)
+        }
+        historyBackoffStep = 2
+        return 30000
+    }
+
+    function scheduleReconnect() {
+        reconnectNeeded = true
+        if (reconnectTimer && reconnectTimer.running)
+            return
+        var ms = nextReconnectMs()
+        reconnectDelayMs = ms
+        stampLog("Will reconnect in " + (ms / 1000) + "s.")
+        if (reconnectTimer) {
+            reconnectTimer.interval = ms
+            reconnectTimer.restart()
+        } else {
+            afterMs(ms, function () { lib.onReconnectTimer() })
+        }
+    }
+
+    function onReconnectTimer() {
+        doReconnect(false)
+    }
+
+    function reconnectNow(manual) {
+        doReconnect(manual !== false)
+    }
+
+    function doReconnect(manual) {
+        reconnectTimer.stop()
+        historyFallback.stop()
+        if (manual)
+            historyBackoffStep = 0
+        stampLog(manual ? "Retry." : "Reconnecting.")
+        historyStoreBusy = false
+        historyStoreStarted = false
+        storePeer = 0
+        deliveryTries = 0
+        if (storageState !== "running") {
+            storageState = "starting"
+            storageStartPolls = 0
+            startStorage()
+        }
+        if (deliveryState === "down" || !deliveryConnected || (manual && deliveryState === "starting")) {
+            if (deliveryState === "running")
+                deliveryState = "down"
+            startDelivery()
+            return
+        }
+        if (deliveryState === "starting")
+            return
+        pollConnection()
+        if (deliveryConnected)
+            startStoreWhenReady()
+        else {
+            historyWaitingConnected = true
+            connectedGiveUp.restart()
+        }
+    }
+
+    function reconnectCleared() {
+        reconnectNeeded = false
+        reconnectDelayMs = 0
+        historyBackoffStep = 0
+        reconnectTimer.stop()
+        historyFallback.stop()
     }
 
     // ---- Logos Storage ----------------------------------------------------
@@ -741,7 +836,7 @@ Item {
         }
         if (++storageStartPolls > 20) {
             storageStartPoll.stop()
-            if (storageState === "starting") storageState = "down"
+            if (storageState === "starting") storageWentDown()
             return
         }
         call("storage_module", "isRunning", [], function (running) {
@@ -773,7 +868,7 @@ Item {
                     return
                 }
                 log("storage start: " + started.error)
-                storageState = "down"
+                storageWentDown()
             })
         })
     }
@@ -787,7 +882,7 @@ Item {
             call("storage_module", "loadConfigOrDefault", [], function (config) {
                 if (!config.ok || !config.value) {
                     log("storage config: " + config.error)
-                    storageState = "down"
+                    storageWentDown()
                     return
                 }
                 var text = ensureStorageNetwork(config.value)
@@ -809,7 +904,7 @@ Item {
                             return
                         }
                         log("storage init: " + inited.error)
-                        storageState = "down"
+                        storageWentDown()
                     })
                 })
             })
@@ -893,6 +988,8 @@ Item {
         storageStartPoll.stop()
         if (storageState === "running") return
         storageState = "running"
+        if (deliveryState === "running" && deliveryConnected && historyStoreStarted)
+            reconnectCleared()
         restoreShelf()
         readvertiseLocalCids()
         if (saved.catalog && readDownloaded().indexOf(saved.catalog) >= 0
@@ -910,7 +1007,7 @@ Item {
         if (!isSettingsTestOrg() && !settingsIniPath(destRoot()))
             return
         saved.epoch = shelfEpoch
-        var mine = Catalog.uniqueCid(onlyMine(works))
+        var mine = Catalog.uniqueCards(onlyMine(works))
         // Catalog cards are not-mine. Do not blank an existing Your Shelf
         // when works is temporarily catalog-only (Mac restart wipe).
         if (!mine.length)
@@ -1054,6 +1151,8 @@ Item {
         if (!cid || isWithdrawnCid(cid)) return
         var resolvedPath = Catalog.safeSource(localPath)
         saved.kept = Catalog.addKept(saved.kept, work)
+        works = stampLocals(Catalog.uniqueCards(works || []))
+        persistUniqueKept()
         rememberDownloaded(cid)
         if (resolvedPath) {
             rememberHold(cid, resolvedPath)
@@ -1294,9 +1393,14 @@ Item {
                 restoreMine()
             if (keptList.length) {
                 var merged = Catalog.filterWithdrawn(Catalog.merge(works, keptList), saved.withdrawn)
+                merged = Catalog.uniqueCards(merged)
                 if (merged.length !== works.length)
                     works = stampLocals(merged)
+            } else {
+                works = stampLocals(Catalog.uniqueCards(works))
             }
+            persistUniqueKept()
+            restoreDests()
             return
         }
         var listed = Catalog.filterWithdrawn(onlyMine(Catalog.readCatalog(saved.shelf, true) || []), saved.withdrawn)
@@ -1304,9 +1408,11 @@ Item {
             ? Catalog.filterWithdrawn(Catalog.merge(listed, keptList), saved.withdrawn)
             : listed
         if (combined.length) {
-            works = stampLocals(combined)
+            works = stampLocals(Catalog.uniqueCards(combined))
+            persistUniqueKept()
             persistShelf()
         }
+        restoreDests()
     }
 
     function destPdfReady(n) {
@@ -1431,7 +1537,7 @@ Item {
     function onStorage(event, p) {
         if (event === "storageStart") {
             if (p.success === true) storageReady()
-            else storageState = "down"
+            else storageWentDown()
         } else if (event === "storageUploadProgress") {
             if (catalogSession && p.sessionId === catalogSession) catalogProgress(p)
             else if (fileSession && p.sessionId === fileSession) fileProgress(p)
@@ -1788,6 +1894,10 @@ Item {
         deliveryConnected = (s === "Connected")
         if (deliveryConnected)
             startStoreWhenReady()
+        else if (s === "Disconnected" && deliveryState === "running") {
+            deliveryState = "down"
+            scheduleReconnect()
+        }
     }
 
     function pollConnection() {
@@ -1796,8 +1906,11 @@ Item {
                 return
             if (r.ok)
                 noteConnection(r.value)
-            else
+            else {
                 noteConnection(r.value || r.error)
+                if (deliveryState === "running")
+                    scheduleReconnect()
+            }
         })
     }
 
@@ -1894,14 +2007,7 @@ Item {
     }
 
     function scheduleStoreRetry() {
-        var ms = 120000
-        if (historyBackoffStep < historyBackoffMs.length)
-            ms = historyBackoffMs[historyBackoffStep]
-        if (historyBackoffStep < historyBackoffMs.length)
-            historyBackoffStep += 1
-        stampLog("Will ask Store again in " + (ms / 1000) + "s.")
-        historyFallback.interval = ms
-        historyFallback.restart()
+        scheduleReconnect()
     }
 
     // Delivery 0.4.0: createNode is synchronous; start() only dispatches and
@@ -1919,7 +2025,6 @@ Item {
         historyStoreBusy = false
         historyWaitingConnected = false
         historyStoreStarted = false
-        historyBackoffStep = 0
         deliveryConnected = false
         deliveryConnection = ""
         deliveryNodeReused = false
@@ -2063,6 +2168,7 @@ Item {
             historyStoreStarted = false
             historyBackoffStep = 0
             stampLog("Listening for books. Waiting until Connected, then asking Store.")
+            stampLog("Reconnect waits 5–10s, then every 30s.")
             pollConnection()
             if (!connectionPoll.running)
                 connectionPoll.start()
@@ -2073,24 +2179,13 @@ Item {
         })
     }
 
-    function onHistoryFallback() {
-        if (deliveryState !== "running") return
-        storePeer = 0
-        readHistory()
-    }
-
     function deliveryFailed(step, why) {
         deliveryProbe.stop()
         deliveryStartPending = false
         deliveryStartGen++
         stampLog("Delivery could not " + step + ". " + clipLog(why, 160))
         log("delivery " + step + ": " + why)
-        if (deliveryTries < 2) {
-            deliveryTries++
-            deliveryRetry.restart()
-        } else {
-            deliveryState = "down"
-        }
+        deliveryWentDown()
     }
 
     function dropQueuedCatalog(cid) {
@@ -2185,6 +2280,7 @@ Item {
             stampLog("Store answered with "
                 + messages.length + " message" + (messages.length === 1 ? "" : "s")
                 + " (" + ms + " ms).")
+            reconnectCleared()
             if (!messages.length) {
                 stampLog("Store had no book lists yet.")
                 return
@@ -2449,13 +2545,16 @@ Item {
                     listed[i].addedAt = at
             }
         }
+        listed = Catalog.uniqueCards(listed)
         var seed = Catalog.filterWithdrawn(Catalog.merge(
             onlyMine(Catalog.readCatalog(saved.shelf, true) || []),
             readKeptList()
         ), saved.withdrawn)
         var before = works.length
-        works = stampLocals(Catalog.filterWithdrawn(
-            Catalog.merge(Catalog.merge(seed, works), listed), saved.withdrawn))
+        works = stampLocals(Catalog.uniqueCards(Catalog.filterWithdrawn(
+            Catalog.merge(Catalog.merge(seed, works), listed), saved.withdrawn)))
+        persistUniqueKept()
+        restoreDests()
         var names = []
         for (i = 0; i < listed.length; i++) {
             if (listed[i] && listed[i].title)
@@ -2634,6 +2733,7 @@ Item {
             withdrawn: saved.withdrawn,
             hiddenCards: saved.hiddenCards,
             kept: saved.kept,
+            dests: saved.dests,
             topicOverride: saved.topicOverride
         }
         if (files && typeof files.ensureDir === "function") {
@@ -2652,6 +2752,7 @@ Item {
         saved.withdrawn = snap.withdrawn
         saved.hiddenCards = snap.hiddenCards
         saved.kept = snap.kept
+        saved.dests = snap.dests
         saved.topicOverride = snap.topicOverride
         try { saved.sync() } catch (e4) {}
     }
@@ -2659,6 +2760,37 @@ Item {
     function destKey(work) {
         if (!work) return ""
         return Catalog.safeId(work.id) || Catalog.cleanText(work.cid, 200) || ""
+    }
+
+    function destFolder() {
+        var root = destRoot()
+        root = Catalog.pathOf(root).replace(/\/+$/, "")
+        if (!root || root.charAt(0) !== "/" || Catalog.isGlobalTmp(root)
+                || isForbiddenWritePath(root))
+            return ""
+        return Catalog.fileNameOf(root) === "parallel-shelf"
+            ? root : (root + "/parallel-shelf")
+    }
+
+    function destsFilePath() {
+        var dir = destFolder()
+        if (!dir) return ""
+        var path = dir + "/parallel-shelf-dests.json"
+        if (isForbiddenWritePath(path)) return ""
+        return path
+    }
+
+    function persistDests() {
+        var doc = Catalog.destsDocument(destById)
+        if (doc === "{}")
+            return
+        saved.dests = doc
+        var path = destsFilePath()
+        if (!path || !files || typeof files.writeAll !== "function")
+            return
+        files.ensureDir(path, function () {
+            files.writeAll(path, doc, function () {})
+        })
     }
 
     function rememberDest(work, path) {
@@ -2670,10 +2802,131 @@ Item {
         var k
         for (k in destById) next[k] = destById[k]
         next[key] = path
-        var cid = Catalog.cleanText(work.cid, 200)
+        var cid = Catalog.cleanText(work && work.cid, 200)
         if (cid && cid !== key)
             next[cid] = path
         destById = next
+        persistDests()
+        if (Catalog.isTransientDest(path))
+            stabilizeDest(work, path)
+    }
+
+    function stabilizeDest(work, path) {
+        var stable = liveDestPath(work)
+        path = Catalog.pathOf(path)
+        if (!stable || stable === path || isForbiddenWritePath(stable)
+                || !files || typeof files.copyFile !== "function")
+            return
+        files.copyFile(path, stable, function (ok) {
+            if (!ok) return
+            var next = {}
+            var k
+            for (k in destById) next[k] = destById[k]
+            var key = destKey(work)
+            var cid = Catalog.cleanText(work && work.cid, 200)
+            if (key) next[key] = stable
+            if (cid) next[cid] = stable
+            destById = next
+            persistDests()
+            if (files && typeof files.rememberSource === "function" && cid)
+                files.rememberSource(cid, stable, function () {})
+        })
+    }
+
+    function cidAlreadyListed(cid) {
+        cid = Catalog.cleanText(cid, 200)
+        if (!cid) return false
+        if (Catalog.cidOnShelf(works, cid)) return true
+        if (Catalog.cidOnShelf(hiddenCardList(), cid)) return true
+        return false
+    }
+
+    function titleAlreadyListed(title, author) {
+        var shown = displayWorks(works)
+        var hidden = hiddenCardList()
+        if (Catalog.nameOnShelf(shown, title, author)) return true
+        if (Catalog.nameOnShelf(hidden, title, author)) return true
+        return false
+    }
+
+    function persistUniqueKept() {
+        var shown = Catalog.uniqueCards(works || [])
+        var shownCids = {}
+        var shownTitles = {}
+        var i
+        for (i = 0; i < shown.length; i++) {
+            var cid = Catalog.cleanText(shown[i] && shown[i].cid, 200)
+            var tkey = Catalog.titleKey(shown[i] && shown[i].title)
+            var akey = Catalog.authorKey(shown[i] && shown[i].author)
+            if (cid) shownCids[cid] = true
+            if (tkey) shownTitles[tkey] = true
+            if (akey) shownTitles[akey] = true
+        }
+        var kept = readKeptList()
+        var out = []
+        for (i = 0; i < kept.length; i++) {
+            var item = kept[i]
+            var kcid = Catalog.cleanText(item && item.cid, 200)
+            var titleKey = Catalog.titleKey(item && item.title)
+            if (kcid && shownCids[kcid]) {
+                out.push(item)
+                continue
+            }
+            if (titleKey && shownTitles[titleKey])
+                continue
+            if (item) out.push(item)
+        }
+        var next = JSON.stringify(Catalog.uniqueCards(out))
+        if (next !== String(saved.kept || "")) {
+            saved.kept = next
+            keptRev++
+        }
+    }
+
+    function applyDestMap(map) {
+        if (!map || typeof map !== "object") return
+        var next = {}
+        var j
+        for (j in destById) next[j] = destById[j]
+        var k
+        for (k in map) {
+            var p = Catalog.pathOf(map[k])
+            if (!p || p.charAt(0) !== "/" || Catalog.isGlobalTmp(p)
+                    || isForbiddenWritePath(p))
+                continue
+            if (!next[k])
+                next[k] = p
+        }
+        destById = next
+    }
+
+    function restoreDests() {
+        applyDestMap(Catalog.readDests(saved.dests))
+        var list = works || []
+        var i
+        for (i = 0; i < list.length; i++)
+            claimDestFromDisk(list[i])
+        if (!files || typeof files.readAll !== "function") {
+            persistDests()
+            return
+        }
+        function takeJson(path) {
+            if (!path || isForbiddenWritePath(path)) return
+            files.readAll(path, 200000, function () {}, function (bytes) {
+                applyDestMap(Catalog.readDests(bytes))
+                persistDests()
+                var again = works || []
+                var n
+                for (n = 0; n < again.length; n++)
+                    claimDestFromDisk(again[n])
+            })
+        }
+        var dir = destFolder()
+        takeJson(destsFilePath())
+        if (dir) {
+            takeJson(dir + "/parallel-shelf-sources.json")
+            takeJson(dir + "/parallel-shelf-holds.json")
+        }
     }
 
     function claimDestFromDisk(work) {
@@ -3025,7 +3278,9 @@ Item {
             ownCid(mine.cid)
             list.push(mine)
         }
-        works = Catalog.byAddTime(stampLocals(Catalog.filterWithdrawn(list, saved.withdrawn)))
+        works = Catalog.byAddTime(stampLocals(Catalog.uniqueCards(
+            Catalog.filterWithdrawn(list, saved.withdrawn))))
+        persistUniqueKept()
         persistShelf()
         log("restore mine n=" + onlyMine(works).length + " shelf=" + works.length)
         return onlyMine(works).length
@@ -5306,12 +5561,15 @@ Item {
         // path may end in "/". The core packs such a folder into one .epub.
         var path = Catalog.pathOf(source).replace(/\/+$/, "")
         var filename = Catalog.fileNameOf(path)
+        var chainCid = chainInfo && chainInfo.chain ? Catalog.validChainCid(chainInfo.chain) : ""
         var problem = ""
         if (!Catalog.cleanText(title, Catalog.TITLE_MAX)) problem = "Give it a title."
         else if (!path) problem = "Choose a file."
         else if (path.charAt(0) !== "/") problem = "Use the full path to the file, starting with /."
         else if (!Catalog.kindOf(filename)) problem = Catalog.SUPPORTED_FILES
         else if (works.length >= Catalog.WORKS_MAX) problem = "The shelf is full."
+        else if (chainCid && cidAlreadyListed(chainCid)) problem = Catalog.ALREADY_ON_SHELF
+        else if (titleAlreadyListed(title, author)) problem = Catalog.ALREADY_ON_SHELF
         else if (storageState === "starting") problem = "Logos Storage is still starting. Try again in a moment."
         else if (storageState !== "running") problem = "Logos Storage is not running, so nothing can be added."
         if (problem) {
@@ -5320,7 +5578,6 @@ Item {
         }
 
         var gen = ++shareGen
-        var chainCid = chainInfo && chainInfo.chain ? Catalog.validChainCid(chainInfo.chain) : ""
         var lnsName = (chainInfo && chainInfo.name && Catalog.isValidLnsName(chainInfo.name))
             ? chainInfo.name : ""
         draft = {
@@ -5485,6 +5742,10 @@ Item {
         armShareWatch("finish")
         if (p.size) draft.size = p.size
         var cid = Catalog.cleanText(String(p.cid), 200)
+        if (cidAlreadyListed(cid) || titleAlreadyListed(draft.title, draft.author)) {
+            failShare(Catalog.ALREADY_ON_SHELF)
+            return
+        }
         ownCid(cid)
         var staged = fileDisk
         var source = fileSource || staged
@@ -6413,6 +6674,7 @@ Item {
     Component.onCompleted: {
         pinSettingsToDataFolder()
         restoreShelf()
+        restoreDests()
         if (lib.parent)
             coverShrink.parent = lib.parent
     }

@@ -179,6 +179,10 @@ test("uniqueCid keeps one card per CID and two CIDs with the same title", () => 
   assert.equal(u.length, 2)
   assert.equal(u[0].id, "a")
   assert.equal(u[1].cid, "zDvB")
+  const oldest = c.uniqueCid([a2, a, b])
+  assert.equal(oldest.length, 2)
+  assert.equal(oldest[0].id, "a")
+  assert.equal(oldest[0].addedAt, 1)
 })
 
 test("two different CIDs stay two cards even with the same title", () => {
@@ -191,6 +195,76 @@ test("two different CIDs stay two cards even with the same title", () => {
   const merged = c.merge([a, b, sameTitle], null)
   assert.equal(merged.length, 3)
   assert.equal(merged.map((w) => w.cid).sort().join(","), "zDvA,zDvB,zDvC")
+})
+
+test("uniqueCards keeps oldest title and folds case/space", () => {
+  const older = { id: "a", title: "The era of internet anonymity is over",
+                  filename: "a.pdf", cid: "zDvOld", addedAt: 1797348206333 }
+  const newer = { id: "b", title: "  THE ERA OF INTERNET ANONYMITY IS OVER  ",
+                  filename: "b.pdf", cid: "zz3New", addedAt: 1797349730682 }
+  const other = { id: "c", title: "Eric S Raymond", filename: "c.pdf",
+                  cid: "zDvEric", addedAt: 1797510534370 }
+  assert.equal(c.titleKey("  THE ERA OF INTERNET ANONYMITY IS OVER  "),
+               "the era of internet anonymity is over")
+  assert.equal(c.titleOnShelf([older, other], "The ERA of internet anonymity is over"), true)
+  assert.equal(c.titleOnShelf([older, other], "Eric S Raymond"), true)
+  assert.equal(c.titleOnShelf([older, other], "Pride and Prejudice"), false)
+  const u = c.uniqueCards([newer, older, other])
+  assert.equal(u.length, 2)
+  assert.equal(u[0].cid, "zDvOld")
+  assert.equal(u[1].cid, "zDvEric")
+  const listed = c.uniqueCards(c.merge([older, other, newer], null))
+  assert.equal(listed.length, 2)
+  assert.equal(listed.find((w) => c.titleKey(w.title) === c.titleKey(older.title)).cid, "zDvOld")
+})
+
+test("title-in-author is a duplicate; same author with two titles is not", () => {
+  const pride = { id: "p", title: "Pride and Prejudice", author: "Jane Austen",
+                  filename: "p.epub", cid: "zDvPride", addedAt: 1 }
+  const swapped = { id: "s", title: "Austen scan", author: "Pride and Prejudice",
+                    filename: "s.pdf", cid: "zDvSwap", addedAt: 2 }
+  const murphy = { id: "m", title: "Joseph Murphy",
+                   author: "The Power of Your Subconcious Mind",
+                   filename: "m.pdf", cid: "zDvMurph", addedAt: 3 }
+  const ray = { id: "r", title: "Raymond Eric S The Cathedral and the Bazaar",
+                author: "The Cathedral and the Bazaar",
+                filename: "r.pdf", cid: "zDvRay", addedAt: 4 }
+  const eric = { id: "e", title: "Eric S Raymond",
+                 author: "The Cathedral and the Bazaar",
+                 filename: "e.pdf", cid: "zDvEric", addedAt: 5 }
+  assert.equal(c.titleOnShelf([pride], "pride and prejudice"), true)
+  assert.equal(c.titleOnShelf([murphy], "The Power of Your Subconcious Mind"), true)
+  assert.equal(c.titleOnShelf([pride], "Jane Austen"), true)
+  assert.equal(c.writerIsListedTitle([pride], "Pride and Prejudice"), true)
+  assert.equal(c.nameOnShelf([pride], "Austen scan", "Pride and Prejudice"), true)
+  assert.equal(c.nameOnShelf([pride, eric], "LAN Zine", "Unknown author"), false)
+  const collapsed = c.uniqueCards([pride, swapped])
+  assert.equal(collapsed.length, 1)
+  assert.equal(collapsed[0].cid, "zDvPride")
+  const laterTitle = c.uniqueCards([murphy, {
+    id: "m2", title: "The Power of Your Subconcious Mind", author: "Joseph Murphy",
+    filename: "m2.pdf", cid: "zDvReal", addedAt: 6,
+  }])
+  assert.equal(laterTitle.length, 1)
+  assert.equal(laterTitle[0].cid, "zDvMurph")
+  const twoEric = c.uniqueCards([ray, eric])
+  assert.equal(twoEric.length, 2)
+  assert.equal(twoEric.map((w) => w.cid).sort().join(","), "zDvEric,zDvRay")
+})
+
+test("cidOnShelf is true for Your Shelf and Parallel catalog CIDs", () => {
+  const mine = { id: "id1", title: "Farewell", filename: "a.pdf", cid: "zDvMine", mine: true }
+  const other = { id: "id2", title: "Pride", filename: "b.epub", cid: "zDvPride" }
+  assert.equal(c.cidOnShelf([mine, other], "zDvMine"), true)
+  assert.equal(c.cidOnShelf([mine, other], "zDvPride"), true)
+  assert.equal(c.cidOnShelf([mine, other], "zDvMissing"), false)
+  assert.equal(c.cidOnShelf([], "zDvMine"), false)
+  assert.ok(c.ALREADY_ON_SHELF.indexOf("already") >= 0)
+  assert.equal(c.isTransientDest("/tmp/parallel-shelf-stage-1-book.pdf"), true)
+  assert.equal(c.isTransientDest("/Users/me/module_data/parallel_shelf_core/parallel-shelf/parallel-shelf-id.pdf"), false)
+  const doc = c.destsDocument({ a: "/Users/me/book.pdf", bad: "" })
+  assert.equal(JSON.parse(doc).a, "/Users/me/book.pdf")
+  assert.equal(c.readDests(doc).a, "/Users/me/book.pdf")
 })
 
 test("keepShare updates the matching CID and leaves a second CID as its own card", () => {

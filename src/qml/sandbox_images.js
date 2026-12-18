@@ -62,7 +62,7 @@ function pageCacheKey(cid, page, width) {
     var cleanCid = String(cid || "").replace(/^\s+|\s+$/g, "")
     if (!cleanCid) return ""
     var n = Math.max(0, Math.floor(Number(page) || 0))
-    var w = Math.max(400, Math.min(800, Math.floor(Number(width) || 640)))
+    var w = Math.max(400, Math.min(2400, Math.floor(Number(width) || 640)))
     return cleanCid + ":" + n + ":" + w
 }
 

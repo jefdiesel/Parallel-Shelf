@@ -26,6 +26,7 @@ var COVER_PNG_MAX = 12000
 var BOOK_EXT = ["pdf", "epub", "txt", "md"]
 var AUDIO_EXT = ["mp3", "m4a", "ogg"]
 var SUPPORTED_FILES = "That file type is not supported. Use pdf, epub, txt or md."
+var ALREADY_ON_SHELF = "This book is already on the shelf."
 var TEXT_FONT_MIN = 12
 var TEXT_FONT_MAX = 28
 var TEXT_FONT_DEFAULT = 17
@@ -246,6 +247,88 @@ function destPath(work, appData) {
     if (fileNameOf(root) === "parallel-shelf")
         return root + "/" + destFileName(work)
     return root + "/parallel-shelf/" + destFileName(work)
+}
+
+function cidOnShelf(works, cid) {
+    cid = cleanText(cid, 200)
+    if (!cid) return false
+    var i
+    for (i = 0; i < (works || []).length; i++) {
+        if (cleanText(works[i] && works[i].cid, 200) === cid)
+            return true
+    }
+    return false
+}
+
+function titleKey(title) {
+    return cleanText(title, TITLE_MAX).toLowerCase()
+}
+
+function authorKey(author) {
+    var key = cleanText(author, AUTHOR_MAX).toLowerCase()
+    if (!key || key === "unknown author")
+        return ""
+    return key
+}
+
+function titleOnShelf(works, title) {
+    var key = titleKey(title)
+    if (!key) return false
+    var i
+    for (i = 0; i < (works || []).length; i++) {
+        var w = works[i]
+        if (!w) continue
+        if (titleKey(w.title) === key)
+            return true
+        if (authorKey(w.author) === key)
+            return true
+    }
+    return false
+}
+
+function writerIsListedTitle(works, author) {
+    var key = authorKey(author)
+    if (!key) return false
+    var i
+    for (i = 0; i < (works || []).length; i++) {
+        if (titleKey(works[i] && works[i].title) === key)
+            return true
+    }
+    return false
+}
+
+function nameOnShelf(works, title, author) {
+    return titleOnShelf(works, title) || writerIsListedTitle(works, author)
+}
+
+function isTransientDest(path) {
+    var s = pathOf(path)
+    if (!s) return true
+    if (s.indexOf("parallel-shelf-stage-") >= 0) return true
+    if (s.indexOf("/Downloads/") >= 0) return true
+    if (isGlobalTmp(s)) return true
+    return false
+}
+
+function destsDocument(map) {
+    var obj = {}
+    var k
+    if (!map || typeof map !== "object") return "{}"
+    for (k in map) {
+        var p = pathOf(map[k])
+        if (!k || !p || p.charAt(0) !== "/") continue
+        obj[String(k)] = p
+    }
+    try { return JSON.stringify(obj) } catch (e) { return "{}" }
+}
+
+function readDests(raw) {
+    try {
+        var obj = JSON.parse(raw || "{}")
+        return obj && typeof obj === "object" && !Array.isArray(obj) ? obj : {}
+    } catch (e) {
+        return {}
+    }
 }
 
 function isPng(bytes) {
@@ -560,20 +643,78 @@ function merge(works, extra, keepSource) {
     return byAddTime(next)
 }
 
-// One card per CID. Same title with two CIDs stays two cards.
+// One card per CID. When the same CID appears twice, keep the oldest dated card.
 function uniqueCid(list) {
-    var seen = {}
-    var next = []
+    var best = {}
+    var order = []
     var i
     for (i = 0; i < (list || []).length; i++) {
         var w = list[i]
         if (!w) continue
         var cid = cleanText(w.cid, 200)
-        if (!cid || seen[cid]) continue
-        seen[cid] = true
-        next.push(w)
+        if (!cid) continue
+        var prev = best[cid]
+        if (!prev) {
+            best[cid] = w
+            order.push(cid)
+            continue
+        }
+        var pa = stampAddedAt(prev.addedAt)
+        var wa = stampAddedAt(w.addedAt)
+        if (wa && (!pa || wa < pa))
+            best[cid] = w
     }
+    var next = []
+    for (i = 0; i < order.length; i++) next.push(best[order[i]])
     return next
+}
+
+// One card per title (case/space folded). Same title with two CIDs keeps the oldest dated card.
+function uniqueTitle(list) {
+    var best = {}
+    var order = []
+    var i
+    for (i = 0; i < (list || []).length; i++) {
+        var w = list[i]
+        if (!w) continue
+        var key = titleKey(w.title)
+        if (!key) continue
+        var prev = best[key]
+        if (!prev) {
+            best[key] = w
+            order.push(key)
+            continue
+        }
+        var pa = stampAddedAt(prev.addedAt)
+        var wa = stampAddedAt(w.addedAt)
+        if (wa && (!pa || wa < pa))
+            best[key] = w
+    }
+    var next = []
+    for (i = 0; i < order.length; i++) next.push(best[order[i]])
+    return next
+}
+
+function uniqueCards(list) {
+    var ordered = byAddTime(uniqueCid(list))
+    var titles = {}
+    var authors = {}
+    var out = []
+    var i
+    for (i = 0; i < ordered.length; i++) {
+        var w = ordered[i]
+        if (!w) continue
+        var t = titleKey(w.title)
+        var a = authorKey(w.author)
+        if (t && (titles[t] || authors[t]))
+            continue
+        if (a && titles[a])
+            continue
+        if (t) titles[t] = true
+        if (a) authors[a] = true
+        out.push(w)
+    }
+    return out
 }
 
 // Oldest original add time first (catalog addedAt / Delivery announce).
@@ -643,8 +784,8 @@ function keepShare(works, shared) {
             next.push(w)
         }
     }
-    if (!replaced) return merge(works, shared, true)
-    return merge(next, null, true)
+    if (!replaced) return uniqueCards(merge(works, shared, true))
+    return uniqueCards(merge(next, null, true))
 }
 
 // If the card CID is not in local manifests, use the stored CID with the
@@ -961,7 +1102,7 @@ function catalogPointer(cid, works, priority) {
     }
     var ownSet = cidSetOf(priority && priority.ownCids)
     var keptSet = cidSetOf(priority && priority.keptCids)
-    var deduped = uniqueCid(works)
+    var deduped = uniqueCards(works)
     var own = []
     var kept = []
     var other = []
@@ -1895,6 +2036,7 @@ function readKept(raw) {
         seen[item.cid] = true
         out.push(item)
     }
+    out = uniqueCards(out)
     if (out.length > KEPT_MAX)
         out = out.slice(out.length - KEPT_MAX)
     return out
@@ -1919,6 +2061,7 @@ function addKept(raw, work) {
         list.splice(found, 1)
     }
     list.push(item)
+    list = uniqueCards(list)
     if (list.length > KEPT_MAX)
         list = list.slice(list.length - KEPT_MAX)
     return JSON.stringify(list)

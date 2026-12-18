@@ -119,7 +119,6 @@ Item {
                 "zoomOutButton",
                 "fitButton",
                 "zoomInButton",
-                "textModeButton",
                 "fullScreenButton",
                 "closeButton"
             ]
@@ -184,7 +183,6 @@ Item {
                 "zoomOutButton",
                 "fitButton",
                 "zoomInButton",
-                "textModeButton",
                 "fullScreenButton",
                 "closeButton"
             ]

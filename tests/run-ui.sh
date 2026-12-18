@@ -143,7 +143,7 @@ g++ -std=c++17 -fPIC -o "$work/render_page" \
   -I"$repo/core/src" \
   "$here/render_page.cpp" \
   $qt_core_gui_flags
-"$work/render_page"
+"$work/render_page" "$work/farewell-to-westphalia-foss-edition.pdf"
 
 # shellcheck disable=SC2086
 g++ -std=c++17 -fPIC -o "$work/epub" \

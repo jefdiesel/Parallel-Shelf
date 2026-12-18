@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QMutexLocker>
 #include <QString>
 #include <QTemporaryDir>
 #include <cstdio>
@@ -100,6 +101,38 @@ int main(int argc, char **argv)
     if (!parallelShelfRememberSource(sourceCid, choose))
         return 4;
     parallelShelfRememberSource(sourceCid, QString());
+
+    {
+        const QString cidA = QStringLiteral("zDvSourceMergeA");
+        const QString cidB = QStringLiteral("zDvSourceMergeB");
+        const QString pathA = home + QStringLiteral("/Downloads/merge-a.pdf");
+        const QString pathB = home + QStringLiteral("/Downloads/merge-b.pdf");
+        QFile fa(pathA);
+        QFile fb(pathB);
+        if (!fa.open(QIODevice::WriteOnly | QIODevice::Truncate) || fa.write("%PDF-a") != 6)
+            return 9;
+        fa.close();
+        if (!fb.open(QIODevice::WriteOnly | QIODevice::Truncate) || fb.write("%PDF-b") != 6)
+            return 9;
+        fb.close();
+        if (!parallelShelfRememberSource(cidA, pathA))
+            return 9;
+        {
+            QMutexLocker lock(&parallelShelfHoldLock());
+            parallelShelfSourcePaths().clear();
+        }
+        if (!parallelShelfRememberSource(cidB, pathB))
+            return 9;
+        const QString gotA = parallelShelfReadSource(cidA);
+        const QString gotB = parallelShelfReadSource(cidB);
+        if (gotA.isEmpty() || gotB.isEmpty()) {
+            std::printf("SOURCE_MERGE dropped A=%s B=%s\n", qPrintable(gotA), qPrintable(gotB));
+            return 9;
+        }
+        parallelShelfRememberSource(cidA, QString());
+        parallelShelfRememberSource(cidB, QString());
+        std::printf("SOURCE_MERGE_OK\n");
+    }
 
     const QString copyDest = QDir(QFileInfo(hold).absolutePath())
             .filePath(QStringLiteral("parallel-shelf-copy.bin"));
@@ -199,6 +232,38 @@ int main(int argc, char **argv)
             std::printf("FORGET_HOLD deleted file inside install dir!\n");
             return 8;
         }
+        // Same write path as a real dest (fetchDest + writePiece), not a raw
+        // QFile in the work dir — that open-then-write failed on ubuntu-24.04
+        // Qt 6.8 with UnspecifiedError after a successful Truncate open.
+        const QString dCid = QStringLiteral("zDvKeepDestCid");
+        const QString destKeep = parallelShelfFetchDest(dCid, QStringLiteral("pdf"));
+        if (destKeep.isEmpty()) {
+            std::fprintf(stderr, "FORGET_HOLD fetchDest empty\n");
+            return 10;
+        }
+        if (!parallelShelfWritePiece(destKeep, 0, QStringLiteral("%PDF-keepdest"))) {
+            QFileInfo fi(destKeep);
+            std::fprintf(stderr,
+                         "FORGET_HOLD writePiece dest failed path=%s exists=%d dir=%d writable=%d size=%lld\n",
+                         qPrintable(destKeep),
+                         fi.exists() ? 1 : 0,
+                         fi.isDir() ? 1 : 0,
+                         fi.isWritable() ? 1 : 0,
+                         static_cast<long long>(fi.size()));
+            return 10;
+        }
+        if (!parallelShelfRememberSource(dCid, destKeep)) {
+            std::fprintf(stderr, "FORGET_HOLD rememberSource dest failed path=%s\n",
+                         qPrintable(destKeep));
+            return 10;
+        }
+        parallelShelfForgetHold(dCid);
+        if (!QFileInfo::exists(destKeep)) {
+            std::fprintf(stderr, "FORGET_HOLD deleted dest file %s\n",
+                         qPrintable(destKeep));
+            return 10;
+        }
+        QFile::remove(destKeep);
         std::printf("FORGET_HOLD_OK\n");
     }
 

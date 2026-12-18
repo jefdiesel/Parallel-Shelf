@@ -90,8 +90,20 @@ int main(int argc, char **argv)
     }
 
     const QString cid = QStringLiteral("zDvRenderPage48-%1").arg(QCoreApplication::applicationPid());
-    if (!parallelShelfWriteHold(cid, pdf)) {
-        std::fprintf(stderr, "RENDER_FAIL writeHold\n");
+    // QTemporaryDir is under /tmp, and skipPaintPath refuses global tmp (and
+    // Downloads). Copy into a dest in the app folder, then hold that path —
+    // same place a real 0.3.6 dest lives after fetch.
+    const QString destPdf = parallelShelfFetchDest(cid, QStringLiteral("pdf"));
+    if (destPdf.isEmpty() || !parallelShelfCopyFile(pdf, destPdf)
+            || parallelShelfFileSize(destPdf) <= 4) {
+        std::fprintf(stderr, "RENDER_FAIL dest copy dest=%s size=%lld pdf=%s\n",
+                     qPrintable(destPdf),
+                     static_cast<long long>(parallelShelfFileSize(destPdf)),
+                     qPrintable(pdf));
+        return 1;
+    }
+    if (!parallelShelfWriteHold(cid, destPdf)) {
+        std::fprintf(stderr, "RENDER_FAIL writeHold dest=%s\n", qPrintable(destPdf));
         return 1;
     }
 
@@ -247,7 +259,13 @@ int main(int argc, char **argv)
     if (path.isEmpty() || path.at(0) != QLatin1Char('/')
             || !path.endsWith(QLatin1String(".png"))
             || path.startsWith(QLatin1String("data:"))) {
-        std::fprintf(stderr, "RENDER_FAIL path=%s\n", qPrintable(path.left(80)));
+        std::fprintf(stderr,
+                     "RENDER_FAIL path=%s pdfForCid=%s hold=%s skip=%d ppm=%s\n",
+                     qPrintable(path.left(80)),
+                     qPrintable(parallelShelfPdfForCid(cid).left(80)),
+                     qPrintable(parallelShelfReadHold(cid).left(80)),
+                     int(parallelShelfSkipPaintPath(parallelShelfReadHold(cid))),
+                     qPrintable(parallelShelfPdftoppmBin()));
         return 1;
     }
     QFile f(path);
@@ -326,20 +344,31 @@ int main(int argc, char **argv)
     std::printf("PAGECOUNT_OK pages=%d\n", counted);
 
     // Oversized (> 6 MB) PNG must be rejected by renderPageDataUrl.
+    // 0.3.6 cache is width-keyed; the live unsized path is not consulted first.
     const QString hugeCid = QStringLiteral("zDvHugePng-%1").arg(QCoreApplication::applicationPid());
-    const QString hugePath = parallelShelfPagePngPath(hugeCid, 0);
+    const QString hugePath = parallelShelfPagePngPathWidth(hugeCid, 0, 800);
     if (!hugePath.isEmpty()) {
         QFile hf(hugePath);
         if (hf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             QByteArray huge(int(kParallelShelfMaxSandboxImageBytes) + 64, 'A');
-            huge.replace(0, 8, "\x89PNG\r\n\x1a\n");
-            hf.write(huge);
+            // PNG sig + IHDR width/height 800 so pngPixelWidth >= 700.
+            huge.replace(0, 24, QByteArray::fromHex(
+                    "89504e470d0a1a0a0000000d494844520000032000000320"));
+            const qint64 wrote = hf.write(huge);
             hf.close();
+            if (wrote != huge.size()) {
+                std::fprintf(stderr, "DATAURL_CAP_FAIL write size=%lld\n",
+                             static_cast<long long>(wrote));
+                QFile::remove(hugePath);
+                QFile::remove(path);
+                return 1;
+            }
             QString overErr;
             const QString overUrl = parallelShelfRenderPageDataUrl(hugeCid, 0, 800, &overErr);
             QFile::remove(hugePath);
             if (!overUrl.isEmpty() || overErr.isEmpty()) {
-                std::fprintf(stderr, "DATAURL_CAP_FAIL expected >6MB rejection\n");
+                std::fprintf(stderr, "DATAURL_CAP_FAIL expected >6MB rejection url=%s err=%s\n",
+                             qPrintable(overUrl.left(80)), qPrintable(overErr));
                 QFile::remove(path);
                 return 1;
             }

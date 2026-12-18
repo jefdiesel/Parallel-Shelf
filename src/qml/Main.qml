@@ -205,7 +205,7 @@ Item {
     function requestSandboxPage(cid, page, width, onDone) {
         cid = Catalog.cleanText(cid, 200)
         var n = Math.max(0, Math.floor(Number(page) || 0))
-        var w = Math.max(400, Math.min(800, Math.floor(Number(width) || 640)))
+        var w = Math.max(400, Math.min(2400, Math.floor(Number(width) || 640)))
         var api = root.sandboxImagesApi()
         if (!cid || !api) {
             if (typeof onDone === "function")
@@ -368,11 +368,15 @@ Item {
                 return
             }
             disk.readAll(path, 0, function () {}, function (bytes) {
-                if (!Catalog.isPng(bytes)) {
+                var dataUrl = ""
+                if (Catalog.isPng(bytes))
+                    dataUrl = "data:image/png;base64," + Catalog.b64encode(bytes)
+                else if (Catalog.isJpeg(bytes))
+                    dataUrl = "data:image/jpeg;base64," + Catalog.b64encode(bytes)
+                if (!dataUrl) {
                     deliver({ ok: false, source: "", code: "error", reason: "cover unavailable" })
                     return
                 }
-                var dataUrl = "data:image/png;base64," + Catalog.b64encode(bytes)
                 var res = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) {
                     return liveApi.sourceFor(u)
                 })
@@ -672,9 +676,18 @@ Item {
         for (i = 0; i < mine.length; i++)
             if (mine[i] && mine[i].cid) mineCids[String(mine[i].cid)] = true
         others = others.filter(function (o) { return !(o && o.cid && mineCids[String(o.cid)]) })
-        var nextMine = Catalog.byAddTime(Catalog.uniqueCid(mine))
-        var nextOthers = Catalog.byAddTime(Catalog.uniqueCid(others))
-        var nextShown = mine.concat(others)
+        var combined = Catalog.uniqueCards(mine.concat(others))
+        var nextMine = []
+        var nextOthers = []
+        for (i = 0; i < combined.length; i++) {
+            var card = combined[i]
+            var cardCid = card && card.cid ? String(card.cid) : ""
+            if (cardCid && mineCids[cardCid]) nextMine.push(card)
+            else nextOthers.push(card)
+        }
+        nextMine = Catalog.byAddTime(nextMine)
+        nextOthers = Catalog.byAddTime(nextOthers)
+        var nextShown = nextMine.concat(nextOthers)
         var mineChanged = !root.sameWorkList(shownMine, nextMine)
         var othersChanged = !root.sameWorkList(shownOthers, nextOthers)
 
@@ -828,7 +841,23 @@ Item {
         if (root.query) return "Nothing from others matches that search."
         if (library.deliveryState === "starting") return "Looking for books from others…"
         if (library.deliveryState === "down") return "Logos Delivery is not running, so books from others cannot load."
+        if (library.reconnectNeeded) return "Could not load books from others."
         return "No books from others yet."
+    }
+
+    function shelfNeedsRetry() {
+        if (!library)
+            return false
+        if (library.storageState === "down" || library.deliveryState === "down")
+            return true
+        if (library.reconnectNeeded)
+            return true
+        return false
+    }
+
+    function retryShelf() {
+        if (library && typeof library.reconnectNow === "function")
+            library.reconnectNow(true)
     }
 
     function othersSyncing() {
@@ -871,9 +900,11 @@ Item {
         if (library.storageState === "down" && library.deliveryState === "down")
             return "Logos Storage and Logos Delivery are not running. Parallel Shelf needs both, and it will not show made-up titles in their place."
         if (library.deliveryState === "down")
-            return "Logos Delivery is not running."
+            return "Logos Delivery is not running. Use Retry."
         if (library.storageState === "down")
-            return "Logos Storage is not running, so a file cannot be Shared."
+            return "Logos Storage is not running, so a file cannot be Shared. Use Retry."
+        if (library.reconnectNeeded)
+            return "The shelf did not load. Use Retry, or wait for the next reconnect."
         return "Choose a file to add a book. Books you Share stand on Your Shelf. Books other people Share stand on Parallel Shelf."
     }
 
@@ -1664,6 +1695,29 @@ Item {
         }
 
         Text {
+            id: retryToggle
+            objectName: "shelf.retry"
+            z: 8
+            visible: library.storageState === "down" || library.deliveryState === "down" || library.reconnectNeeded
+            anchors.left: dashboardToggle.right
+            anchors.leftMargin: 10
+            anchors.bottom: statusText.bottom
+            color: "#d0e4f0"
+            font.pixelSize: 12
+            font.family: "Avenir Next"
+            font.underline: true
+            style: Text.Outline
+            styleColor: "#071018"
+            text: "Retry"
+            MouseArea {
+                anchors.fill: parent
+                anchors.margins: -6
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.retryShelf()
+            }
+        }
+
+        Text {
             id: countText
             objectName: "shelf.count"
             z: 8
@@ -1688,6 +1742,8 @@ Item {
             works: root.shownMine
             heading: "Your Shelf"
             emptyLine: root.mineEmptyLine()
+            canRetry: (library.storageState === "down" || library.deliveryState === "down" || library.reconnectNeeded) && root.shownMine.length === 0
+            onRetryRequested: root.retryShelf()
             // Plain geometry, no anchors: switching anchors on and off at
             // runtime left stale sizes when the window crossed 700 px.
             x: 18
@@ -1707,6 +1763,8 @@ Item {
             heading: "Parallel Shelf"
             emptyLine: root.othersEmptyLine()
             syncing: root.othersSyncing()
+            canRetry: library.storageState === "down" || library.deliveryState === "down" || library.reconnectNeeded
+            onRetryRequested: root.retryShelf()
             x: parent.width - 18 - width
             y: root.narrow ? leftCase.y + leftCase.height + 8 : 148
             width: leftCase.width

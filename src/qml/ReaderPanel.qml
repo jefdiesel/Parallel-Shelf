@@ -618,13 +618,12 @@ Rectangle {
             id: textModeBtn
             objectName: "textModeButton"
             pal: panel.pal
-            visible: panel.showingPdf
-            active: panel.textMode
-            text: panel.textMode ? "Pages" : "Text"
-            onClicked: {
-                panel.textModeToggled(!panel.textMode)
-                panel.focusReader()
-            }
+            // PDF Text dump (TXT/MD extract) is off. EPUB Chapters stay.
+            visible: false
+            enabled: false
+            active: false
+            text: "Text"
+            onClicked: { }
         }
         ShelfButton {
             objectName: "fullScreenButton"

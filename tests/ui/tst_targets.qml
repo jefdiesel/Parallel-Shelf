@@ -112,7 +112,6 @@ Item {
                 "zoomOutButton",
                 "fitButton",
                 "zoomInButton",
-                "textModeButton",
                 "fullScreenButton",
                 "closeButton",
                 "readerDownloadButton",

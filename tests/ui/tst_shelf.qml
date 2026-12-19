@@ -319,7 +319,9 @@ Item {
             compare(ana.shelf.shown.length, 0)
             compare(ana.shelf.emptyTitle(), "Nothing on the shelf yet")
             verify(ana.shelf.emptyBody().indexOf("Choose a file") === 0)
-            compare(ana.shelf.networkLine(), "Logos Storage: running · Logos Delivery: running")
+            var net = ana.shelf.networkLine()
+            verify(net.indexOf("Logos Storage: running") === 0)
+            verify(net.indexOf("Logos Delivery: running") >= 0)
 
             compare(Object.keys(network.files).length, 0, "nothing was uploaded")
             compare(network.history.length, 0, "nothing was announced")

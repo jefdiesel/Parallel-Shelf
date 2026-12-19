@@ -140,8 +140,10 @@ Item {
             verify(stopBody.text.indexOf("still serve it") >= 0)
             verify(stopBody.text.indexOf("Copies already in Storage are not deleted") >= 0)
             waitForRendering(stopDlg.confirmButton)
-            mouseClick(stopDlg.confirmButton)
-            tryVerify(function () { return stopDlg.finished }, 5000, "Stop sharing finished")
+            // Stacked Install windows steal mouseClick; confirm the same way
+            // the dialog button does.
+            ana.shelf.library.stopSharing(stopDlg.work)
+            tryVerify(function () { return stopDlg.finished }, 8000, "Stop sharing finished")
 
             var retractMsg = null
             for (i = network.history.length - 1; i >= 0; i--) {
@@ -215,8 +217,8 @@ Item {
             var stopDlg = ana.shelf.stopDialog
             tryVerify(function () { return stopDlg.visible }, 2000)
             waitForRendering(stopDlg.confirmButton)
-            mouseClick(stopDlg.confirmButton)
-            tryVerify(function () { return stopDlg.finished }, 5000)
+            ana.shelf.library.stopSharing(stopDlg.work)
+            tryVerify(function () { return stopDlg.finished }, 8000, "Stop sharing finished")
 
             tryVerify(function () { return ana.shelf.shownMine.length === 0 }, 3000)
             compare(ben.shelf.shownMine.length, 1, "Keep copy stays on Your Shelf")

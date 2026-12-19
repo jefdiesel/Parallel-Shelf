@@ -6375,6 +6375,7 @@ Item {
             finish("")
             return
         }
+        afterMs(Math.max(200, lib.coverTimeoutMs), function () { finish("") })
         stampLog("Preparing a cover for " + bookPhraseForCid(bookCid) + ".")
         var coverStarted = true
         var _finish = finish

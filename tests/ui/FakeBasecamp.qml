@@ -929,9 +929,13 @@ Item {
             return ok()
         }
         // Optional status probes on a real Delivery node. Stub them so tests
-        // do not treat inspect/poll as contract mistakes.
-        if (method === "getConnectionStatus")
-            return ok(deliveryRunning ? "Connected" : "Disconnected")
+        // do not treat inspect/poll as contract mistakes. Do not report
+        // Connected: that would start Store backfill and remount every card.
+        if (method === "getConnectionStatus") {
+            if (!deliveryRunning)
+                return failed("node is not started")
+            return ok("")
+        }
         if (method === "getNodeInfo")
             return ok("")
         if (method === "rlnState")

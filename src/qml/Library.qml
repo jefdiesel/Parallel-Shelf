@@ -537,7 +537,7 @@ Item {
     function afterIdentityReady() {
         var n = claimOwnedFromShelf()
         if (deliveryState === "running" && (n > 0 || hasAnnounceWorks))
-            reannounceOwn()
+            scheduleReannounceOwn()
     }
 
     function markOwned(cid, seq) {
@@ -632,14 +632,17 @@ Item {
     function takeVerifiedRetract(event) {
         var ev = Catalog.readRetract(event)
         if (!ev) return
+        if (Catalog.isRetractedCid(retractedJson, ev.cid))
+            return
         retractedJson = Catalog.addRetracted(retractedJson, ev)
         var keep = keepCidSet()
         works = Catalog.filterRetracted(works, retractedJson, keep)
         persistSignState()
         // A Keep copy still seeds. Re-announce so other 0.3.7 apps can
         // find the card again; the original poster cannot wipe keepers.
+        // Coalesce: Store history repeats the same retract dozens of times.
         if (Catalog.isKeptCid(saved.kept, ev.cid) && deliveryState === "running")
-            reannounceOwn()
+            scheduleReannounceOwn()
     }
 
     function applyRetracts(events) {
@@ -733,6 +736,12 @@ Item {
     Timer { id: delayTick; interval: 100; repeat: true; onTriggered: lib.flushDelayQ() }
     Timer { id: coverRetryWatch; interval: 2000; repeat: true; onTriggered: lib.runCoverRetries() }
     Timer { id: announceRetry; repeat: false; onTriggered: lib.retryAnnounce() }
+    Timer {
+        id: reannounceSoon
+        interval: 1500
+        repeat: false
+        onTriggered: lib.reannounceOwn()
+    }
     Timer {
         id: periodicAnnounce
         interval: Math.max(100, lib.periodicAnnounceMs)
@@ -1499,7 +1508,7 @@ Item {
         }
         keptRev++
         if (deliveryState === "running")
-            reannounceOwn()
+            scheduleReannounceOwn()
     }
 
     function removeKept(work, done) {
@@ -2682,8 +2691,15 @@ Item {
         announce(false)
     }
 
+    function scheduleReannounceOwn() {
+        if (deliveryState !== "running" || !hasAnnounceWorks) return
+        if (reannounceSoon.running) return
+        reannounceSoon.start()
+    }
+
     function reannounceOwn() {
         if (deliveryState !== "running" || !hasAnnounceWorks) return
+        reannounceSoon.stop()
         if (!unannounced) {
             var cid = lastAnnounceCid || Catalog.cleanText(saved.catalog, 200)
             if (cid) unannounced = cid
@@ -2859,6 +2875,21 @@ Item {
         next()
     }
 
+    function listedAlreadyOnShelf(listed) {
+        var have = {}
+        var i
+        var shelf = works || []
+        for (i = 0; i < shelf.length; i++) {
+            var haveCid = Catalog.cleanText(shelf[i] && shelf[i].cid, 200)
+            if (haveCid) have[haveCid] = true
+        }
+        for (i = 0; i < (listed || []).length; i++) {
+            var cid = Catalog.cleanText(listed[i] && listed[i].cid, 200)
+            if (cid && !have[cid]) return false
+        }
+        return true
+    }
+
     function applyCatalogList(listed, cid, deliveredAt) {
         if (!listed) return
         if (Catalog.cleanText(cid, 200) === Catalog.CLEAN_CATALOG_CID)
@@ -2876,6 +2907,13 @@ Item {
             largestCatalog = listed.length
             if (cid) saved.catalog = cid
         }
+        listed = Catalog.uniqueCards(listed)
+        // Duplicate Store/live catalogs remount every card (Image status=2
+        // spinner) if we assign works again. Skip when every listed CID is
+        // already on the shelf; a keeper restore still applies when a CID
+        // is missing.
+        if (listedAlreadyOnShelf(listed))
+            return
         var at = Catalog.stampAddedAt(deliveredAt)
         var i
         if (at) {
@@ -2884,7 +2922,6 @@ Item {
                     listed[i].addedAt = at
             }
         }
-        listed = Catalog.uniqueCards(listed)
         var seed = Catalog.filterWithdrawn(Catalog.merge(
             onlyMine(Catalog.readCatalog(saved.shelf, true) || []),
             readKeptList()

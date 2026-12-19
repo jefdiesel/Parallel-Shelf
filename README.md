@@ -32,7 +32,7 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 
 **Download.** Use **Download** on the card to save a copy to `Downloads/Parallel Shelf/`.
 
-**Stop sharing.** Stops offering your file on this computer and sends a signed retract so other 0.3.7 apps hide the listing. Copies people already downloaded or Kept stay with them. Storage replicas are not deleted. Older apps that do not verify retracts may still show the card.
+**Stop sharing.** Stops offering your file on this computer and sends a signed retract. Other 0.3.7 apps hide that listing unless someone Kept it — then that Keep copy still seeds, and others can still find and fetch the book. Copies people already downloaded stay with them. Storage replicas are not deleted. Older apps that do not verify retracts may still show the card.
 
 **Dashboard.** The status bar **Dashboard** opens Yours and Parallel rows (state, kept tag, Open / Download / Stop sharing) and a Logs tab with the timestamped copyable log.
 
@@ -40,7 +40,7 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 
 ## 0.3.7
 
-Each install keeps a signing identity under `module_data/parallel_shelf_core/parallel-shelf/` (not in the app folder). Share announces are signed. Stop sharing sends a signed retract for a CID this install originally published. Other 0.3.7 apps that verify hide that listing. Unsigned or forged retracts are ignored. Downloaded and Keep copies stay; Storage is not wiped.
+Each install keeps a signing identity under `module_data/parallel_shelf_core/parallel-shelf/` (not in the app folder). Share announces are signed. Already-listed Your Shelf books this install originally added are claimed and re-announced signed, so Stop sharing can retract them. Stop sharing sends a signed retract for a CID this install originally published. Other 0.3.7 apps that verify hide that listing unless a Keep copy still lists it — the keeper stays a seeder and others can still pick the book up. Keepers do not take authorship of someone else’s CID. Unsigned or forged retracts are ignored. Downloaded copies stay; Storage is not wiped. The original poster cannot wipe keepers.
 
 The Delivery topic stays `/parallel-shelf/3/catalog/json`. The shelf epoch stays `0.3.0`. Signed fields ride on the same messages; 0.3.6 ignores them and ignores `shelf-retract`.
 

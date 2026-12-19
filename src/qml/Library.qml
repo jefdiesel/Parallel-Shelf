@@ -139,6 +139,12 @@ Item {
     property bool deliveryProbeBusy: false
     property int deliveryStartGen: 0
     property int storePeer: 0
+    // delivery-01.do-ams3.logos.dev — the Store addr that answered
+    // this Mac before the empty-peer overlay (749 ms, 50 messages).
+    property string cachedStoreAddr: "/dns4/delivery-01.do-ams3.logos.dev.status.im/tcp/30303/p2p/16Uiu2HAmQabBHENv6kgCHAT8Cic517WQqE6RRtrmKVRCDVfazVNj"
+    property var failedStoreAddrs: ({})
+    property bool storeQueryPending: false
+    property int storeRetryMs: 8000
     property string deliveryNetwork: ""
     property string deliveryConnection: ""
     property bool deliveryConnected: false
@@ -167,6 +173,15 @@ Item {
     property var announceBackoffMs: [5000, 30000, 120000, 600000]
     property int periodicAnnounceMs: 900000
     property bool announcePending: false
+    property int announceMinMs: 8000
+    property int lastAnnounceAt: 0
+    property int applyMinMs: 500
+    property int lastApplyAt: 0
+    property var pendingApply: null
+    property int coverInFlight: 0
+    readonly property int coverInFlightMax: 2
+    property var pendingCoverReady: []
+    property int historyApplyMax: 6
     readonly property bool hasOwnWorks: {
         var list = lib.works || []
         var owned = lib.shelfOwned || {}
@@ -743,6 +758,24 @@ Item {
         onTriggered: lib.reannounceOwn()
     }
     Timer {
+        id: applySoon
+        interval: 500
+        repeat: false
+        onTriggered: lib.flushPendingApply()
+    }
+    Timer {
+        id: storeRetrySoon
+        interval: 8000
+        repeat: false
+        onTriggered: lib.readHistory()
+    }
+    Timer {
+        id: coverReadySoon
+        interval: 700
+        repeat: false
+        onTriggered: lib.flushCoverReady()
+    }
+    Timer {
         id: periodicAnnounce
         interval: Math.max(100, lib.periodicAnnounceMs)
         repeat: true
@@ -1071,6 +1104,8 @@ Item {
     function deliveryWentDown() {
         if (deliveryState !== "down")
             deliveryState = "down"
+        cachedStoreAddr = storePeers[0]
+        failedStoreAddrs = ({})
         scheduleReconnect()
     }
 
@@ -1756,6 +1791,25 @@ Item {
             claimOwnedFromShelf()
     }
 
+    function destFileReady(work, n) {
+        n = Number(n) || 0
+        if (!work) return false
+        var want = Number(work.size) || 0
+        if (Catalog.isEpub(work.filename)) {
+            if (n < 22) return false
+            return want > 0 ? n >= want : true
+        }
+        if (Catalog.extensionOf(work.filename) === "pdf") {
+            if (n < 1000) return false
+            return want > 0 ? n >= want : true
+        }
+        if (Catalog.isText(work.filename)) {
+            if (n < 1) return false
+            return want > 0 ? n >= want : true
+        }
+        return n >= destReadyBytes(work)
+    }
+
     function destPdfReady(n) {
         n = Number(n) || 0
         if (n < 1000) return false
@@ -2073,7 +2127,7 @@ Item {
             }
             fetchCatalogCover(cid, function (path) {
                 if (path)
-                    catalogCoverReady(cid)
+                    noteCoverReady(cid)
             })
         }
         coverRetryDue = next
@@ -2261,6 +2315,58 @@ Item {
         return storePeers
     }
 
+    function isPeerDialFail(err) {
+        var e = String(err || "").toUpperCase()
+        return e.indexOf("PEER_DIAL") >= 0 || e.indexOf("DIAL_FAILURE") >= 0
+            || e.indexOf("DIAL FAILURE") >= 0
+    }
+
+    function isPeerAddrParseFail(err) {
+        var e = String(err || "").toLowerCase()
+        return e.indexOf("no peer address") >= 0 || e.indexOf("parse peer addr") >= 0
+            || e.indexOf("failed to parse peer") >= 0
+    }
+
+    function knownStoreAddrs() {
+        var raw = activeStorePeers() || []
+        var logos = []
+        var i
+        for (i = 0; i < raw.length; i++) {
+            var a = String(raw[i] || "")
+            if (a && a.indexOf("logos.dev") >= 0)
+                logos.push(a)
+        }
+        if (logos.length)
+            return logos
+        return storePeers
+    }
+
+    function markStoreFail(addr) {
+        addr = String(addr || "")
+        if (!addr) {
+            if (!cachedStoreAddr)
+                cachedStoreAddr = storePeers[0]
+            return
+        }
+        var next = {}
+        var k
+        for (k in failedStoreAddrs)
+            next[k] = failedStoreAddrs[k]
+        next[addr] = true
+        failedStoreAddrs = next
+        if (cachedStoreAddr === addr || !cachedStoreAddr)
+            cachedStoreAddr = storePeerForQuery() || storePeers[0]
+    }
+
+    function storePeerForQuery() {
+        // Never empty. Never walk 6 fleet ids. Pin the logos.dev
+        // Store that filled Parallel on this Mac (delivery-01.do-ams3).
+        var a = String(cachedStoreAddr || "")
+        if (a)
+            return a
+        return storePeers[0]
+    }
+
     function inspectDeliveryNode(reused) {
         deliveryNodeReused = !!reused
         stampLog(reused
@@ -2332,6 +2438,10 @@ Item {
         historyBackoffStep = 0
         connectionPoll.interval = 8000
         stampLog("Connected. Asking Store for the book list.")
+        if (historyStoreBusy) {
+            storeQueryPending = true
+            return
+        }
         readHistory()
     }
 
@@ -2352,6 +2462,13 @@ Item {
     }
 
     function scheduleStoreRetry() {
+        if (deliveryState === "running" && deliveryConnected) {
+            if (storeRetrySoon.running) return
+            stampLog("Will ask Store again in " + (Math.max(2000, storeRetryMs) / 1000) + "s.")
+            storeRetrySoon.interval = Math.max(2000, storeRetryMs)
+            storeRetrySoon.start()
+            return
+        }
         scheduleReconnect()
     }
 
@@ -2370,6 +2487,9 @@ Item {
         historyStoreBusy = false
         historyWaitingConnected = false
         historyStoreStarted = false
+        storeQueryPending = false
+        cachedStoreAddr = storePeers[0]
+        failedStoreAddrs = ({})
         deliveryConnected = false
         deliveryConnection = ""
         deliveryNodeReused = false
@@ -2587,26 +2707,24 @@ Item {
     }
 
     function readHistory() {
-        if (historyStoreBusy) return
         if (deliveryState !== "running") return
-        var peers = activeStorePeers()
-        if (!peers || !peers.length) {
-            stampLog("Could not ask Store: no Store nodes.")
+        if (historyStoreBusy) {
+            storeQueryPending = true
+            return
+        }
+        storeRetrySoon.stop()
+        var peer = storePeerForQuery() || storePeers[0]
+        if (!peer) {
+            stampLog("Could not ask Store: no Store address.")
             scheduleStoreRetry()
             return
         }
-        if (storePeer >= peers.length) {
-            stampLog("Could not ask Store: all " + peers.length + " nodes failed.")
-            storePeer = 0
-            scheduleStoreRetry()
-            return
-        }
-        var peer = peers[storePeer]
         var t0 = Date.now()
-        stampLog("Asking Store for books.")
+        stampLog("Asking Store for books (" + shortPeer(peer) + ").")
         historyStoreBusy = true
+        storeQueryPending = false
         var query = JSON.stringify({
-            requestId: "parallel-shelf-" + storePeer + "-" + t0,
+            requestId: "parallel-shelf-store-" + t0,
             includeData: true,
             paginationForward: false,
             contentTopics: [lib.catalogTopic],
@@ -2621,10 +2739,18 @@ Item {
             var messages = page && page.messages ? page.messages : []
             if (!answer || !answer.ok) {
                 stampLog("Store did not answer (" + ms + " ms). " + clipLog(err, 160))
-                storePeer += 1
-                readHistory()
+                cachedStoreAddr = storePeers[0]
+                stampLog("Store did not answer. Will retry the same logos.dev Store.")
+                if (storeQueryPending) {
+                    storeQueryPending = false
+                    afterMs(400, function () { lib.readHistory() })
+                    return
+                }
+                scheduleStoreRetry()
                 return
             }
+            cachedStoreAddr = peer
+            failedStoreAddrs = ({})
             stampLog("Store answered with "
                 + messages.length + " message" + (messages.length === 1 ? "" : "s")
                 + " (" + ms + " ms).")
@@ -2633,17 +2759,29 @@ Item {
                 stampLog("Store had no book lists yet.")
                 return
             }
-            var i
-            for (i = 0; i < messages.length; i++) {
-                var hash = messages[i] && messages[i].messageHash ? String(messages[i].messageHash) : ""
-                if (hash) {
-                    if (seenMessages[hash]) continue
-                    rememberSeenMessage(hash)
-                }
-                var message = messages[i] && messages[i].message ? messages[i].message : messages[i]
-                applyDeliveryBody(message ? message.payload : "", message ? message.timestamp : 0, "history")
-            }
+            applyHistoryMessages(messages, 0)
         }, 20000)
+    }
+
+    function applyHistoryMessages(messages, start) {
+        if (!messages || start >= messages.length) return
+        var i
+        var n = 0
+        var maxN = Math.max(1, Number(historyApplyMax) || 6)
+        for (i = start; i < messages.length && n < maxN; i++) {
+            var hash = messages[i] && messages[i].messageHash ? String(messages[i].messageHash) : ""
+            if (hash) {
+                if (seenMessages[hash]) continue
+                rememberSeenMessage(hash)
+            }
+            var message = messages[i] && messages[i].message ? messages[i].message : messages[i]
+            applyDeliveryBody(message ? message.payload : "", message ? message.timestamp : 0, "history")
+            n++
+        }
+        if (i < messages.length) {
+            var rest = i
+            afterMs(80, function () { lib.applyHistoryMessages(messages, rest) })
+        }
     }
 
     function extractMessageHash(value) {
@@ -2698,6 +2836,12 @@ Item {
     function scheduleReannounceOwn() {
         if (deliveryState !== "running" || !hasAnnounceWorks) return
         if (reannounceSoon.running) return
+        var wait = 1500
+        if (lastAnnounceAt) {
+            var remain = announceMinMs - (Date.now() - lastAnnounceAt)
+            if (remain > wait) wait = remain
+        }
+        reannounceSoon.interval = Math.max(1500, wait)
         reannounceSoon.start()
     }
 
@@ -2714,8 +2858,27 @@ Item {
 
     function announce(resetBackoff) {
         if (deliveryState !== "running") return
+        // Open of a Parallel Shelf CID uses the same Storage/Delivery
+        // bridge as catalog send + inline covers. Hold the announce;
+        // keeper debounce still retries after Open finishes.
+        if (openingWork && openingWork.cid) {
+            announcePending = true
+            scheduleReannounceOwn()
+            return
+        }
+        if (coverInFlight > 0) {
+            announcePending = true
+            scheduleReannounceOwn()
+            return
+        }
+        if (lastAnnounceAt && (Date.now() - lastAnnounceAt) < announceMinMs) {
+            announcePending = true
+            scheduleReannounceOwn()
+            return
+        }
         var cid = unannounced || (announcePending ? (lastAnnounceCid || Catalog.cleanText(saved.catalog, 200)) : "")
         if (!cid && !(announcePending && hasAnnounceWorks)) return
+        lastAnnounceAt = Date.now()
         if (resetBackoff) {
             announceBackoffStep = 0
             announceRetry.stop()
@@ -2766,6 +2929,8 @@ Item {
             if (list[i] && isMine(list[i]) && !Catalog.cleanInlineCover(list[i].coverPng))
                 mine.push(list[i])
         }
+        if (mine.length > 2)
+            mine = mine.slice(0, 2)
         if (!mine.length) {
             done()
             return
@@ -2894,6 +3059,81 @@ Item {
         return true
     }
 
+    function enrichShelfInPlace(listed) {
+        var have = {}
+        var i
+        var shelf = works || []
+        var readyCovers = []
+        for (i = 0; i < shelf.length; i++) {
+            var w = shelf[i]
+            var haveCid = Catalog.cleanText(w && w.cid, 200)
+            if (haveCid) have[haveCid] = w
+        }
+        for (i = 0; i < (listed || []).length; i++) {
+            var incoming = listed[i]
+            var cid = Catalog.cleanText(incoming && incoming.cid, 200)
+            var cur = cid ? have[cid] : null
+            if (!cur) continue
+            var inSize = Number(incoming.size) || 0
+            var curSize = Number(cur.size) || 0
+            if (inSize > curSize)
+                cur.size = inSize
+            var chain = Catalog.validChainCid(incoming.chain)
+            if (chain && !Catalog.validChainCid(cur.chain))
+                cur.chain = chain
+            var fn = Catalog.cleanText(incoming.filename, 180)
+            if (fn && !Catalog.cleanText(cur.filename, 180))
+                cur.filename = fn
+            // Do not assign works=. Copy cover CID / inline JPEG onto the
+            // existing card so armCover can fall through dest → catalog.
+            var incomingCover = Catalog.cleanText(incoming.cover, 200)
+            var curCover = Catalog.cleanText(cur.cover, 200)
+            if (incomingCover && !curCover) {
+                cur.cover = incomingCover
+                readyCovers.push(incomingCover)
+            }
+            var png = Catalog.cleanInlineCover(incoming.coverPng)
+            if (png && !Catalog.cleanInlineCover(cur.coverPng)) {
+                cur.coverPng = png
+                if (incomingCover)
+                    readyCovers.push(incomingCover)
+                else if (curCover)
+                    readyCovers.push(curCover)
+            }
+        }
+        for (i = 0; i < readyCovers.length; i++)
+            noteCoverReady(readyCovers[i])
+    }
+
+    function noteCoverReady(coverCid) {
+        coverCid = Catalog.cleanText(coverCid, 200)
+        if (!coverCid) return
+        var i
+        for (i = 0; i < pendingCoverReady.length; i++) {
+            if (pendingCoverReady[i] === coverCid) {
+                if (!coverReadySoon.running)
+                    coverReadySoon.start()
+                return
+            }
+        }
+        pendingCoverReady = pendingCoverReady.concat([coverCid])
+        if (!coverReadySoon.running)
+            coverReadySoon.start()
+    }
+
+    function flushCoverReady() {
+        var list = pendingCoverReady
+        pendingCoverReady = []
+        var i
+        var maxN = 2
+        for (i = 0; i < list.length && i < maxN; i++)
+            catalogCoverReady(list[i])
+        if (list.length > maxN) {
+            pendingCoverReady = list.slice(maxN)
+            coverReadySoon.start()
+        }
+    }
+
     function applyCatalogList(listed, cid, deliveredAt) {
         if (!listed) return
         if (Catalog.cleanText(cid, 200) === Catalog.CLEAN_CATALOG_CID)
@@ -2915,9 +3155,53 @@ Item {
         // Duplicate Store/live catalogs remount every card (Image status=2
         // spinner) if we assign works again. Skip when every listed CID is
         // already on the shelf; a keeper restore still applies when a CID
-        // is missing.
-        if (listedAlreadyOnShelf(listed))
+        // is missing. Still copy size/chain onto the existing objects so
+        // Open can finish without a remount.
+        if (listedAlreadyOnShelf(listed)) {
+            enrichShelfInPlace(listed)
             return
+        }
+        queuePendingApply(listed, cid, deliveredAt)
+    }
+
+    function queuePendingApply(listed, cid, deliveredAt) {
+        if (!pendingApply) {
+            pendingApply = { listed: listed.slice ? listed.slice() : listed, cid: cid, deliveredAt: deliveredAt }
+        } else {
+            pendingApply.listed = Catalog.uniqueCards(Catalog.merge(pendingApply.listed, listed))
+            if (cid && (listed || []).length >= (pendingApply.listed || []).length)
+                pendingApply.cid = cid
+            var at = Catalog.stampAddedAt(deliveredAt)
+            if (at > Catalog.stampAddedAt(pendingApply.deliveredAt))
+                pendingApply.deliveredAt = deliveredAt
+        }
+        var since = lastApplyAt ? (Date.now() - lastApplyAt) : applyMinMs
+        if (since >= applyMinMs && !applySoon.running) {
+            flushPendingApply()
+            return
+        }
+        if (applySoon.running)
+            return
+        applySoon.interval = Math.max(50, applyMinMs - since)
+        applySoon.start()
+    }
+
+    function flushPendingApply() {
+        var p = pendingApply
+        pendingApply = null
+        if (!p || !p.listed || !p.listed.length)
+            return
+        lastApplyAt = Date.now()
+        commitCatalogList(p.listed, p.cid, p.deliveredAt)
+    }
+
+    function commitCatalogList(listed, cid, deliveredAt) {
+        if (!listed || !listed.length)
+            return
+        if (listedAlreadyOnShelf(listed)) {
+            enrichShelfInPlace(listed)
+            return
+        }
         var at = Catalog.stampAddedAt(deliveredAt)
         var i
         if (at) {
@@ -4587,14 +4871,15 @@ Item {
         if (files && typeof files.probe === "function") {
             files.probe(dest, function (n) {
                 if (!openingWork || openingWork.cid !== work.cid) return
-                // Others always downloadToUrl the CID. Mine and kept works open a
-                // dest already cached on this machine when present.
-                if ((isMine(work) || isKept(work)) && Catalog.isEpub(work.filename) && n >= 22) {
+                // Open a dest that is already the full file. Mine, Keep, and
+                // a Parallel Shelf copy that this install already fetched
+                // skip Storage. A missing or short dest still downloadToUrl.
+                if (Catalog.isEpub(work.filename) && destFileReady(work, n)) {
                     log("open dest already cid=" + work.cid + " n=" + n)
                     openEpubFromDisk(work, dest, "downloadToUrl")
                     return
                 }
-                if ((isMine(work) || isKept(work)) && n > 1000) {
+                if (Catalog.extensionOf(work.filename) === "pdf" && destFileReady(work, n)) {
                     log("open dest already cid=" + work.cid + " n=" + n)
                     openFromDest(work, dest)
                     return
@@ -4744,14 +5029,53 @@ Item {
         })
     }
 
+    function queueHasOpenJob() {
+        var i
+        for (i = 0; i < queue.length; i++) {
+            var q = queue[i]
+            if (q && (q.wantOpen || q.kind === "file" || q.kind === "text" || q.kind === "save"))
+                return true
+        }
+        return false
+    }
+
+    function bumpOpenAheadOfCatalog() {
+        if (!job || job.kind !== "catalog") return false
+        if (!queueHasOpenJob()) return false
+        log("open preempt catalog cid=" + job.cid)
+        dropJob()
+        return true
+    }
+
+    function takeQueuedJob() {
+        if (!queue.length) return null
+        var i
+        for (i = 0; i < queue.length; i++) {
+            var q = queue[i]
+            if (q && (q.wantOpen || q.kind === "file" || q.kind === "text" || q.kind === "save")) {
+                queue = queue.slice(0, i).concat(queue.slice(i + 1))
+                return q
+            }
+        }
+        var first = queue[0]
+        queue = queue.slice(1)
+        return first
+    }
+
     function next() {
-        if (storageState !== "running" || job) return
+        if (storageState !== "running") return
+        if (job && job.kind === "catalog")
+            bumpOpenAheadOfCatalog()
+        if (job) return
         if (!queue.length) {
             shelfSettled()
             return
         }
-        var started = queue[0]
-        queue = queue.slice(1)
+        var started = takeQueuedJob()
+        if (!started) {
+            shelfSettled()
+            return
+        }
         if ((started.kind === "file" || started.kind === "text" || started.kind === "save")
                 && Catalog.isChainOnlyWork(started.work)) {
             // The file lives on LEZ only (it was added from LEZ); Logos Storage has no copy.
@@ -6489,7 +6813,7 @@ Item {
             if (path) {
                 stampLog("Cover arrived for " + bookPhraseForCid(coverCid) + ".")
                 clearCoverRetry(coverCid)
-                catalogCoverReady(coverCid)
+                noteCoverReady(coverCid)
             } else {
                 stampLog("Could not fetch a cover for " + bookPhraseForCid(coverCid) + ".")
             }

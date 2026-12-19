@@ -10,6 +10,7 @@ QtObject {
     property var history: []        // every message sent, oldest first
     property var subscribers: []    // FakeBasecamp objects listening on a topic
     property int historyReads: 0
+    property var storeQueryPeers: []
 
     // Calls the app made that the real modules would not accept.
     property var mistakes: []

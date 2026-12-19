@@ -1764,6 +1764,17 @@ Item {
             verify(network.historyReads > 0, "it asked the store nodes")
             compare(late.shelf.library.deliveryState, "running")
             compare(titles(late), ["Early Book"])
+            var peers = network.storeQueryPeers || []
+            verify(peers.length > 0, "storeQuery ran")
+            var i
+            var seen = ({})
+            for (i = 0; i < peers.length; i++) {
+                verify(String(peers[i]).length > 0, "storeQuery never sends empty peer")
+                verify(String(peers[i]).indexOf("logos.dev") >= 0, "storeQuery uses a logos.dev Store")
+                seen[peers[i]] = true
+            }
+            compare(Object.keys(seen).length, 1, "one cached Store multiaddr, not a six-peer walk")
+            compare(String(late.shelf.library.cachedStoreAddr).indexOf("delivery-01.do-ams3.logos.dev") >= 0, true)
         }
 
         function test_the_shelf_survives_a_restart_from_local_memory() {

@@ -960,6 +960,12 @@ Item {
         }
         if (method === "storeQuery") {
             if (wrong(method, args, ["string", "string", "number"])) return failed("bad arguments")
+            var peer = String(args[1] || "")
+            if (!peer) {
+                network.mistake("storeQuery empty peer")
+                return failed("no peer address given")
+            }
+            network.storeQueryPeers = (network.storeQueryPeers || []).concat([peer])
             return ok(JSON.stringify({ messages: storedMessages(JSON.parse(args[0])) }))
         }
         network.mistake("delivery_module has no method " + method)

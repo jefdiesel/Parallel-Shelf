@@ -397,10 +397,6 @@ Item {
                                                    && ext === "pdf")
                                     var isEpub = !!(scid && card.modelData && card.modelData.kind !== "audiobook"
                                                     && ext === "epub")
-                                    var catalogCover = card.modelData
-                                        ? Catalog.cleanText(card.modelData.cover, 200) : ""
-                                    var inlineCover = card.modelData
-                                        ? Catalog.cleanInlineCover(card.modelData.coverPng) : ""
                                     var onCoverDone = function (res) {
                                         var gotUrl = (res && res.ok && res.source) ? String(res.source) : ""
                                         if (coverArt.coverDestroyed || gen !== coverArt.coverGen) {
@@ -431,10 +427,16 @@ Item {
                                         coverArt.releaseCoverSandbox()
                                     }
                                     function useCatalogCover() {
-                                        if ((catalogCover || inlineCover) && bay.app
+                                        // Read the live card. Catalog cover CID / inline JPEG
+                                        // can land after dest raster started (duplicate lists
+                                        // no longer remount works).
+                                        var work = card.modelData
+                                        var cat = work ? Catalog.cleanText(work.cover, 200) : ""
+                                        var png = work ? Catalog.cleanInlineCover(work.coverPng) : ""
+                                        if ((cat || png) && bay.app
                                                 && typeof bay.app.requestCatalogCover === "function") {
                                             coverWait = true
-                                            bay.app.requestCatalogCover(card.modelData, onCoverDone)
+                                            bay.app.requestCatalogCover(work, onCoverDone)
                                             return true
                                         }
                                         return false
@@ -442,15 +444,37 @@ Item {
                                     coverArt.triedCatalogCover = false
                                     // Local page/EPUB rasters beat Delivery thumbnails. If dest
                                     // raster fails, fall through to catalog cover / inline JPEG.
-                                    if (isPdf && bay.app && typeof bay.app.requestSandboxPage === "function") {
+                                    function beginDestCover(kind) {
+                                        var lib = bay.library
+                                        var inflight = lib ? (Number(lib.coverInFlight) || 0) : 0
+                                        var maxN = lib && lib.coverInFlightMax ? lib.coverInFlightMax : 2
+                                        if (inflight >= maxN) {
+                                            if (useCatalogCover())
+                                                return true
+                                            coverWait = false
+                                            return true
+                                        }
+                                        if (lib)
+                                            lib.coverInFlight = inflight + 1
                                         coverWait = true
-                                        bay.app.requestSandboxPage(scid, 0, 640, onCoverDone)
-                                        return
+                                        var wrapped = function (res) {
+                                            if (bay.library && Number(bay.library.coverInFlight) > 0)
+                                                bay.library.coverInFlight = Number(bay.library.coverInFlight) - 1
+                                            onCoverDone(res)
+                                        }
+                                        if (kind === "pdf")
+                                            bay.app.requestSandboxPage(scid, 0, 640, wrapped)
+                                        else
+                                            bay.app.requestSandboxEpubCover(scid, wrapped)
+                                        return true
+                                    }
+                                    if (isPdf && bay.app && typeof bay.app.requestSandboxPage === "function") {
+                                        if (beginDestCover("pdf"))
+                                            return
                                     }
                                     if (isEpub && bay.app && typeof bay.app.requestSandboxEpubCover === "function") {
-                                        coverWait = true
-                                        bay.app.requestSandboxEpubCover(scid, onCoverDone)
-                                        return
+                                        if (beginDestCover("epub"))
+                                            return
                                     }
                                     if (useCatalogCover())
                                         return
@@ -508,6 +532,8 @@ Item {
                                 if (coverArt.coverDestroyed || !coverArt.useSandboxImages) return
                                 if (coverArt.status === Image.Ready && coverArt.coverSandboxUrl) return
                                 if (!card.modelData || String(card.modelData.cid) !== String(cid)) return
+                                if (bay.library && Number(bay.library.coverInFlight) >= (bay.library.coverInFlightMax || 2))
+                                    return
                                 coverArt.armCover()
                             }
                         }
@@ -515,12 +541,13 @@ Item {
                         Timer {
                             id: coverLater
                             objectName: "coverLaterTimer"
-                            interval: 20000
+                            interval: 14000 + (card.index % 8) * 900
                             repeat: true
                             running: !!(card.modelData && card.modelData.cid)
                                      && coverArt.useSandboxImages
                                      && coverArt.status !== Image.Ready
                                      && !coverArt.coverWait
+                                     && (!bay.library || Number(bay.library.coverInFlight) < (bay.library.coverInFlightMax || 2))
                             onTriggered: coverArt.armCover()
                         }
 

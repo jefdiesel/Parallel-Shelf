@@ -735,10 +735,10 @@ Item {
 
     function refresh() {
         var listedWorks = Catalog.filterWithdrawn(library.works, library.savedWithdrawn)
-        // Covers come from local files: a book with no usable file stays off both shelves.
+        // A book with nothing to draw a cover from stays off both shelves.
         if (typeof library.checkCoverFiles === "function") {
             library.checkCoverFiles(listedWorks)
-            listedWorks = listedWorks.filter(function (w) { return library.hasCoverFile(w) })
+            listedWorks = listedWorks.filter(function (w) { return library.hasPreview(w) })
         }
         var visibleWorks = library.displayWorks(listedWorks)
         var ownMine = []

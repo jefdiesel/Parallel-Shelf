@@ -175,16 +175,8 @@ Item {
     property bool announcePending: false
     property int announceMinMs: 8000
     property int lastAnnounceAt: 0
-    property int applyMinMs: 500
-    property int lastApplyAt: 0
-    property var pendingApply: null
-    property int coverInFlight: 0
-    readonly property int coverInFlightMax: 2
-    property var pendingCoverReady: []
-    property int historyApplyMax: 6
-    // cid → { url, cover, coverPng }. Survives a works= remount so a
-    // loaded dest/catalog cover is not dropped when Stop sharing one book.
-    property var coverMem: ({})
+    property var coverSourceBound: ({})
+    property int announceCoverTurn: 0
     readonly property bool hasOwnWorks: {
         var list = lib.works || []
         var owned = lib.shelfOwned || {}
@@ -655,51 +647,17 @@ Item {
         return out.join("\n")
     }
 
-    function rememberLoadedCover(cid, url, work) {
-        cid = Catalog.cleanText(cid, 200)
-        if (!cid) return
-        var next = {}
-        var k
-        for (k in coverMem) next[k] = coverMem[k]
-        var cur = next[cid] ? next[cid] : {}
-        var mem = {}
-        var mk
-        for (mk in cur) mem[mk] = cur[mk]
-        url = String(url || "")
-        if (url) mem.url = url
-        var cover = Catalog.cleanText(work && work.cover, 200)
-        var png = Catalog.cleanInlineCover(work && work.coverPng)
-        if (cover) mem.cover = cover
-        if (png) mem.coverPng = png
-        next[cid] = mem
-        coverMem = next
-        var list = works || []
+    function shelfKey(list) {
         var i
-        for (i = 0; i < list.length; i++) {
+        var out = []
+        for (i = 0; i < (list || []).length; i++) {
             var w = list[i]
-            if (Catalog.cleanText(w && w.cid, 200) !== cid) continue
-            if (mem.cover && !Catalog.cleanText(w.cover, 200))
-                w.cover = mem.cover
-            if (mem.coverPng && !Catalog.cleanInlineCover(w.coverPng))
-                w.coverPng = mem.coverPng
+            if (!w) continue
+            out.push([Catalog.cleanText(w.cid, 200), Catalog.cleanText(w.cover, 200),
+                      w.coverPng ? 1 : 0, Number(w.size) || 0,
+                      Catalog.validChainCid(w.chain) || "", w.mine ? 1 : 0].join("|"))
         }
-    }
-
-    function loadedCoverUrl(cid) {
-        cid = Catalog.cleanText(cid, 200)
-        var hit = cid ? coverMem[cid] : null
-        return hit && hit.url ? String(hit.url) : ""
-    }
-
-    function forgetLoadedCover(cid) {
-        cid = Catalog.cleanText(cid, 200)
-        if (!cid || !coverMem[cid]) return
-        var next = {}
-        var k
-        for (k in coverMem) {
-            if (k !== cid) next[k] = coverMem[k]
-        }
-        coverMem = next
+        return out.join("\n")
     }
 
     function takeVerifiedRetract(event) {
@@ -708,7 +666,6 @@ Item {
         if (Catalog.isRetractedCid(retractedJson, ev.cid))
             return
         retractedJson = Catalog.addRetracted(retractedJson, ev)
-        forgetLoadedCover(ev.cid)
         var keep = keepCidSet()
         var next = Catalog.filterRetracted(works, retractedJson, keep)
         // Do not remount every card when this CID is already gone
@@ -821,22 +778,10 @@ Item {
         onTriggered: lib.reannounceOwn()
     }
     Timer {
-        id: applySoon
-        interval: 500
-        repeat: false
-        onTriggered: lib.flushPendingApply()
-    }
-    Timer {
         id: storeRetrySoon
         interval: 8000
         repeat: false
         onTriggered: lib.readHistory()
-    }
-    Timer {
-        id: coverReadySoon
-        interval: 700
-        repeat: false
-        onTriggered: lib.flushCoverReady()
     }
     Timer {
         id: periodicAnnounce
@@ -1583,9 +1528,8 @@ Item {
         var cid = Catalog.cleanText(work.cid, 200)
         if (!cid || isWithdrawnCid(cid)) return
         var resolvedPath = Catalog.safeSource(localPath)
-        var already = isKept(work)
         saved.kept = Catalog.addKept(saved.kept, work)
-        rememberLoadedCover(cid, loadedCoverUrl(cid), work)
+        works = stampLocals(Catalog.uniqueCards(works || []))
         persistUniqueKept()
         rememberDownloaded(cid)
         if (resolvedPath) {
@@ -1605,10 +1549,7 @@ Item {
                 if (ok && holdPath) rememberHold(cid, holdPath)
             })
         }
-        // keptRev moves the card to Your Shelf. Do not assign works=
-        // (that remounts every cover).
-        if (!already)
-            keptRev++
+        keptRev++
         if (deliveryState === "running")
             scheduleReannounceOwn()
     }
@@ -2194,7 +2135,7 @@ Item {
             }
             fetchCatalogCover(cid, function (path) {
                 if (path)
-                    noteCoverReady(cid)
+                    catalogCoverReady(cid)
             })
         }
         coverRetryDue = next
@@ -2826,16 +2767,13 @@ Item {
                 stampLog("Store had no book lists yet.")
                 return
             }
-            applyHistoryMessages(messages, 0)
+            applyHistoryMessages(messages)
         }, 20000)
     }
 
-    function applyHistoryMessages(messages, start) {
-        if (!messages || start >= messages.length) return
+    function applyHistoryMessages(messages) {
         var i
-        var n = 0
-        var maxN = Math.max(1, Number(historyApplyMax) || 6)
-        for (i = start; i < messages.length && n < maxN; i++) {
+        for (i = 0; i < (messages || []).length; i++) {
             var hash = messages[i] && messages[i].messageHash ? String(messages[i].messageHash) : ""
             if (hash) {
                 if (seenMessages[hash]) continue
@@ -2843,11 +2781,6 @@ Item {
             }
             var message = messages[i] && messages[i].message ? messages[i].message : messages[i]
             applyDeliveryBody(message ? message.payload : "", message ? message.timestamp : 0, "history")
-            n++
-        }
-        if (i < messages.length) {
-            var rest = i
-            afterMs(80, function () { lib.applyHistoryMessages(messages, rest) })
         }
     }
 
@@ -2879,7 +2812,7 @@ Item {
             if (isMine(w)) ownMap[cid] = true
             else if (isKept(w)) keptMap[cid] = true
         }
-        return { ownCids: ownMap, keptCids: keptMap }
+        return { ownCids: ownMap, keptCids: keptMap, coverTurn: announceCoverTurn++ }
     }
 
     function scheduleAnnounceRetry() {
@@ -2929,11 +2862,6 @@ Item {
         // bridge as catalog send + inline covers. Hold the announce;
         // keeper debounce still retries after Open finishes.
         if (openingWork && openingWork.cid) {
-            announcePending = true
-            scheduleReannounceOwn()
-            return
-        }
-        if (coverInFlight > 0) {
             announcePending = true
             scheduleReannounceOwn()
             return
@@ -2993,11 +2921,12 @@ Item {
         var mine = []
         var i
         for (i = 0; i < (list || []).length; i++) {
-            if (list[i] && isMine(list[i]) && !Catalog.cleanInlineCover(list[i].coverPng))
+            if (list[i] && (isMine(list[i]) || isKept(list[i]))
+                    && !Catalog.cleanInlineCover(list[i].coverPng))
                 mine.push(list[i])
         }
-        if (mine.length > 2)
-            mine = mine.slice(0, 2)
+        if (mine.length > 3)
+            mine = mine.slice(0, 3)
         if (!mine.length) {
             done()
             return
@@ -3111,126 +3040,11 @@ Item {
         next()
     }
 
-    function listedAlreadyOnShelf(listed) {
-        var have = {}
-        var i
-        var shelf = works || []
-        for (i = 0; i < shelf.length; i++) {
-            var haveCid = Catalog.cleanText(shelf[i] && shelf[i].cid, 200)
-            if (haveCid) have[haveCid] = true
-        }
-        for (i = 0; i < (listed || []).length; i++) {
-            var cid = Catalog.cleanText(listed[i] && listed[i].cid, 200)
-            if (cid && !have[cid]) return false
-        }
-        return true
-    }
-
-    function newCatalogCards(listed) {
-        var have = {}
-        var i
-        var shelf = works || []
-        for (i = 0; i < shelf.length; i++) {
-            var haveCid = Catalog.cleanText(shelf[i] && shelf[i].cid, 200)
-            if (haveCid) have[haveCid] = true
-        }
-        var out = []
-        for (i = 0; i < (listed || []).length; i++) {
-            var w = listed[i]
-            var cid = Catalog.cleanText(w && w.cid, 200)
-            if (cid && !have[cid]) {
-                out.push(w)
-                have[cid] = true
-            }
-        }
-        return out
-    }
-
-    function enrichShelfInPlace(listed) {
-        var have = {}
-        var i
-        var shelf = works || []
-        var readyCovers = []
-        for (i = 0; i < shelf.length; i++) {
-            var w = shelf[i]
-            var haveCid = Catalog.cleanText(w && w.cid, 200)
-            if (haveCid) have[haveCid] = w
-        }
-        for (i = 0; i < (listed || []).length; i++) {
-            var incoming = listed[i]
-            var cid = Catalog.cleanText(incoming && incoming.cid, 200)
-            var cur = cid ? have[cid] : null
-            if (!cur) continue
-            var inSize = Number(incoming.size) || 0
-            var curSize = Number(cur.size) || 0
-            if (inSize > curSize)
-                cur.size = inSize
-            var chain = Catalog.validChainCid(incoming.chain)
-            if (chain && !Catalog.validChainCid(cur.chain))
-                cur.chain = chain
-            var fn = Catalog.cleanText(incoming.filename, 180)
-            if (fn && !Catalog.cleanText(cur.filename, 180))
-                cur.filename = fn
-            // Do not assign works=. Copy cover CID / inline JPEG onto the
-            // existing card so armCover can fall through dest → catalog.
-            var incomingCover = Catalog.cleanText(incoming.cover, 200)
-            var curCover = Catalog.cleanText(cur.cover, 200)
-            if (incomingCover && !curCover) {
-                cur.cover = incomingCover
-                readyCovers.push(incomingCover)
-            }
-            var png = Catalog.cleanInlineCover(incoming.coverPng)
-            if (png && !Catalog.cleanInlineCover(cur.coverPng)) {
-                cur.coverPng = png
-                if (incomingCover)
-                    readyCovers.push(incomingCover)
-                else if (curCover)
-                    readyCovers.push(curCover)
-            }
-            rememberLoadedCover(cid, loadedCoverUrl(cid), cur)
-        }
-        for (i = 0; i < readyCovers.length; i++)
-            noteCoverReady(readyCovers[i])
-    }
-
-    function noteCoverReady(coverCid) {
-        coverCid = Catalog.cleanText(coverCid, 200)
-        if (!coverCid) return
-        var i
-        for (i = 0; i < pendingCoverReady.length; i++) {
-            if (pendingCoverReady[i] === coverCid) {
-                if (!coverReadySoon.running)
-                    coverReadySoon.start()
-                return
-            }
-        }
-        pendingCoverReady = pendingCoverReady.concat([coverCid])
-        if (!coverReadySoon.running)
-            coverReadySoon.start()
-    }
-
-    function flushCoverReady() {
-        var list = pendingCoverReady
-        pendingCoverReady = []
-        var i
-        var maxN = 2
-        for (i = 0; i < list.length && i < maxN; i++)
-            catalogCoverReady(list[i])
-        if (list.length > maxN) {
-            pendingCoverReady = list.slice(maxN)
-            coverReadySoon.start()
-        }
-    }
-
     function applyCatalogList(listed, cid, deliveredAt) {
         if (!listed) return
         if (Catalog.cleanText(cid, 200) === Catalog.CLEAN_CATALOG_CID)
             return
         listed = Catalog.filterWithdrawn(listed, saved.withdrawn)
-        // Do not drop incoming cards that a keeper still lists. A signed
-        // retract hides the original poster's listing; a later catalog that
-        // still includes the CID (Keep/seeder) puts it back so others can
-        // pick it up. The original poster cannot wipe keepers.
         // Empty listed is a no-op. Do not pin saved.catalog to an empty
         // launch CID or later Share catalogs are harder to become current.
         if (!listed.length)
@@ -3239,79 +3053,38 @@ Item {
             largestCatalog = listed.length
             if (cid) saved.catalog = cid
         }
-        listed = Catalog.uniqueCards(listed)
-        // Duplicate Store/live catalogs remount every card (Image status=2
-        // spinner) if we assign works again. Skip when every listed CID is
-        // already on the shelf; a keeper restore still applies when a CID
-        // is missing. Still copy size/chain onto the existing objects so
-        // Open can finish without a remount.
-        if (listedAlreadyOnShelf(listed)) {
-            enrichShelfInPlace(listed)
-            return
-        }
-        queuePendingApply(listed, cid, deliveredAt)
-    }
-
-    function queuePendingApply(listed, cid, deliveredAt) {
-        if (!pendingApply) {
-            pendingApply = { listed: listed.slice ? listed.slice() : listed, cid: cid, deliveredAt: deliveredAt }
-        } else {
-            pendingApply.listed = Catalog.uniqueCards(Catalog.merge(pendingApply.listed, listed))
-            if (cid && (listed || []).length >= (pendingApply.listed || []).length)
-                pendingApply.cid = cid
-            var at = Catalog.stampAddedAt(deliveredAt)
-            if (at > Catalog.stampAddedAt(pendingApply.deliveredAt))
-                pendingApply.deliveredAt = deliveredAt
-        }
-        var since = lastApplyAt ? (Date.now() - lastApplyAt) : applyMinMs
-        if (since >= applyMinMs && !applySoon.running) {
-            flushPendingApply()
-            return
-        }
-        if (applySoon.running)
-            return
-        applySoon.interval = Math.max(50, applyMinMs - since)
-        applySoon.start()
-    }
-
-    function flushPendingApply() {
-        var p = pendingApply
-        pendingApply = null
-        if (!p || !p.listed || !p.listed.length)
-            return
-        lastApplyAt = Date.now()
-        commitCatalogList(p.listed, p.cid, p.deliveredAt)
-    }
-
-    function commitCatalogList(listed, cid, deliveredAt) {
-        if (!listed || !listed.length)
-            return
-        enrichShelfInPlace(listed)
-        var newcomers = newCatalogCards(listed)
-        if (!newcomers.length)
-            return
         var at = Catalog.stampAddedAt(deliveredAt)
         var i
         if (at) {
-            for (i = 0; i < newcomers.length; i++) {
-                if (newcomers[i] && !Catalog.stampAddedAt(newcomers[i].addedAt))
-                    newcomers[i].addedAt = at
+            for (i = 0; i < listed.length; i++) {
+                if (listed[i] && !Catalog.stampAddedAt(listed[i].addedAt))
+                    listed[i].addedAt = at
             }
         }
+        listed = Catalog.uniqueCards(listed)
+        var seed = Catalog.filterWithdrawn(Catalog.merge(
+            onlyMine(Catalog.readCatalog(saved.shelf, true) || []),
+            readKeptList()
+        ), saved.withdrawn)
         var before = works.length
-        works = stampLocals(Catalog.uniqueCards(Catalog.filterWithdrawn(
-            Catalog.merge(works, newcomers), saved.withdrawn)))
+        var nextShelf = stampLocals(Catalog.uniqueCards(Catalog.filterWithdrawn(
+            Catalog.merge(Catalog.merge(seed, works), listed), saved.withdrawn)))
+        // Store history repeats the same catalog many times. Reassigning an
+        // identical shelf remounts every card and reloads every cover.
+        if (shelfKey(nextShelf) === shelfKey(works))
+            return
+        works = nextShelf
         persistUniqueKept()
         restoreDests()
         var names = []
-        for (i = 0; i < newcomers.length; i++) {
-            if (newcomers[i] && newcomers[i].title)
-                names.push(newcomers[i].title)
+        for (i = 0; i < listed.length; i++) {
+            if (listed[i] && listed[i].title)
+                names.push(listed[i].title)
         }
         log("catalog " + (cid || "") + " listed=" + listed.length
             + " shelf=" + works.length + " added=" + (works.length - before)
             + (names.length ? (" titles=" + names.join(", ")) : ""))
-        if (!firstNonEmptyLogged && newcomers.length) {
+        if (!firstNonEmptyLogged && listed.length) {
             firstNonEmptyLogged = true
             stampLog("Heard a list of books from others"
                 + (names.length ? (": " + names.slice(0, 8).join(", ")) : "")
@@ -3675,6 +3448,37 @@ Item {
             takeJson(dir + "/parallel-shelf-sources.json")
             takeJson(dir + "/parallel-shelf-holds.json")
         }
+    }
+
+    // Core renders a cover only from a hold or a remembered source. A Parallel
+    // or Keep dest fetched on an earlier run may not be remembered, so tell
+    // core about the dest file (once per CID) before drawing its cover.
+    function bindCoverSource(work, then) {
+        if (typeof then !== "function") then = function () {}
+        var cid = Catalog.cleanText(work && work.cid, 200)
+        if (!cid || isMine(work) || coverSourceBound[cid] || !files
+                || typeof files.probe !== "function" || typeof files.rememberSource !== "function") {
+            then()
+            return
+        }
+        var path = destKnownPath(work)
+        if (!path || path.charAt(0) !== "/") {
+            then()
+            return
+        }
+        var next = {}
+        var k
+        for (k in coverSourceBound) next[k] = coverSourceBound[k]
+        next[cid] = true
+        coverSourceBound = next
+        files.probe(path, function (n) {
+            if ((Number(n) || 0) < destReadyBytes(work)) {
+                then()
+                return
+            }
+            rememberDest(work, path)
+            files.rememberSource(cid, path, function () { then() })
+        })
     }
 
     function claimDestFromDisk(work) {
@@ -6905,7 +6709,7 @@ Item {
             if (path) {
                 stampLog("Cover arrived for " + bookPhraseForCid(coverCid) + ".")
                 clearCoverRetry(coverCid)
-                noteCoverReady(coverCid)
+                catalogCoverReady(coverCid)
             } else {
                 stampLog("Could not fetch a cover for " + bookPhraseForCid(coverCid) + ".")
             }
@@ -7251,7 +7055,6 @@ Item {
             rememberHiddenCard(work)
             saved.kept = Catalog.removeKept(saved.kept, cid)
             keptRev++
-            forgetLoadedCover(cid)
             works = kept
             persistShelf()
 

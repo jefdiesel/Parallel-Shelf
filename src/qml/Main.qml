@@ -113,6 +113,13 @@ Item {
     property var sandboxImageInFlight: null
     property string activeReaderSandboxUrl: ""
     property var _refreshPinnedCovers: []
+    // Shelf covers rendered from the book file (PDF page 0 / EPUB cover).
+    // A few at a time so core is not flooded; every slot frees on reply or
+    // on coverJobTimeoutMs, so the queue always drains.
+    property var coverJobs: []
+    property int coverJobsActive: 0
+    readonly property int coverJobsMax: 2
+    property int coverJobTimeoutMs: 35000
     readonly property bool sandboxImagesActive: {
         var _h = root.sandboxImagesHost
         var _l = root.logosHost
@@ -277,6 +284,94 @@ Item {
                 SandboxImg.registerSandboxImage(reg, key, res.source)
             deliver(res)
         })
+    }
+
+    function requestShelfCover(work, kind, onDone) {
+        var cid = Catalog.cleanText(work && work.cid, 200)
+        var api = root.sandboxImagesApi()
+        if (!cid || !api || (kind !== "pdf" && kind !== "epub")) {
+            if (typeof onDone === "function")
+                onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+            return
+        }
+        var reg = root.ensureSandboxRegistry()
+        var cacheKey = kind === "pdf" ? SandboxImg.pageCacheKey(cid, 0, 640) : SandboxImg.epubCoverCacheKey(cid)
+        if (SandboxImg.lookupCachedSandboxImage(reg, cacheKey)
+                || SandboxImg.safeMapGet(root.sandboxImageInFlight, cacheKey)) {
+            root.startShelfCover(cid, kind, onDone)
+            return
+        }
+        var jobs = (root.coverJobs || []).slice()
+        var i
+        for (i = 0; i < jobs.length; i++) {
+            if (jobs[i].cid === cid && jobs[i].kind === kind) {
+                if (typeof onDone === "function")
+                    jobs[i].waiters.push(onDone)
+                return
+            }
+        }
+        jobs.push({ cid: cid, kind: kind, work: work, waiters: typeof onDone === "function" ? [onDone] : [] })
+        root.coverJobs = jobs
+        root.pumpShelfCovers()
+    }
+
+    function pumpShelfCovers() {
+        while (root.coverJobsActive < root.coverJobsMax && (root.coverJobs || []).length) {
+            var jobs = root.coverJobs.slice()
+            var job = jobs.shift()
+            root.coverJobs = jobs
+            root.runShelfCover(job)
+        }
+    }
+
+    function runShelfCover(job) {
+        root.coverJobsActive++
+        var settled = false
+        function settle(res) {
+            if (settled) return
+            settled = true
+            root.coverJobsActive = Math.max(0, root.coverJobsActive - 1)
+            var i
+            for (i = 0; i < job.waiters.length; i++) {
+                try {
+                    job.waiters[i](res)
+                } catch (e) {}
+            }
+            Qt.callLater(root.pumpShelfCovers)
+        }
+        if (library && typeof library.afterMs === "function")
+            library.afterMs(root.coverJobTimeoutMs, function () {
+                settle({ ok: false, source: "", code: "timeout", reason: "cover timed out" })
+            })
+        function render() {
+            if (settled) return
+            root.startShelfCover(job.cid, job.kind, function (res) {
+                if (settled) {
+                    if (res && res.ok && res.source)
+                        root.releaseSandboxImageUrl(res.source)
+                    return
+                }
+                // startShelfCover retained the URL once; one retain per waiter.
+                var ok = !!(res && res.ok && res.source)
+                var i
+                for (i = 1; ok && i < job.waiters.length; i++)
+                    root.retainSandboxImageUrl(res.source)
+                if (ok && !job.waiters.length)
+                    root.releaseSandboxImageUrl(res.source)
+                settle(res)
+            })
+        }
+        if (library && typeof library.bindCoverSource === "function")
+            library.bindCoverSource(job.work, render)
+        else
+            render()
+    }
+
+    function startShelfCover(cid, kind, onDone) {
+        if (kind === "pdf")
+            root.requestSandboxPage(cid, 0, 640, onDone)
+        else
+            root.requestSandboxEpubCover(cid, onDone)
     }
 
     function requestCatalogCover(work, onDone) {

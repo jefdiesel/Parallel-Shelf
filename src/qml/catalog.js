@@ -1709,8 +1709,45 @@ function catalogPointer(cid, works, priority, signOpts) {
         if (deduped[i] && deduped[i].cid)
             byCid[cleanText(deduped[i].cid, 200)] = deduped[i]
     }
+    var pointer = { kind: "shelf", cid: cid, works: picked }
+    var coverTurn = priority ? Math.max(0, Math.floor(Number(priority.coverTurn) || 0)) : 0
+    if (signOpts && signOpts.identity) {
+        var signed = signedPointerText(pointer, signOpts.identity, signOpts.ownedCids, signOpts.retracts,
+            DELIVERY_BYTES_MAX, signOpts.claimWorks)
+        var obj = readJson(signed)
+        if (obj)
+            packInlineCovers(obj, byCid, DELIVERY_BYTES_MAX, coverTurn)
+        else
+            return signed
+        return escapeAscii(JSON.stringify(obj))
+    }
+    packInlineCovers(pointer, byCid, DELIVERY_BYTES_MAX, coverTurn)
+    return escapeAscii(JSON.stringify(pointer))
+}
+
+// Inline JPEG/PNG is not part of announceSignText (pub+cid+cids). Pack it
+// after signatures so pub/authored/retracts/sig cannot squeeze coverPng
+// out, then stringify without re-signing. Only a few fit in 48 KiB, so
+// `turn` rotates which covers ride each announce; receivers keep the first
+// coverPng they see per CID, so every cover reaches them over time.
+function packInlineCovers(pointer, byCid, cap, turn) {
+    if (!pointer || !pointer.works || !pointer.works.length)
+        return pointer
+    var used = escapeAscii(JSON.stringify(pointer)).length
+    var picked = pointer.works
+    var order = []
+    var i
     for (i = picked.length - 1; i >= 0; i--) {
-        var src = byCid[cleanText(picked[i].cid, 200)]
+        var has = byCid[cleanText(picked[i] && picked[i].cid, 200)]
+        if (has && cleanInlineCover(has.coverPng))
+            order.push(i)
+    }
+    var start = order.length ? (Math.max(0, Math.floor(Number(turn) || 0)) % order.length) : 0
+    order = order.slice(start).concat(order.slice(0, start))
+    var j
+    for (j = 0; j < order.length; j++) {
+        i = order[j]
+        var src = byCid[cleanText(picked[i] && picked[i].cid, 200)]
         var png = src ? cleanInlineCover(src.coverPng) : ""
         if (!png)
             continue
@@ -1723,16 +1760,13 @@ function catalogPointer(cid, works, priority, signOpts) {
         withPng.coverPng = png
         var oldEnc = escapeAscii(JSON.stringify(picked[i]))
         var newEnc = escapeAscii(JSON.stringify(withPng))
-        if (used - oldEnc.length + newEnc.length > DELIVERY_BYTES_MAX)
+        if (used - oldEnc.length + newEnc.length > cap)
             continue
         used += newEnc.length - oldEnc.length
         picked[i] = withPng
     }
-    var pointer = { kind: "shelf", cid: cid, works: picked }
-    if (signOpts && signOpts.identity)
-        return signedPointerText(pointer, signOpts.identity, signOpts.ownedCids, signOpts.retracts,
-            0, signOpts.claimWorks)
-    return escapeAscii(JSON.stringify(pointer))
+    pointer.works = picked
+    return pointer
 }
 
 function readJson(text) {

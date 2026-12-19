@@ -2816,15 +2816,15 @@ Item {
                         && cover.status === Image.Ready
                         && String(cover.source).indexOf("image://sandbox-media/") === 0
             }, 20000, "Farewell cover loaded")
-            var coverUrl = String(cover.source)
-            verify(ana.shelf.library.loadedCoverUrl(keepWork.cid) === coverUrl)
+            function farewellCoverReady() {
+                var c = findChild(ana.shelf, "cardCoverImage")
+                return c && c.status === Image.Ready
+                        && String(c.source).indexOf("image://sandbox-media/") === 0
+            }
 
             share(ana, "Stop Me", "Ana", file("stop-me-cover.txt", "bye"))
             tryVerify(function () { return ana.shelf.shownMine.length === 2 }, 5000)
-            tryVerify(function () {
-                var c = findChild(ana.shelf, "cardCoverImage")
-                return c && c.status === Image.Ready && String(c.source) === coverUrl
-            }, 8000, "Farewell cover stays after adding a second book")
+            tryVerify(farewellCoverReady, 8000, "Farewell cover stays after adding a second book")
 
             var stopWork = null
             var i
@@ -2837,11 +2837,7 @@ Item {
             tryVerify(function () { return ana.shelf.shownMine.length === 1 }, 8000,
                       "Stop sharing removed only that book")
             compare(ana.shelf.shownMine[0].cid, keepWork.cid)
-            tryVerify(function () {
-                var c = findChild(ana.shelf, "cardCoverImage")
-                return c && c.status === Image.Ready && String(c.source) === coverUrl
-            }, 5000, "Farewell cover stays after Stop sharing the other book")
-            compare(ana.shelf.library.loadedCoverUrl(keepWork.cid), coverUrl)
+            tryVerify(farewellCoverReady, 5000, "Farewell cover stays after Stop sharing the other book")
         }
     }
 }

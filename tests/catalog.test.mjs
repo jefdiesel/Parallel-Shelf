@@ -1873,6 +1873,58 @@ test("signed announce and retract: verify, forge ignored, 0.3.6 still parses", (
   const relisted = c.uniqueCards(c.merge(hidden, [river]))
   assert.equal(relisted.length, 2)
 
+  const jpeg = Buffer.from([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46,
+    0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
+    0x00, 0x01, 0x00, 0x00, 0xff, 0xd9, 0x00, 0x00,
+  ])
+  const jpegB64 = jpeg.toString("base64")
+  const withCover = {
+    ...river,
+    cover: "zDvCoverCid",
+    coverPng: jpegB64,
+    mine: true,
+  }
+  const signedCover = c.catalogPointer("zDvSignedCover", [withCover], {
+    ownCids: { [river.cid]: true },
+  }, {
+    identity: owned,
+    ownedCids: { [river.cid]: true },
+    retracts: [],
+  })
+  assert.ok(signedCover.length <= c.DELIVERY_BYTES_MAX)
+  const coverAnn = c.readAnnouncement(signedCover)
+  assert.equal(coverAnn.works[0].cover, "zDvCoverCid")
+  assert.equal(coverAnn.works[0].coverPng, jpegB64)
+  assert.equal(c.verifiedPublishers(coverAnn)[river.cid], owned.pub)
+
+  const bigJpeg = Buffer.concat([jpeg.subarray(0, 22), Buffer.alloc(11000, 7), Buffer.from([0xff, 0xd9])])
+  const bigB64 = bigJpeg.toString("base64")
+  const many = Array.from({ length: 6 }, (_, i) => ({
+    ...river,
+    id: river.id + "-r" + i,
+    cid: "zDvRotate" + i,
+    title: "Rotate " + i,
+    addedAt: river.addedAt + i,
+    coverPng: bigB64,
+    mine: true,
+  }))
+  const seen = new Set()
+  for (let turn = 0; turn < 6; turn++) {
+    const msg = c.catalogPointer("zDvRotateCat", many, { coverTurn: turn }, {
+      identity: owned,
+      ownedCids: {},
+      retracts: [],
+    })
+    assert.ok(msg.length <= c.DELIVERY_BYTES_MAX)
+    const ann = c.readAnnouncement(msg)
+    assert.equal(ann.works.length, 6)
+    const withPng = ann.works.filter((w) => w.coverPng)
+    assert.ok(withPng.length >= 1 && withPng.length < 6)
+    for (const w of withPng) seen.add(w.cid)
+  }
+  assert.equal(seen.size, 6)
+
   const withRetract = c.catalogPointer("zDvAfterStop", [tide], {}, {
     identity: owned,
     retracts: [retract],

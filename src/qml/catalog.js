@@ -1324,41 +1324,87 @@ function byAddTime(list) {
     return next
 }
 
-// Keep already-mounted shelf cards. Catalog history inserts by add-time, so
-// an older CID often lands in front of cards that already have covers. A
-// prefix mismatch that removes the tail remounts those cards and the covers
-// blink. These ops only remove gone CIDs, insert new ones, and move the rest.
-function cidModelOps(have, want) {
+// A card keeps the slot it first landed in. Catalog history is add-time
+// ordered, so an older CID would otherwise jump in front of cards that
+// already have a cover. Keep existing CIDs in place, drop gone ones, and
+// append newcomers at the end. Never insert, never move.
+function freezeCidOrder(have, want) {
     have = (have || []).map(function (c) { return String(c || "") }).filter(function (c) { return !!c })
     want = (want || []).map(function (c) { return String(c || "") }).filter(function (c) { return !!c })
-    var ops = []
     var wantSet = {}
+    var seen = {}
+    var out = []
     var i
-    var j
+    var cid
     for (i = 0; i < want.length; i++)
         wantSet[want[i]] = true
-    for (i = have.length - 1; i >= 0; i--) {
-        if (!wantSet[have[i]]) {
-            ops.push({ op: "remove", at: i })
-            have.splice(i, 1)
+    for (i = 0; i < have.length; i++) {
+        cid = have[i]
+        if (wantSet[cid] && !seen[cid]) {
+            out.push(cid)
+            seen[cid] = true
         }
     }
     for (i = 0; i < want.length; i++) {
-        var cid = want[i]
-        var at = -1
-        for (j = 0; j < have.length; j++) {
-            if (have[j] === cid) {
-                at = j
-                break
-            }
+        cid = want[i]
+        if (cid && !seen[cid]) {
+            out.push(cid)
+            seen[cid] = true
         }
-        if (at < 0) {
-            ops.push({ op: "insert", at: i, cid: cid })
-            have.splice(i, 0, cid)
-        } else if (at !== i) {
-            ops.push({ op: "move", from: at, to: i })
-            var item = have.splice(at, 1)[0]
-            have.splice(i, 0, item)
+    }
+    return out
+}
+
+function freezeWorkList(prev, next) {
+    var have = []
+    var want = []
+    var byCid = {}
+    var i
+    for (i = 0; i < (next || []).length; i++) {
+        var w = next[i]
+        var cid = w && w.cid ? String(w.cid) : ""
+        if (!cid) continue
+        if (!byCid[cid]) byCid[cid] = w
+        want.push(cid)
+    }
+    for (i = 0; i < (prev || []).length; i++) {
+        var p = prev[i]
+        var pcid = p && p.cid ? String(p.cid) : ""
+        if (pcid) have.push(pcid)
+    }
+    var order = freezeCidOrder(have, want)
+    var out = []
+    for (i = 0; i < order.length; i++) {
+        if (byCid[order[i]]) out.push(byCid[order[i]])
+    }
+    return out
+}
+
+function cidModelOps(have, want) {
+    have = (have || []).map(function (c) { return String(c || "") }).filter(function (c) { return !!c })
+    var frozen = freezeCidOrder(have, want)
+    var frozenSet = {}
+    var haveSet = {}
+    var ops = []
+    var rows = have.slice()
+    var i
+    var cid
+    for (i = 0; i < frozen.length; i++)
+        frozenSet[frozen[i]] = true
+    for (i = rows.length - 1; i >= 0; i--) {
+        if (!frozenSet[rows[i]]) {
+            ops.push({ op: "remove", at: i })
+            rows.splice(i, 1)
+        }
+    }
+    for (i = 0; i < rows.length; i++)
+        haveSet[rows[i]] = true
+    for (i = 0; i < frozen.length; i++) {
+        cid = frozen[i]
+        if (!haveSet[cid]) {
+            ops.push({ op: "append", cid: cid })
+            rows.push(cid)
+            haveSet[cid] = true
         }
     }
     return ops

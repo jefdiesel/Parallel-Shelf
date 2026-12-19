@@ -751,8 +751,8 @@ Item {
         root.coverShown = next
     }
 
-    // Keep add-time order. Moving newly-ready cards in front of waiting ones
-    // used to rebuild the GridView every time a cover arrived.
+    // Display order is frozen at first append. coverReadyFirst used to
+    // restack newly-ready cards in front of waiting ones.
     function coverReadyFirst(list) {
         return list || []
     }
@@ -810,8 +810,8 @@ Item {
             if (cardCid && mineCids[cardCid]) nextMine.push(card)
             else nextOthers.push(card)
         }
-        nextMine = root.coverReadyFirst(Catalog.byAddTime(nextMine))
-        nextOthers = root.coverReadyFirst(Catalog.byAddTime(nextOthers))
+        nextMine = Catalog.freezeWorkList(shownMine, nextMine)
+        nextOthers = Catalog.freezeWorkList(shownOthers, nextOthers)
         var nextShown = nextMine.concat(nextOthers)
         var mineChanged = !root.sameWorkList(shownMine, nextMine)
         var othersChanged = !root.sameWorkList(shownOthers, nextOthers)

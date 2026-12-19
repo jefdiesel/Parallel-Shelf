@@ -19,10 +19,10 @@ Item {
     property int post: 18
     property int rail: 16
 
-    // GridView remounts every delegate when `works` is a fresh JS array, and
-    // a prefix-mismatch tail wipe remounts every card after an older catalog
-    // insert. Keep a cid ListModel and only remove gone CIDs / insert new
-    // ones / move the rest, so loaded covers stay mounted.
+    // GridView remounts every delegate when `works` is a fresh JS array.
+    // Keep a cid ListModel that only appends newcomers and removes gone
+    // CIDs. Never insert in front, never move: a card keeps the slot it
+    // first landed in.
     ListModel { id: workModel }
 
     function workCidAt(list, i) {
@@ -68,10 +68,8 @@ Item {
             var o = ops[i]
             if (o.op === "remove")
                 workModel.remove(o.at)
-            else if (o.op === "insert")
-                workModel.insert(o.at, { cid: o.cid })
-            else if (o.op === "move")
-                workModel.move(o.from, o.to, 1)
+            else if (o.op === "append")
+                workModel.append({ cid: o.cid })
         }
     }
 

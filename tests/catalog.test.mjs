@@ -2199,6 +2199,7 @@ function applyCidOps(have, ops) {
   const rows = have.slice()
   for (const o of ops) {
     if (o.op === "remove") rows.splice(o.at, 1)
+    else if (o.op === "append") rows.push(o.cid)
     else if (o.op === "insert") rows.splice(o.at, 0, o.cid)
     else if (o.op === "move") {
       const item = rows.splice(o.from, 1)[0]
@@ -2208,30 +2209,25 @@ function applyCidOps(have, ops) {
   return rows
 }
 
-test("cidModelOps inserts an older catalog card without wiping the tail", () => {
-  const have = ["new"]
-  const want = ["old", "new"]
-  const ops = c.cidModelOps(have, want)
-  same(ops, [{ op: "insert", at: 0, cid: "old" }])
-  same(applyCidOps(have, ops), want)
+test("freezeCidOrder appends an older catalog card at the end", () => {
+  same(c.freezeCidOrder(["new"], ["old", "new"]), ["new", "old"])
 })
 
-test("cidModelOps does not remount a prefix mismatch of existing cards", () => {
+test("cidModelOps appends a new CID; it does not insert in front", () => {
   const have = ["b", "c"]
   const want = ["a", "b", "c"]
   const ops = c.cidModelOps(have, want)
-  assert.equal(ops.filter((o) => o.op === "remove").length, 0)
-  same(ops, [{ op: "insert", at: 0, cid: "a" }])
-  same(applyCidOps(have, ops), want)
+  assert.equal(ops.filter((o) => o.op === "remove" || o.op === "insert" || o.op === "move").length, 0)
+  same(ops, [{ op: "append", cid: "a" }])
+  same(applyCidOps(have, ops), ["b", "c", "a"])
 })
 
-test("cidModelOps reorders with move, not remove+append", () => {
+test("cidModelOps does not move cards when add-time order changes", () => {
   const have = ["a", "b", "c"]
   const want = ["c", "a", "b"]
   const ops = c.cidModelOps(have, want)
-  assert.equal(ops.filter((o) => o.op === "remove" || o.op === "insert").length, 0)
-  same(ops, [{ op: "move", from: 2, to: 0 }])
-  same(applyCidOps(have, ops), want)
+  same(ops, [])
+  same(c.freezeCidOrder(have, want), have)
 })
 
 test("cidModelOps only removes a CID that left the shelf", () => {
@@ -2239,5 +2235,12 @@ test("cidModelOps only removes a CID that left the shelf", () => {
   const want = ["a", "c"]
   const ops = c.cidModelOps(have, want)
   same(ops, [{ op: "remove", at: 1 }])
-  same(applyCidOps(have, ops), want)
+  same(applyCidOps(have, ops), ["a", "c"])
+})
+
+test("freezeWorkList keeps first-append order and appends newcomers", () => {
+  const prev = [{ cid: "new", title: "New" }]
+  const next = [{ cid: "old", title: "Old", addedAt: 1 }, { cid: "new", title: "New", addedAt: 9 }]
+  const frozen = c.freezeWorkList(prev, next)
+  assert.equal(frozen.map((w) => w.cid).join(","), "new,old")
 })

@@ -25,6 +25,14 @@ Item {
     property string lastDownloadToUrlDest: ""       // dest path of the most recent downloadToUrl call
     property bool holdChainCalls: false             // hold names.resolve / fetchLezToDir until flushChainCalls()
     property var heldChainSteps: []
+    property bool holdFreeBookCalls: false          // hold free-books core methods until flushFreeBookCalls()
+    property var heldFreeBookSteps: []
+    property var freeCatalogStatusResult: ({ have: false, rows: 0, fetchedAt: 0 })
+    property var freeCatalogUpdateResult: ({ rows: 3, fetchedAt: 1734600000 })
+    property var freeCatalogRows: []
+    property var gutenbergFiles: ({})
+    property var openAccessDois: ({})
+    property var pdfUrlFiles: ({})
     readonly property string defaultPdfChainCid: "zz3MgqSM57Y167qWgdmpmtomg2zAiBd3uhVXBfaiUNC3NKHyZLjC2"
     readonly property string defaultEpubChainCid: Catalog.cidFromLezChunkHash("cb0d439ee71c4a14f18249759ad5bf1f753b201a298ccb0b10b53536bf5818b6")
     property bool resultBeforeAnswer: false   // events overtake the answer to the call
@@ -206,6 +214,18 @@ Item {
         pending = pending.concat(take)
     }
 
+    function flushFreeBookCalls(count) {
+        if (count === undefined || count <= 0 || count >= heldFreeBookSteps.length) {
+            var all = heldFreeBookSteps
+            heldFreeBookSteps = []
+            pending = pending.concat(all)
+            return
+        }
+        var take = heldFreeBookSteps.slice(0, count)
+        heldFreeBookSteps = heldFreeBookSteps.slice(count)
+        pending = pending.concat(take)
+    }
+
     function callModuleAsync(module, method, args, callback, timeoutMs) {
         calls = calls.concat([{ module: module, method: method, args: args }])
         if (((module === "names") || (module === "parallel_shelf_core" && method === "fetchLezToDir"))
@@ -215,6 +235,17 @@ Item {
                 if (module === "names" && namesInstalled) ans = namesModule(method, args)
                 else if (module === "parallel_shelf_core") ans = shelfCore(method, args)
                 else ans = failed("module not loaded: " + module)
+                callback(JSON.stringify(ans))
+            }])
+            return
+        }
+        if (module === "parallel_shelf_core"
+                && (method === "freeCatalogStatus" || method === "freeCatalogUpdate"
+                    || method === "freeCatalogSearch" || method === "fetchGutenbergToDir"
+                    || method === "openAccessByDoi" || method === "fetchPdfUrlToDir")
+                && fake.holdFreeBookCalls) {
+            heldFreeBookSteps = heldFreeBookSteps.concat([function () {
+                var ans = shelfCore(method, args)
                 callback(JSON.stringify(ans))
             }])
             return
@@ -578,6 +609,112 @@ Item {
                 filename: String(entry.filename || ""),
                 contentType: ct,
                 source: String(entry.source || "LEZ")
+            })
+        }
+        if (method === "freeCatalogStatus") {
+            if (wrong(method, args, [])) return failed("bad arguments")
+            return ok(fake.freeCatalogStatusResult || { have: false, rows: 0, fetchedAt: 0 })
+        }
+        if (method === "freeCatalogUpdate") {
+            if (wrong(method, args, ["string"])) return failed("bad arguments")
+            var upd = fake.freeCatalogUpdateResult || { rows: 0, fetchedAt: 1734600000 }
+            if (upd.error) return failed(String(upd.error))
+            return ok({ rows: Number(upd.rows || 0), fetchedAt: Number(upd.fetchedAt || 1734600000) })
+        }
+        if (method === "freeCatalogSearch") {
+            if (wrong(method, args, ["string", "string"])) return failed("bad arguments")
+            var q = String(args[0] || "").toLowerCase().replace(/^\s+|\s+$/g, "")
+            var lim = Math.min(100, Math.max(1, parseInt(args[1], 10) || 30))
+            var words = q ? q.split(/\s+/) : []
+            var pool = fake.freeCatalogRows || []
+            var hits = []
+            var si, wi
+            for (si = 0; si < pool.length && hits.length < lim; si++) {
+                var row = pool[si]
+                var hay = (String(row.title || "") + " " + String(row.authors || "")).toLowerCase()
+                var matched = words.length > 0
+                for (wi = 0; matched && wi < words.length; wi++) {
+                    if (hay.indexOf(words[wi]) < 0) matched = false
+                }
+                if (matched) hits.push(row)
+            }
+            return ok(hits)
+        }
+        if (method === "fetchGutenbergToDir") {
+            if (wrong(method, args, ["string"])) return failed("bad arguments")
+            var pgId = String(args[0] || "").replace(/^\s+|\s+$/g, "")
+            var pgEntry = fake.gutenbergFiles ? fake.gutenbergFiles[pgId] : null
+            if (!pgEntry) return failed("No readable copy of this book was found on Project Gutenberg.")
+            if (pgEntry.error) return failed(String(pgEntry.error))
+            var pgCt = String(pgEntry.contentType || "application/epub+zip")
+            var pgName = String(pgEntry.filename || ("pg" + pgId + ".epub"))
+            var pgStaged = TestFileBytes.stageDest(pgName)
+            if (!pgStaged || pgStaged.charAt(0) !== "/") return failed("Could not prepare a staging file.")
+            if (typeof pgEntry.base64 === "string") {
+                if (!(TestFileBytes.writeBase64Piece(pgStaged, 0, pgEntry.base64) > 0))
+                    return failed("Could not write the downloaded file.")
+            } else if (pgEntry.path) {
+                if (!TestFileBytes.copyFile(pgEntry.path, pgStaged))
+                    return failed("Could not stage test Gutenberg file.")
+            } else {
+                return failed("No test file configured for Gutenberg #" + pgId)
+            }
+            var pgSize = TestFileBytes.fileSize(pgStaged)
+            var pgSha = pgEntry.sha256 ? String(pgEntry.sha256).toLowerCase() : TestFileBytes.sha256File(pgStaged)
+            return ok({
+                path: pgStaged,
+                size: pgSize,
+                bytes: pgSize,
+                sha256: pgSha,
+                filename: pgName,
+                contentType: pgCt,
+                source: String(pgEntry.source || "Project Gutenberg")
+            })
+        }
+        if (method === "openAccessByDoi") {
+            if (wrong(method, args, ["string"])) return failed("bad arguments")
+            var normDoi = Catalog.normalizeDoiInput(args[0])
+            if (!normDoi) return failed("Enter a valid DOI (for example, 10.1038/nature12373).")
+            var paper = fake.openAccessDois ? fake.openAccessDois[normDoi] : null
+            if (!paper) return failed("No paper with this DOI was found.")
+            if (paper.error) return failed(String(paper.error))
+            return ok(paper)
+        }
+        if (method === "fetchPdfUrlToDir") {
+            if (wrong(method, args, ["string", "string"])) return failed("bad arguments")
+            var pdfUrl = String(args[0] || "")
+            var pdfTitle = String(args[1] || "")
+            var pdfEntry = fake.pdfUrlFiles ? fake.pdfUrlFiles[pdfUrl] : null
+            if (!pdfEntry) return failed("Could not download the PDF.")
+            if (pdfEntry.error) {
+                return {
+                    success: false,
+                    value: pdfEntry.landingUrl ? { landingUrl: String(pdfEntry.landingUrl) } : null,
+                    error: String(pdfEntry.error)
+                }
+            }
+            var pdfName = String(pdfEntry.filename || ((pdfTitle || "paper") + ".pdf"))
+            var pdfStaged = TestFileBytes.stageDest(pdfName)
+            if (!pdfStaged || pdfStaged.charAt(0) !== "/") return failed("Could not prepare a staging file.")
+            if (typeof pdfEntry.base64 === "string") {
+                if (!(TestFileBytes.writeBase64Piece(pdfStaged, 0, pdfEntry.base64) > 0))
+                    return failed("Could not write the downloaded file.")
+            } else if (pdfEntry.path) {
+                if (!TestFileBytes.copyFile(pdfEntry.path, pdfStaged))
+                    return failed("Could not stage test PDF file.")
+            } else {
+                return failed("No test file configured for " + pdfUrl)
+            }
+            var pdfSize = TestFileBytes.fileSize(pdfStaged)
+            var pdfSha = pdfEntry.sha256 ? String(pdfEntry.sha256).toLowerCase() : TestFileBytes.sha256File(pdfStaged)
+            return ok({
+                path: pdfStaged,
+                size: pdfSize,
+                bytes: pdfSize,
+                sha256: pdfSha,
+                filename: pdfName,
+                contentType: "application/pdf",
+                source: String(pdfEntry.source || "OpenAlex (open access)")
             })
         }
         network.mistake("parallel_shelf_core has no method " + method)

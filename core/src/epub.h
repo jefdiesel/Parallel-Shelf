@@ -607,6 +607,12 @@ inline QHash<QString, QString> parallelShelfParseTagAttrs(const QString &attrTex
         while (i < n && !attrText.at(i).isSpace() && attrText.at(i) != QLatin1Char('=')
                && attrText.at(i) != QLatin1Char('/') && attrText.at(i) != QLatin1Char('>'))
             ++i;
+        if (i == nameStart && attrText.at(i) != QLatin1Char('=')) {
+            // A stray '/' or '>' between attributes: skip it, or this loop
+            // never advances.
+            ++i;
+            continue;
+        }
         const QString name = attrText.mid(nameStart, i - nameStart).toLower();
         while (i < n && attrText.at(i).isSpace())
             ++i;

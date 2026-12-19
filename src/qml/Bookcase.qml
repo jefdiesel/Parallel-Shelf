@@ -19,13 +19,11 @@ Item {
     property int post: 18
     property int rail: 16
 
-    // Reveal timing. Nothing is built for the first revealDelayMs; then at
-    // most revealBatch cards whose cover already loaded are appended, one
-    // after another, every revealEveryMs.
-    property int revealDelayMs: 5000
-    property int revealEveryMs: 3000
+    // Reveal pacing. As soon as covers finish loading off the grid, up to
+    // revealBatch of them are appended, revealStaggerMs apart so each fade
+    // starts just after the previous one.
     property int revealBatch: 3
-    property int revealStaggerMs: 450
+    property int revealStaggerMs: 120
     property int warmAhead: 9
     property int warmGiveUpMs: 30000
 
@@ -42,8 +40,6 @@ Item {
     property var cardReady: ({})
     property var warmFailed: ({})
     property var staggerQueue: []
-    property bool revealStarted: false
-    property int revealWaits: 0
 
     function workCidAt(list, i) {
         var w = list && list[i]
@@ -100,6 +96,7 @@ Item {
             if (!live[k]) delete bay.warmReady[k]
         }
         bay.pumpWarm()
+        Qt.callLater(bay.revealNow)
     }
 
     function pumpWarm() {
@@ -124,16 +121,12 @@ Item {
     }
 
     function revealNow() {
-        if (!bay.revealStarted || bay.staggerQueue.length || staggerTimer.running)
+        if (bay.staggerQueue.length || staggerTimer.running)
             return
-        var force = bay.revealWaits >= 2
         var batch = Catalog.revealBatch(bay.cidOrder(), bay.revealed, bay.warmReady,
-                                        bay.warmFailed, bay.revealBatch, force)
-        if (!batch.length) {
-            bay.revealWaits++
+                                        bay.warmFailed, bay.revealBatch, true)
+        if (!batch.length)
             return
-        }
-        bay.revealWaits = 0
         var i
         for (i = 0; i < batch.length; i++)
             bay.revealed[batch[i]] = true
@@ -147,6 +140,7 @@ Item {
         if (!cid) return
         if (url) bay.warmUrls[cid] = String(url)
         bay.warmReady[cid] = true
+        Qt.callLater(bay.revealNow)
     }
 
     function warmUrlFor(cid) {
@@ -208,24 +202,6 @@ Item {
     Component.onCompleted: bay.syncWorkModel()
 
     Timer {
-        id: revealStart
-        interval: bay.revealDelayMs
-        running: true
-        onTriggered: {
-            bay.revealStarted = true
-            bay.revealNow()
-        }
-    }
-
-    Timer {
-        id: revealTick
-        interval: bay.revealEveryMs
-        repeat: true
-        running: bay.revealStarted
-        onTriggered: bay.revealNow()
-    }
-
-    Timer {
         id: staggerTimer
         interval: bay.revealStaggerMs
         repeat: true
@@ -240,8 +216,10 @@ Item {
             bay.staggerQueue = q
             if (bay.workByCid(cid))
                 workModel.append({ cid: cid })
-            if (!q.length)
+            if (!q.length) {
                 stop()
+                Qt.callLater(bay.revealNow)
+            }
         }
     }
 

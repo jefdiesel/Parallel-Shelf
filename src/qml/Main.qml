@@ -31,10 +31,8 @@ Item {
     property var shownMine: []
     property var coverShown: ({})
     property var shownOthers: []
-    // Shelf reveal pacing (both bookcases): wait, then a few ready covers
-    // at a time. Test harnesses may set these lower before the shelf loads.
-    property int shelfRevealDelayMs: 5000
-    property int shelfRevealEveryMs: 3000
+    // Shelf reveal pacing (both bookcases): ready covers are appended a few
+    // at a time as soon as they load.
     property int shelfRevealBatch: 3
     property string notice: ""
 
@@ -1905,8 +1903,6 @@ Item {
             app: root
             library: root.library
             works: root.shownMine
-            revealDelayMs: root.shelfRevealDelayMs
-            revealEveryMs: root.shelfRevealEveryMs
             revealBatch: root.shelfRevealBatch
             heading: "Your Shelf"
             emptyLine: root.mineEmptyLine()
@@ -1932,8 +1928,6 @@ Item {
             app: root
             library: root.library
             works: root.shownOthers
-            revealDelayMs: root.shelfRevealDelayMs
-            revealEveryMs: root.shelfRevealEveryMs
             revealBatch: root.shelfRevealBatch
             heading: "Parallel Shelf"
             emptyLine: root.othersEmptyLine()

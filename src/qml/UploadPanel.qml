@@ -8,6 +8,7 @@ Rectangle {
     property var pal
     property var listFolder
     property var files: null
+    property var library: null
     property string homeDir: ""
     property bool busy: false
     property real progress: 0
@@ -36,6 +37,7 @@ Rectangle {
     property alias shareButton: shareBtn
     property alias cancelButton: cancelBtn
     property alias chooseButton: choose
+    property alias freeBooksButton: freeBooksBtn
     property alias pathInput: pathField
     property alias titleInput: titleField
     property alias authorInput: authorField
@@ -46,7 +48,7 @@ Rectangle {
     property alias noteLabel: noteText
     property alias incomingHintText: incomingHint
     readonly property var picker: dialog.item
-    readonly property string pickerHere: dialog.item ? dialog.item.here : ""
+    readonly property string pickerHere: (dialog.item && dialog.item.here) ? dialog.item.here : ""
 
     property bool titleAuto: false
     property bool authorAuto: false
@@ -57,6 +59,8 @@ Rectangle {
     property string _metaPath: ""
     property int metaDebounceMs: 300
     property int metaRetryMs: 1500
+    property string _pickerSource: "Browse.qml"
+    property string _pendingDialog: ""
 
     Timer {
         id: metaDebounce
@@ -240,7 +244,7 @@ Rectangle {
         if (dialog.item) dialog.item.show(path, rows)
     }
 
-    function openPicker() {
+    function _openPickerLoaded() {
         if (!dialog.item) return
         if (dialog.item.pal !== panel.pal) dialog.item.pal = panel.pal
         var existing = Catalog.folderOf(pathField.text ? pathField.text : panel.chosen)
@@ -258,6 +262,39 @@ Rectangle {
         dialog.item.openAt(start)
         if (!panel.listsInView && panel.listFolder)
             panel.listFolder(start, panel.fillList)
+    }
+
+    function _openLoadedDialog() {
+        var want = panel._pendingDialog
+        if (!want || !dialog.item) return
+        panel._pendingDialog = ""
+        if (want === "freeBooks" && typeof dialog.item.open === "function") {
+            dialog.item.open()
+            return
+        }
+        if (want === "picker" && typeof dialog.item.openAt === "function")
+            panel._openPickerLoaded()
+    }
+
+    function openPicker() {
+        if (dialog.source.toString().indexOf("FreeBooks.qml") >= 0) {
+            panel._pendingDialog = "picker"
+            dialog.source = panel._pickerSource
+            return
+        }
+        panel._openPickerLoaded()
+    }
+
+    function openFreeBooks() {
+        if (panel.busy || panel.fetchingChain) return
+        if (dialog.source.toString().indexOf("FreeBooks.qml") >= 0 && dialog.item) {
+            dialog.item.pal = panel.pal
+            dialog.item.library = panel.library
+            dialog.item.open()
+            return
+        }
+        panel._pendingDialog = "freeBooks"
+        dialog.source = "FreeBooks.qml"
     }
 
     function chooseFile() {
@@ -294,19 +331,30 @@ Rectangle {
         z: 4
         anchors.fill: parent
         source: "Browse.qml"
-        onLoaded: if (item) item.pal = panel.pal
+        onLoaded: {
+            if (item) {
+                item.pal = panel.pal
+                if (item.library !== undefined) item.library = panel.library
+            }
+            panel._openLoadedDialog()
+        }
         onStatusChanged: {
-            if (status === Loader.Error && source.toString().indexOf("Browse.qml") >= 0)
+            if (status === Loader.Error && source.toString().indexOf("Browse.qml") >= 0) {
+                panel._pickerSource = "Picker.qml"
                 source = "Picker.qml"
+            }
         }
         Component.onCompleted: {
-            if (status === Loader.Error && source.toString().indexOf("Browse.qml") >= 0)
+            if (status === Loader.Error && source.toString().indexOf("Browse.qml") >= 0) {
+                panel._pickerSource = "Picker.qml"
                 source = "Picker.qml"
+            }
         }
     }
 
     Connections {
         target: dialog.item
+        ignoreUnknownSignals: true
         function onPicked(url, bytes) {
             panel.setSource(url)
             if (panel.files && typeof panel.files.remember === "function")
@@ -395,10 +443,10 @@ Rectangle {
             text: "Filled in from the file. Check before sharing."
         }
 
-        Row {
+        Flow {
             z: 2
             width: parent.width
-            spacing: 10
+            spacing: 8
 
             ShelfButton {
                 id: choose
@@ -409,16 +457,24 @@ Rectangle {
                 onClicked: panel.chooseFile()
             }
 
-            Text {
-                width: parent.width - choose.width - 10
-                anchors.verticalCenter: choose.verticalCenter
-                elide: Text.ElideMiddle
-                textFormat: Text.PlainText
-                color: panel.chosen ? panel.pal.ink : panel.pal.mute
-                font.pixelSize: 13
-                text: panel.chosen ? Catalog.fileNameOf(panel.chosen)
-                      : (pathField.text ? Catalog.fileNameOf(pathField.text) : "or drop a file here")
+            ShelfButton {
+                id: freeBooksBtn
+                objectName: "shelf.add.freeBooks"
+                pal: panel.pal
+                text: "Find a free book"
+                enabled: !panel.busy && !panel.fetchingChain
+                onClicked: panel.openFreeBooks()
             }
+        }
+
+        Text {
+            width: parent.width
+            elide: Text.ElideMiddle
+            textFormat: Text.PlainText
+            color: panel.chosen ? panel.pal.ink : panel.pal.mute
+            font.pixelSize: 13
+            text: panel.chosen ? Catalog.fileNameOf(panel.chosen)
+                  : (pathField.text ? Catalog.fileNameOf(pathField.text) : "or drop a file here")
         }
 
         ShelfField {

@@ -80,6 +80,7 @@ Item {
     property int chainFetchGen: 0
     property int chainReadGen: 0
     property int chainFallbackMs: 20000
+    property bool freeCatalogChecked: false
     property bool viewVisible: true
     property bool addFormOpen: false
     property int incomingPollMs: Catalog.INCOMING_POLL_MS
@@ -101,6 +102,8 @@ Item {
     signal keptRemoved(string cid, string title)
     signal chainFetchReady(string stagedPath, int size, string chainCid, string lnsName, string sourceLabel)
     signal chainFetchFailed(string why)
+    signal freeBookReady(string stagedPath, int size, string title, string author, string sourceLabel)
+    signal freeBookFailed(string why, string landingUrl)
     signal incomingItemReady(string source, string title)
     signal catalogCoverReady(string coverCid)
 
@@ -6296,6 +6299,144 @@ Item {
             }
             fetchStorageForAdd(gen, resolved.cid, name)
         }, 15000)
+    }
+
+    // ---- Free books (Project Gutenberg + OpenAlex) ------------------------
+
+    function freeCatalogStatus(done) {
+        if (typeof done !== "function") return
+        call("parallel_shelf_core", "freeCatalogStatus", [], function (r) {
+            done(Catalog.readFreeCatalogStatus(r))
+        }, 15000)
+    }
+
+    function freeCatalogUpdate(force, done) {
+        if (typeof done !== "function") return
+        call("parallel_shelf_core", "freeCatalogUpdate", [force ? "1" : "0"], function (r) {
+            done(Catalog.readFreeCatalogUpdate(r))
+        }, 180000)
+    }
+
+    function freeCatalogSearch(query, limit, done) {
+        if (typeof done !== "function") return
+        var lim = limit ? String(limit) : "30"
+        call("parallel_shelf_core", "freeCatalogSearch", [String(query || ""), lim], function (r) {
+            done(Catalog.readFreeCatalogSearch(r))
+        }, 30000)
+    }
+
+    function openAccessByDoi(doi, done) {
+        if (typeof done !== "function") return
+        call("parallel_shelf_core", "openAccessByDoi", [String(doi || "")], function (r) {
+            done(Catalog.readOpenAccessDoi(r))
+        }, 45000)
+    }
+
+    function failFreeBookFetch(why, landingUrl) {
+        var msg = String(why || "Could not download that book.")
+        failAddFetch(msg)
+        freeBookFailed(msg, String(landingUrl || ""))
+    }
+
+    function startFreeBookFetch(kind, idOrUrls, title, authors, landingUrl) {
+        if (sharing || fetchingChain) return
+        var gen = ++chainFetchGen
+        fetchingChain = true
+        chainFetchProgress = 0.05
+        fetchFreeBookForAdd(gen, kind, idOrUrls, title, authors, landingUrl)
+    }
+
+    function fetchFreeBookForAdd(gen, kind, idOrUrls, title, authors, landingUrl) {
+        if (gen !== chainFetchGen || !fetchingChain) return
+        var cleanTitle = String(title || "")
+        var cleanAuthors = String(authors || "")
+        var fallbackLanding = String(landingUrl || "")
+
+        function commitDownloaded(f, defaultSource) {
+            if (gen !== chainFetchGen || !fetchingChain) return
+            if (!files || typeof files.commitVerifiedFile !== "function") {
+                failFreeBookFetch("Could not save the downloaded file.", fallbackLanding)
+                return
+            }
+            if (f.size > Catalog.FILE_BYTES_MAX || isForbiddenWritePath(f.path) || Catalog.isGlobalTmp(f.path)) {
+                failFreeBookFetch("Could not save the downloaded file.", fallbackLanding)
+                return
+            }
+            var resolvedName = Catalog.resolveFetchedFilename(f.filename, f.contentType, cleanTitle || "book")
+            if (!resolvedName) {
+                failFreeBookFetch(Catalog.SUPPORTED_FILES, fallbackLanding)
+                return
+            }
+            if (!Catalog.isSha256Hex(f.sha256)) {
+                failFreeBookFetch("The downloaded file is missing a valid SHA-256 checksum.", fallbackLanding)
+                return
+            }
+            chainFetchProgress = 0.9
+            var slash = f.path.lastIndexOf("/")
+            var finalPath = f.path.substring(0, slash + 1) + resolvedName
+            files.commitVerifiedFile(f.path, finalPath, f.sha256, function (verifiedPath, vErr) {
+                if (gen !== chainFetchGen || !fetchingChain) return
+                if (!verifiedPath) {
+                    failFreeBookFetch(vErr || "This file failed its SHA-256 check.", fallbackLanding)
+                    return
+                }
+                if (typeof files.rememberCoreDataDir === "function")
+                    files.rememberCoreDataDir(verifiedPath)
+                files.remember(verifiedPath, f.size)
+                fetchingChain = false
+                chainFetchStatus = ""
+                chainFetchProgress = 1
+                freeBookReady(verifiedPath, f.size, cleanTitle, cleanAuthors, f.source || defaultSource)
+            })
+        }
+
+        if (kind === "gutenberg") {
+            chainFetchStatus = "Downloading from Project Gutenberg…"
+            chainFetchProgress = 0.2
+            call("parallel_shelf_core", "fetchGutenbergToDir", [String(idOrUrls || "")], function (r) {
+                if (gen !== chainFetchGen || !fetchingChain) return
+                var f = Catalog.readFreeBookFile(r, "Project Gutenberg")
+                if (!f.ok) {
+                    failFreeBookFetch(f.error, "")
+                    return
+                }
+                commitDownloaded(f, "Project Gutenberg")
+            }, 180000)
+            return
+        }
+
+        var urls = Array.isArray(idOrUrls) ? idOrUrls.slice() : (idOrUrls ? [String(idOrUrls)] : [])
+        if (!urls.length) {
+            failFreeBookFetch(Catalog.FREE_DOI_NO_COPY, fallbackLanding)
+            return
+        }
+
+        var lastErr = ""
+        var errLanding = fallbackLanding
+        function tryPdf(idx) {
+            if (gen !== chainFetchGen || !fetchingChain) return
+            if (idx >= urls.length) {
+                failFreeBookFetch(lastErr || "Could not download a PDF for this paper.", errLanding)
+                return
+            }
+            chainFetchStatus = urls.length > 1
+                ? ("Downloading PDF (" + (idx + 1) + " of " + urls.length + ")…")
+                : "Downloading PDF…"
+            chainFetchProgress = 0.2
+            call("parallel_shelf_core", "fetchPdfUrlToDir",
+                 [String(urls[idx] || ""), cleanTitle], function (r) {
+                if (gen !== chainFetchGen || !fetchingChain) return
+                var f = Catalog.readFreeBookFile(r, "OpenAlex (open access)")
+                if (!f.ok) {
+                    lastErr = f.error || lastErr
+                    if (f.landingUrl && !errLanding) errLanding = f.landingUrl
+                    tryPdf(idx + 1)
+                    return
+                }
+                commitDownloaded(f, "OpenAlex (open access)")
+            }, 180000)
+        }
+        tryPdf(0)
     }
 
     // ---- Inbox polling (hand-off from LNS Browser) ------------------------

@@ -653,6 +653,9 @@ Item {
         for (i = 0; i < library.works.length; i++) {
             var w = library.works[i]
             if (!w || !w.cid) continue
+            var cid = Catalog.cleanText(w.cid, 200)
+            if (cid && root.coverShown && root.coverShown[cid])
+                continue
             var ext = Catalog.extensionOf(w.filename)
             if (ext === "pdf" || (ext === "epub" && root.hasSandboxImagesApi()))
                 root.paintCover(w.cid)

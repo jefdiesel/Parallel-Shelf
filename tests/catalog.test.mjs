@@ -2194,3 +2194,50 @@ test("warming claim signatures one at a time leaves only the list signature for 
   assert.equal(Object.keys(s.verifiedPublishers(ann)).length, 6)
   same(s.unsignedClaimTexts(null, memoWorks, {}, []), [])
 })
+
+function applyCidOps(have, ops) {
+  const rows = have.slice()
+  for (const o of ops) {
+    if (o.op === "remove") rows.splice(o.at, 1)
+    else if (o.op === "insert") rows.splice(o.at, 0, o.cid)
+    else if (o.op === "move") {
+      const item = rows.splice(o.from, 1)[0]
+      rows.splice(o.to, 0, item)
+    }
+  }
+  return rows
+}
+
+test("cidModelOps inserts an older catalog card without wiping the tail", () => {
+  const have = ["new"]
+  const want = ["old", "new"]
+  const ops = c.cidModelOps(have, want)
+  same(ops, [{ op: "insert", at: 0, cid: "old" }])
+  same(applyCidOps(have, ops), want)
+})
+
+test("cidModelOps does not remount a prefix mismatch of existing cards", () => {
+  const have = ["b", "c"]
+  const want = ["a", "b", "c"]
+  const ops = c.cidModelOps(have, want)
+  assert.equal(ops.filter((o) => o.op === "remove").length, 0)
+  same(ops, [{ op: "insert", at: 0, cid: "a" }])
+  same(applyCidOps(have, ops), want)
+})
+
+test("cidModelOps reorders with move, not remove+append", () => {
+  const have = ["a", "b", "c"]
+  const want = ["c", "a", "b"]
+  const ops = c.cidModelOps(have, want)
+  assert.equal(ops.filter((o) => o.op === "remove" || o.op === "insert").length, 0)
+  same(ops, [{ op: "move", from: 2, to: 0 }])
+  same(applyCidOps(have, ops), want)
+})
+
+test("cidModelOps only removes a CID that left the shelf", () => {
+  const have = ["a", "b", "c"]
+  const want = ["a", "c"]
+  const ops = c.cidModelOps(have, want)
+  same(ops, [{ op: "remove", at: 1 }])
+  same(applyCidOps(have, ops), want)
+})

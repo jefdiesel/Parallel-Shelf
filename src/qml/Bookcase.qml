@@ -19,9 +19,10 @@ Item {
     property int post: 18
     property int rail: 16
 
-    // GridView remounts every delegate when `works` is a fresh JS array.
-    // Keep a ListModel of cids and only append/remove the tail that changed,
-    // so a new catalog card does not tear down covers that already loaded.
+    // GridView remounts every delegate when `works` is a fresh JS array, and
+    // a prefix-mismatch tail wipe remounts every card after an older catalog
+    // insert. Keep a cid ListModel and only remove gone CIDs / insert new
+    // ones / move the rest, so loaded covers stay mounted.
     ListModel { id: workModel }
 
     function workCidAt(list, i) {
@@ -29,19 +30,49 @@ Item {
         return w && w.cid ? String(w.cid) : ""
     }
 
+    function workByCid(cid) {
+        cid = String(cid || "")
+        if (!cid) return null
+        var list = bay.works || []
+        var i
+        for (i = 0; i < list.length; i++) {
+            if (list[i] && String(list[i].cid || "") === cid)
+                return list[i]
+        }
+        return null
+    }
+
     function syncWorkModel() {
         var list = bay.works || []
-        var i = 0
-        var n = Math.min(workModel.count, list.length)
-        while (i < n) {
-            if (String(workModel.get(i).cid || "") !== bay.workCidAt(list, i))
-                break
-            i++
+        var have = []
+        var want = []
+        var i
+        for (i = 0; i < workModel.count; i++)
+            have.push(String(workModel.get(i).cid || ""))
+        for (i = 0; i < list.length; i++) {
+            var cid = bay.workCidAt(list, i)
+            if (cid) want.push(cid)
         }
-        while (workModel.count > i)
-            workModel.remove(workModel.count - 1)
-        for (; i < list.length; i++)
-            workModel.append({ cid: bay.workCidAt(list, i) })
+        var same = have.length === want.length
+        if (same) {
+            for (i = 0; i < have.length; i++) {
+                if (have[i] !== want[i]) {
+                    same = false
+                    break
+                }
+            }
+        }
+        if (same) return
+        var ops = Catalog.cidModelOps(have, want)
+        for (i = 0; i < ops.length; i++) {
+            var o = ops[i]
+            if (o.op === "remove")
+                workModel.remove(o.at)
+            else if (o.op === "insert")
+                workModel.insert(o.at, { cid: o.cid })
+            else if (o.op === "move")
+                workModel.move(o.from, o.to, 1)
+        }
     }
 
     onWorksChanged: bay.syncWorkModel()
@@ -215,6 +246,7 @@ Item {
             flickableDirection: Flickable.VerticalFlick
             boundsBehavior: Flickable.StopAtBounds
             // Hidden cards must still be built so their covers load off-screen.
+            // Do not toggle this: assigning cacheBuffer rebuilds the item pool.
             cacheBuffer: 100000
             highlight: Item {}
             highlightFollowsCurrentItem: false
@@ -225,13 +257,19 @@ Item {
                 required property string cid
                 width: grid.cellWidth
                 height: grid.cellHeight
-                readonly property var modelData: (bay.works && index >= 0 && index < bay.works.length)
-                    ? bay.works[index] : null
+                // Look up by cid, not index. A catalog insert rewrites
+                // bay.works before ListModel catches up; works[index] would
+                // briefly be the new book and armCover would clear this
+                // card's Ready cover.
+                readonly property var modelData: bay.workByCid(card.cid)
                 readonly property string cardCid: cid || (card.modelData ? String(card.modelData.cid || "") : "")
-                readonly property bool coverShown: coverArt.status === Image.Ready
+                property bool fadedIn: false
+                readonly property bool coverShown: coverArt.everReady
+                    || coverArt.status === Image.Ready
                     || !!(bay.app && bay.app.coverShown && bay.app.coverShown[cardCid])
-                opacity: coverShown ? 1 : 0
-                enabled: coverShown
+                opacity: (coverShown || fadedIn) ? 1 : 0
+                enabled: coverShown || fadedIn
+                onCoverShownChanged: if (coverShown) fadedIn = true
                 Behavior on opacity {
                     NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
                 }
@@ -384,7 +422,7 @@ Item {
                             fillMode: Image.PreserveAspectCrop
                             asynchronous: false
                             cache: false
-                            visible: status === Image.Ready
+                            visible: status === Image.Ready || (everReady && coverSrc !== "")
                             readonly property bool useSandboxImages: !!(bay.app && bay.app.sandboxImagesActive)
                             property string coverRel: {
                                 var cid = card.modelData ? card.modelData.cid : ""
@@ -405,26 +443,42 @@ Item {
                             property bool coverDestroyed: false
                             property bool coverWait: false
                             property bool triedCatalogCover: false
+                            property bool everReady: false
                             property int coverTries: 0
                             property int maxCoverTries: 250  // 120 ms a try = 30 s
                             source: coverSrc
+                            function holdReadyCover() {
+                                return !coverArt.coverDestroyed
+                                    && !!coverArt.coverSrc
+                                    && (coverArt.status === Image.Ready || coverArt.everReady)
+                            }
+                            function setCoverSrc(next) {
+                                next = String(next || "")
+                                if (coverArt.coverSrc === next)
+                                    return
+                                if (coverArt.holdReadyCover() && next === "")
+                                    return
+                                coverArt.coverSrc = next
+                            }
                             function releaseCoverSandbox() {
+                                if (coverArt.holdReadyCover())
+                                    return
                                 var prev = coverArt.coverSandboxUrl
                                 coverArt.coverSandboxUrl = ""
                                 coverArt.armedCid = ""
                                 if (prev && coverArt.coverSrc === prev)
-                                    coverArt.coverSrc = ""
+                                    coverArt.setCoverSrc("")
                                 if (prev && bay.app && typeof bay.app.releaseSandboxImageUrl === "function")
                                     bay.app.releaseSandboxImageUrl(prev)
                             }
                             function armCover() {
                                 var scid = card.modelData ? Catalog.cleanText(card.modelData.cid, 200) : ""
-                                // Add/announce mutates coverPng and refresh() rebuilds the
-                                // shelf list. Do not drop a cover that is already showing
-                                // for this same book.
-                                if (scid && coverArt.armedCid === scid
-                                        && coverArt.status === Image.Ready
-                                        && coverArt.coverSandboxUrl) {
+                                // Never clear a cover that already arrived. Add/announce,
+                                // catalog inserts, and coverRel flicker used to rewrite
+                                // source (or mint a new sandbox URL) and the Image went
+                                // Loading with cache:false — that was the remaining blink.
+                                if (coverArt.holdReadyCover()
+                                        && (!scid || !coverArt.armedCid || coverArt.armedCid === scid)) {
                                     coverWait = false
                                     return
                                 }
@@ -451,16 +505,23 @@ Item {
                                         }
                                         coverWait = false
                                         if (gotUrl) {
+                                            if (coverArt.holdReadyCover()) {
+                                                coverArt.armedCid = scid || coverArt.armedCid
+                                                if (gotUrl !== coverArt.coverSrc && bay.app
+                                                        && typeof bay.app.releaseSandboxImageUrl === "function")
+                                                    bay.app.releaseSandboxImageUrl(gotUrl)
+                                                return
+                                            }
                                             var prev = coverArt.coverSandboxUrl
                                             coverArt.armedCid = scid
                                             coverArt.coverSandboxUrl = gotUrl
-                                            coverArt.coverSrc = gotUrl
+                                            coverArt.setCoverSrc(gotUrl)
                                             if (prev && prev !== gotUrl && bay.app
                                                     && typeof bay.app.releaseSandboxImageUrl === "function")
                                                 bay.app.releaseSandboxImageUrl(prev)
                                             return
                                         }
-                                        if (coverArt.status === Image.Ready && coverArt.coverSandboxUrl)
+                                        if (coverArt.holdReadyCover())
                                             return
                                         if (coverArt.triedCatalogCover) {
                                             coverArt.releaseCoverSandbox()
@@ -490,16 +551,16 @@ Item {
                                     }
                                     if (useCatalogCover())
                                         return
-                                    if (coverArt.status === Image.Ready && coverArt.coverSandboxUrl)
+                                    if (coverArt.holdReadyCover())
                                         return
                                     coverArt.releaseCoverSandbox()
-                                    coverArt.coverSrc = ""
+                                    coverArt.setCoverSrc("")
                                     coverWait = false
                                     return
                                 }
                                 coverArt.releaseCoverSandbox()
                                 var cid = card.modelData ? card.modelData.cid : ""
-                                coverSrc = coverRel
+                                coverArt.setCoverSrc(coverRel)
                                 if (coverRel && status !== Image.Ready) {
                                     if (cid && bay.app)
                                         bay.app.paintCover(cid)
@@ -522,6 +583,7 @@ Item {
                                             + " status=" + status
                                             + " dest=" + (bay.app && !coverArt.useSandboxImages ? bay.app.pathFor(name) : ""))
                                 if (status === Image.Ready) {
+                                    coverArt.everReady = true
                                     coverRetry.stop()
                                     console.log("parallel-shelf: cover ready " + name)
                                     if (bay.app && typeof bay.app.noteCoverReady === "function")
@@ -544,7 +606,7 @@ Item {
                             ignoreUnknownSignals: true
                             function onCoverRefreshRequested(cid) {
                                 if (coverArt.coverDestroyed || !coverArt.useSandboxImages) return
-                                if (coverArt.status === Image.Ready && coverArt.coverSandboxUrl) return
+                                if (coverArt.holdReadyCover()) return
                                 if (!card.modelData || String(card.modelData.cid) !== String(cid)) return
                                 coverArt.armCover()
                             }
@@ -558,6 +620,7 @@ Item {
                             running: !!(card.modelData && card.modelData.cid)
                                      && coverArt.useSandboxImages
                                      && coverArt.status !== Image.Ready
+                                     && !coverArt.everReady
                                      && !coverArt.coverWait
                             onTriggered: coverArt.armCover()
                         }
@@ -569,7 +632,7 @@ Item {
                             repeat: true
                             running: false
                             onTriggered: {
-                                if (coverArt.status === Image.Ready) {
+                                if (coverArt.status === Image.Ready || coverArt.everReady) {
                                     stop()
                                     return
                                 }
@@ -581,17 +644,18 @@ Item {
                                 }
                                 if (coverArt.coverTries >= coverArt.maxCoverTries) {
                                     stop()
-                                    coverArt.coverSrc = ""
+                                    coverArt.setCoverSrc("")
                                     return
                                 }
                                 coverArt.coverTries++
-                                coverArt.coverSrc = ""
+                                coverArt.setCoverSrc("")
                                 Qt.callLater(function () {
                                     if (!coverArt) return
                                     if (coverArt.coverRel === name
                                             && coverArt.coverTries <= coverArt.maxCoverTries
-                                            && coverArt.status !== Image.Ready)
-                                        coverArt.coverSrc = name
+                                            && coverArt.status !== Image.Ready
+                                            && !coverArt.everReady)
+                                        coverArt.setCoverSrc(name)
                                 })
                             }
                         }
@@ -601,7 +665,7 @@ Item {
                             anchors.fill: parent
                             anchors.margins: 10
                             spacing: 6
-                            visible: coverArt.status !== Image.Ready
+                            visible: coverArt.status !== Image.Ready && !coverArt.everReady
 
                             Text {
                                 width: parent.width

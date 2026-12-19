@@ -1324,6 +1324,46 @@ function byAddTime(list) {
     return next
 }
 
+// Keep already-mounted shelf cards. Catalog history inserts by add-time, so
+// an older CID often lands in front of cards that already have covers. A
+// prefix mismatch that removes the tail remounts those cards and the covers
+// blink. These ops only remove gone CIDs, insert new ones, and move the rest.
+function cidModelOps(have, want) {
+    have = (have || []).map(function (c) { return String(c || "") }).filter(function (c) { return !!c })
+    want = (want || []).map(function (c) { return String(c || "") }).filter(function (c) { return !!c })
+    var ops = []
+    var wantSet = {}
+    var i
+    var j
+    for (i = 0; i < want.length; i++)
+        wantSet[want[i]] = true
+    for (i = have.length - 1; i >= 0; i--) {
+        if (!wantSet[have[i]]) {
+            ops.push({ op: "remove", at: i })
+            have.splice(i, 1)
+        }
+    }
+    for (i = 0; i < want.length; i++) {
+        var cid = want[i]
+        var at = -1
+        for (j = 0; j < have.length; j++) {
+            if (have[j] === cid) {
+                at = j
+                break
+            }
+        }
+        if (at < 0) {
+            ops.push({ op: "insert", at: i, cid: cid })
+            have.splice(i, 0, cid)
+        } else if (at !== i) {
+            ops.push({ op: "move", from: at, to: i })
+            var item = have.splice(at, 1)[0]
+            have.splice(i, 0, item)
+        }
+    }
+    return ops
+}
+
 // A local Share's uploadFinalize CID is what Storage actually holds.
 // Catalog.merge keeps the first CID so a stranger's list cannot rewrite
 // a card. Two different CIDs stay two cards. Same CID (or the same

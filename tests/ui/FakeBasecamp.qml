@@ -928,6 +928,16 @@ Item {
             })
             return ok()
         }
+        // Optional status probes on a real Delivery node. Stub them so tests
+        // do not treat inspect/poll as contract mistakes.
+        if (method === "getConnectionStatus")
+            return ok(deliveryRunning ? "Connected" : "Disconnected")
+        if (method === "getNodeInfo")
+            return ok("")
+        if (method === "rlnState")
+            return ok({})
+        if (method === "getAvailableConfigs")
+            return ok([])
 
         if (!deliveryRunning) {
             network.mistake(method + " before Delivery is started")

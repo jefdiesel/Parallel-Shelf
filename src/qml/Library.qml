@@ -2347,6 +2347,10 @@ Item {
         readHistory()
     }
 
+    function onHistoryFallback() {
+        readHistory()
+    }
+
     function scheduleStoreRetry() {
         scheduleReconnect()
     }

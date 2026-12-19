@@ -344,6 +344,10 @@ Item {
                             asynchronous: false
                             cache: false
                             visible: status === Image.Ready
+                            opacity: status === Image.Ready ? 1 : 0
+                            Behavior on opacity {
+                                NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+                            }
                             readonly property bool useSandboxImages: !!(bay.app && bay.app.sandboxImagesActive)
                             property string coverRel: {
                                 var cid = card.modelData ? card.modelData.cid : ""

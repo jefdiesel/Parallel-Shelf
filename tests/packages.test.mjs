@@ -625,9 +625,14 @@ test("release QML matches the live overlay: one logos.dev Store addr, abort caps
   assert.doesNotMatch(library, /storeQuery", \[query, "",/)
   assert.match(library, /announceMinMs: 8000/)
   assert.match(library, /applyMinMs: 500/)
+  assert.match(library, /applyCardMax: 1/)
+  assert.match(library, /function newCatalogCards/)
+  assert.match(library, /newcomers\.slice\(0, maxN\)/)
   assert.match(library, /coverInFlightMax: 2/)
   assert.match(library, /historyApplyMax: 6/)
   assert.match(library, /function destFileReady/)
+  assert.match(library, /keepWork\(work, dest, ""\)/)
+  assert.match(library, /keepWork\(work, path, ""\)/)
   assert.match(library, /function bumpOpenAheadOfCatalog/)
   assert.match(library, /function enrichShelfInPlace/)
   assert.match(library, /function applyHistoryMessages/)
@@ -644,6 +649,7 @@ test("release QML matches the live overlay: one logos.dev Store addr, abort caps
   assert.match(library, /cidListKey\(works\) !== cidListKey\(next\)/)
   assert.match(bookcase, /function coverStillOnThisShelf/)
   assert.match(bookcase, /loadedCoverUrl\(scid\)/)
+  assert.match(bookcase, /Behavior on opacity/)
 })
 
 test("writeBase64All sends big pieces (45 KB pieces took ~2 min for lan-03)", () => {

@@ -176,6 +176,7 @@ Item {
     property int announceMinMs: 8000
     property int lastAnnounceAt: 0
     property int applyMinMs: 500
+    property int applyCardMax: 1
     property int lastApplyAt: 0
     property var pendingApply: null
     property int coverInFlight: 0
@@ -1583,8 +1584,9 @@ Item {
         var cid = Catalog.cleanText(work.cid, 200)
         if (!cid || isWithdrawnCid(cid)) return
         var resolvedPath = Catalog.safeSource(localPath)
+        var already = isKept(work)
         saved.kept = Catalog.addKept(saved.kept, work)
-        works = stampLocals(Catalog.uniqueCards(works || []))
+        rememberLoadedCover(cid, loadedCoverUrl(cid), work)
         persistUniqueKept()
         rememberDownloaded(cid)
         if (resolvedPath) {
@@ -1604,7 +1606,10 @@ Item {
                 if (ok && holdPath) rememberHold(cid, holdPath)
             })
         }
-        keptRev++
+        // keptRev moves the card to Your Shelf. Do not assign works=
+        // (that remounts every cover).
+        if (!already)
+            keptRev++
         if (deliveryState === "running")
             scheduleReannounceOwn()
     }
@@ -3122,6 +3127,26 @@ Item {
         return true
     }
 
+    function newCatalogCards(listed) {
+        var have = {}
+        var i
+        var shelf = works || []
+        for (i = 0; i < shelf.length; i++) {
+            var haveCid = Catalog.cleanText(shelf[i] && shelf[i].cid, 200)
+            if (haveCid) have[haveCid] = true
+        }
+        var out = []
+        for (i = 0; i < (listed || []).length; i++) {
+            var w = listed[i]
+            var cid = Catalog.cleanText(w && w.cid, 200)
+            if (cid && !have[cid]) {
+                out.push(w)
+                have[cid] = true
+            }
+        }
+        return out
+    }
+
     function enrichShelfInPlace(listed) {
         var have = {}
         var i
@@ -3262,40 +3287,48 @@ Item {
     function commitCatalogList(listed, cid, deliveredAt) {
         if (!listed || !listed.length)
             return
-        if (listedAlreadyOnShelf(listed)) {
-            enrichShelfInPlace(listed)
+        enrichShelfInPlace(listed)
+        var newcomers = newCatalogCards(listed)
+        if (!newcomers.length)
             return
-        }
         var at = Catalog.stampAddedAt(deliveredAt)
         var i
         if (at) {
-            for (i = 0; i < listed.length; i++) {
-                if (listed[i] && !Catalog.stampAddedAt(listed[i].addedAt))
-                    listed[i].addedAt = at
+            for (i = 0; i < newcomers.length; i++) {
+                if (newcomers[i] && !Catalog.stampAddedAt(newcomers[i].addedAt))
+                    newcomers[i].addedAt = at
             }
         }
+        var maxN = Math.max(1, Number(applyCardMax) || 1)
+        var take = newcomers.slice(0, maxN)
+        var rest = newcomers.slice(maxN)
         var seed = Catalog.filterWithdrawn(Catalog.merge(
             onlyMine(Catalog.readCatalog(saved.shelf, true) || []),
             readKeptList()
         ), saved.withdrawn)
         var before = works.length
         works = stampLocals(Catalog.uniqueCards(Catalog.filterWithdrawn(
-            Catalog.merge(Catalog.merge(seed, works), listed), saved.withdrawn)))
+            Catalog.merge(Catalog.merge(seed, works), take), saved.withdrawn)))
         persistUniqueKept()
         restoreDests()
         var names = []
-        for (i = 0; i < listed.length; i++) {
-            if (listed[i] && listed[i].title)
-                names.push(listed[i].title)
+        for (i = 0; i < take.length; i++) {
+            if (take[i] && take[i].title)
+                names.push(take[i].title)
         }
         log("catalog " + (cid || "") + " listed=" + listed.length
             + " shelf=" + works.length + " added=" + (works.length - before)
             + (names.length ? (" titles=" + names.join(", ")) : ""))
-        if (!firstNonEmptyLogged && listed.length) {
+        if (!firstNonEmptyLogged && take.length) {
             firstNonEmptyLogged = true
             stampLog("Heard a list of books from others"
                 + (names.length ? (": " + names.slice(0, 8).join(", ")) : "")
                 + ".")
+        }
+        if (rest.length) {
+            pendingApply = { listed: rest, cid: cid, deliveredAt: deliveredAt }
+            applySoon.interval = Math.max(200, applyMinMs)
+            applySoon.start()
         }
     }
 
@@ -4034,6 +4067,8 @@ Item {
         openingWork = null
         lastFetchFrom = origin || "hold"
         fetchProgress = 1
+        if (work && !isMine(work))
+            keepWork(work, path, "")
         dropJob()
         function ready(resolvedPath) {
             epubReady(work, resolvedPath || path || "")
@@ -4053,6 +4088,8 @@ Item {
         openWatch.stop()
         openingWork = null
         fetchProgress = 1
+        if (work && !isMine(work) && bytes && !Catalog.isPageStub(bytes))
+            keepWork(work, lastShareFile && lastShareFile[work.cid], bytes)
         log("open bytes cid=" + work.cid + " bytes=" + bytes.length)
         if (Catalog.isText(work.filename)) {
             textReady(work, Catalog.utf8decode(bytes))
@@ -4358,6 +4395,8 @@ Item {
                 fetchProgress = 1
                 log("fetch disk cid=" + work.cid + " path=" + path + " pages=" + n)
                 keepLastShare(work.cid, stub, path, isMine(work))
+                if (!isMine(work))
+                    keepWork(work, path, "")
                 dropJob()
                 openFromHold(work, stub)
                 next()
@@ -4898,6 +4937,8 @@ Item {
             fetchProgress = 1
             log("fetch disk cid=" + work.cid + " path=" + dest + " pages=" + n)
             keepLastShare(work.cid, stub, dest, isMine(work))
+            if (!isMine(work))
+                keepWork(work, dest, "")
             dropJob()
             openFromHold(work, stub)
         }

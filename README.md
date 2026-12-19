@@ -40,7 +40,7 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 
 ## 0.3.9
 
-A card is hidden only when it has nothing to draw a cover from: no catalog cover, no inline cover, and no usable local file. Parallel books with a catalog or inline cover show even before you have the file.
+A card stays hidden until its cover picture has arrived, from its book file, the catalog cover or an inline cover. A card with no cover source at all is never built. Cards still waiting sit at the end of the shelf, so the shelf has no gaps.
 
 ## 0.3.8
 

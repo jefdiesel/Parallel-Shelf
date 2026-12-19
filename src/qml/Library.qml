@@ -327,6 +327,14 @@ Item {
     property var myRetracts: []
     property var retractClaims: []
     property bool publisherLoadDone: false
+    // Authored claims waiting for their Ed25519 check (pumpClaims), and Store
+    // messages waiting to be applied (pumpHistory). Both drain a little per
+    // tick so the GUI thread keeps painting.
+    property var claimQueue: []
+    property var claimQueued: ({})
+    property var historyBacklog: []
+    property bool signStateWriting: false
+    property bool signStateAgain: false
 
     readonly property string catalogTopic: Catalog.topicFor(saved.topicOverride)
     readonly property alias savedOverrides: saved.overrides
@@ -454,14 +462,33 @@ Item {
         persistSignState()
     }
 
+    // Coalesced: Store history can change this state many times a second,
+    // and two writeAll calls on one path must not interleave their pieces.
     function persistSignState() {
         if (isSettingsTestOrg()) return
+        signStateSave.restart()
+    }
+
+    function writeSignState() {
+        if (isSettingsTestOrg()) return
+        if (signStateWriting) {
+            signStateAgain = true
+            return
+        }
         var path = signStatePath()
         if (!path || !files || typeof files.writeAll !== "function")
             return
-        var doc = Catalog.signStateDocument(publishersJson, retractedJson, pendingRetractsJson)
+        var doc = Catalog.signStateDocument(publishersJson, retractedJson, pendingRetractsJson,
+            Catalog.cryptoSignedSnapshot(96))
+        signStateWriting = true
         files.ensureDir(path, function () {
-            files.writeAll(path, doc, function () {})
+            files.writeAll(path, doc, function () {
+                signStateWriting = false
+                if (signStateAgain) {
+                    signStateAgain = false
+                    signStateSave.restart()
+                }
+            })
         })
     }
 
@@ -498,6 +525,7 @@ Item {
         if (!statePath) return
         files.readAll(statePath, 0, function () {}, function (stateBytes) {
             var state = Catalog.readSignState(stateBytes)
+            Catalog.cryptoRememberSigned(state.signed)
             if (state.publishers && state.publishers !== "{}")
                 publishersJson = state.publishers
             if (state.retracted && state.retracted !== "[]")
@@ -611,35 +639,67 @@ Item {
     }
 
     function rememberVerifiedPublishers(ann) {
-        var map = Catalog.verifiedPublishers(ann)
-        var cid
+        var claims = Catalog.authoredClaims(ann, publishersJson)
+        var i
+        for (i = 0; i < claims.length && claimQueue.length < 2000; i++) {
+            var key = claims[i].cid + "|" + claims[i].pub + "|" + claims[i].sig
+            if (claimQueued[key]) continue
+            claimQueued[key] = true
+            claimQueue.push(claims[i])
+        }
+        if (claimQueue.length && !claimPump.running)
+            claimPump.start()
+        flushPendingRetracts()
+    }
+
+    // One Ed25519 verify per tick (~270 ms each in V4): a Store page of
+    // announcements used to verify hundreds in one go and freeze the app.
+    // Arrival order is kept, so the first verified publisher of a CID wins.
+    function pumpClaims() {
+        var known = Catalog.readPublishers(publishersJson)
         var changed = false
-        for (cid in map) {
-            var before = publishersJson
-            publishersJson = Catalog.rememberPublisher(publishersJson, cid, map[cid])
-            if (publishersJson !== before) changed = true
+        var t0 = Date.now()
+        while (claimQueue.length && Date.now() - t0 < 12) {
+            var c = claimQueue.shift()
+            delete claimQueued[c.cid + "|" + c.pub + "|" + c.sig]
+            if (known[c.cid] || !Catalog.cryptoVerify(c.pub, c.text, c.sig))
+                continue
+            publishersJson = Catalog.rememberPublisher(publishersJson, c.cid, c.pub)
+            known[c.cid] = c.pub
+            changed = true
         }
         if (changed) {
             flushPendingRetracts()
             persistSignState()
-        } else {
-            flushPendingRetracts()
         }
+        if (claimQueue.length)
+            claimPump.restart()
     }
 
     function flushPendingRetracts() {
+        if (!pendingRetractsJson || pendingRetractsJson === "[]") return
         var pending = Catalog.readRetracted(pendingRetractsJson)
         if (!pending.length) return
+        // Only a CID that now has a verified publisher can settle; the rest
+        // wait without another signature check.
+        var known = Catalog.readPublishers(publishersJson)
         var keep = []
+        var settled = false
         var i
         for (i = 0; i < pending.length; i++) {
+            if (!known[pending[i].cid]) {
+                keep.push(pending[i])
+                continue
+            }
+            settled = true
             var accepted = Catalog.acceptRetract(pending[i], publishersJson)
             if (accepted.ok)
                 takeVerifiedRetract(accepted.event)
             else if (accepted.pending)
                 keep.push(pending[i])
         }
-        pendingRetractsJson = JSON.stringify(keep)
+        if (settled)
+            pendingRetractsJson = JSON.stringify(keep)
     }
 
     function cidListKey(list) {
@@ -684,13 +744,25 @@ Item {
     }
 
     function applyRetracts(events) {
+        // Every announce repeats its retracts. Skip ones already applied or
+        // already pending before paying for a signature check.
+        var done = Catalog.retractedCidSet(retractedJson)
+        var waiting = {}
+        var pendingNow = Catalog.readRetracted(pendingRetractsJson)
         var i
+        for (i = 0; i < pendingNow.length; i++)
+            waiting[pendingNow[i].cid] = pendingNow[i].sig
         for (i = 0; i < (events || []).length; i++) {
-            var accepted = Catalog.acceptRetract(events[i], publishersJson)
-            if (accepted.ok)
+            var ev = Catalog.readRetract(events[i])
+            if (!ev || done[ev.cid] || waiting[ev.cid] === ev.sig)
+                continue
+            var accepted = Catalog.acceptRetract(ev, publishersJson)
+            if (accepted.ok) {
                 takeVerifiedRetract(accepted.event)
-            else if (accepted.pending) {
+                done[ev.cid] = true
+            } else if (accepted.pending) {
                 pendingRetractsJson = Catalog.addRetracted(pendingRetractsJson, accepted.event)
+                waiting[ev.cid] = ev.sig
                 persistSignState()
             }
         }
@@ -772,6 +844,9 @@ Item {
     Timer { id: connectedGiveUp; interval: 120000; repeat: false; onTriggered: lib.onConnectedGiveUp() }
     Timer { id: persistSyncLogTimer; interval: 800; repeat: false; onTriggered: lib.flushSyncLog() }
     Timer { id: delayTick; interval: 100; repeat: true; onTriggered: lib.flushDelayQ() }
+    Timer { id: claimPump; interval: 16; repeat: false; onTriggered: lib.pumpClaims() }
+    Timer { id: historyPump; interval: 1; repeat: false; onTriggered: lib.pumpHistory() }
+    Timer { id: signStateSave; interval: 400; repeat: false; onTriggered: lib.writeSignState() }
     Timer { id: coverRetryWatch; interval: 2000; repeat: true; onTriggered: lib.runCoverRetries() }
     Timer { id: announceRetry; repeat: false; onTriggered: lib.retryAnnounce() }
     Timer {
@@ -2781,17 +2856,30 @@ Item {
         }, 20000)
     }
 
+    // A Store page is up to 50 announcements (base64 JSON, ~40 KB each).
+    // Apply them within a small time budget per tick, never all at once.
     function applyHistoryMessages(messages) {
-        var i
-        for (i = 0; i < (messages || []).length; i++) {
-            var hash = messages[i] && messages[i].messageHash ? String(messages[i].messageHash) : ""
+        var list = messages || []
+        if (!list.length) return
+        historyBacklog = historyBacklog.concat(list)
+        if (!historyPump.running)
+            historyPump.start()
+    }
+
+    function pumpHistory() {
+        var t0 = Date.now()
+        while (historyBacklog.length && Date.now() - t0 < 30) {
+            var m = historyBacklog.shift()
+            var hash = m && m.messageHash ? String(m.messageHash) : ""
             if (hash) {
                 if (seenMessages[hash]) continue
                 rememberSeenMessage(hash)
             }
-            var message = messages[i] && messages[i].message ? messages[i].message : messages[i]
+            var message = m && m.message ? m.message : m
             applyDeliveryBody(message ? message.payload : "", message ? message.timestamp : 0, "history")
         }
+        if (historyBacklog.length)
+            historyPump.restart()
     }
 
     function extractMessageHash(value) {
@@ -2892,37 +2980,62 @@ Item {
         lastAnnounceCid = cid
         attachInlineCovers(works, function () {
             if (gen !== announceGen) return
-            var payload = Catalog.catalogPointer(cid, works, announcePriority(), signOpts())
-            var inlineN = 0
-            var listed = Catalog.readAnnouncement(payload)
-            var i
-            if (listed && listed.works) {
-                for (i = 0; i < listed.works.length; i++) {
-                    if (listed.works[i] && listed.works[i].coverPng)
-                        inlineN++
-                }
-            }
-            stampLog("Shared the shelf list"
-                + (inlineN ? (" with covers for " + inlineN + " book" + (inlineN === 1 ? "" : "s")) : "")
-                + ".")
-            call("delivery_module", "send", [lib.catalogTopic, payload], function (sent) {
-                if (gen !== announceGen) return
-                if (!sent.ok) {
-                    log("announce: " + sent.error)
-                    if (!unannounced && cid) unannounced = cid
-                    announcePending = true
-                    scheduleAnnounceRetry()
-                    return
-                }
-                var hash = extractMessageHash(sent.value)
-                if (hash) {
-                    lastAnnounceHash = hash
-                    rememberSeenMessage(hash)
-                }
-                if (unannounced === cid) unannounced = ""
-                announcePending = false
-            }, Math.max(200, Math.min(15000, lib.shareTimeoutMs)))
+            warmSignatures(function () {
+                if (gen === announceGen) sendAnnounce(gen, cid)
+            })
         })
+    }
+
+    // Sign each owned book's claim on its own tick (~120 ms each in V4) so
+    // the first announce after a restart or an import never freezes the app.
+    function warmSignatures(done) {
+        var opts = signOpts()
+        var texts = opts ? Catalog.unsignedClaimTexts(opts.identity, works, opts.ownedCids, opts.claimWorks) : []
+        var i = 0
+        function step() {
+            if (i >= texts.length) {
+                done()
+                return
+            }
+            Catalog.cryptoSign(opts.identity.seed, texts[i++])
+            afterMs(0, step)
+        }
+        step()
+    }
+
+    function sendAnnounce(gen, cid) {
+        var payload = Catalog.catalogPointer(cid, works, announcePriority(), signOpts())
+        if (Catalog.cryptoTakeSignedDirty())
+            persistSignState()
+        var inlineN = 0
+        var listed = Catalog.readAnnouncement(payload)
+        var i
+        if (listed && listed.works) {
+            for (i = 0; i < listed.works.length; i++) {
+                if (listed.works[i] && listed.works[i].coverPng)
+                    inlineN++
+            }
+        }
+        stampLog("Shared the shelf list"
+            + (inlineN ? (" with covers for " + inlineN + " book" + (inlineN === 1 ? "" : "s")) : "")
+            + ".")
+        call("delivery_module", "send", [lib.catalogTopic, payload], function (sent) {
+            if (gen !== announceGen) return
+            if (!sent.ok) {
+                log("announce: " + sent.error)
+                if (!unannounced && cid) unannounced = cid
+                announcePending = true
+                scheduleAnnounceRetry()
+                return
+            }
+            var hash = extractMessageHash(sent.value)
+            if (hash) {
+                lastAnnounceHash = hash
+                rememberSeenMessage(hash)
+            }
+            if (unannounced === cid) unannounced = ""
+            announcePending = false
+        }, Math.max(200, Math.min(15000, lib.shareTimeoutMs)))
     }
 
     function attachInlineCovers(list, done) {
@@ -2969,26 +3082,39 @@ Item {
             then()
             return
         }
-        function acceptBytes(bytes) {
+        // The small cover is made once per CID and kept next to the books, so
+        // later boots and announces reuse it instead of rendering again.
+        var savedPath = smallCoverPath(work.cid)
+        function acceptBytes(bytes, fromDisk) {
             bytes = String(bytes || "")
             if ((!Catalog.isPng(bytes) && !Catalog.isJpeg(bytes))
                     || bytes.length < 24 || bytes.length > Catalog.COVER_PNG_MAX) {
+                if (fromDisk) {
+                    renderFresh()
+                    return
+                }
                 stampLog("Skipped a tiny cover for " + bookPhrase(work) + ".")
                 then()
                 return
             }
             work.coverPng = Catalog.b64encode(bytes)
+            if (!fromDisk && savedPath && files && typeof files.writeAll === "function")
+                files.writeAll(savedPath, bytes, function () {})
             stampLog("Cover ready for " + bookPhrase(work) + ".")
             then()
         }
         function takeRaster(dataUrl, rawBytes) {
-            var bytes = String(rawBytes || Catalog.rasterFromDataUrl(dataUrl) || "")
+            var url = String(dataUrl || "")
+            var bytes = String(rawBytes || "")
+            // A page render is far over the inline cap; shrink it without
+            // decoding all of its base64 in JS first.
+            if (!bytes && url && url.length <= Catalog.COVER_INLINE_MAX + 64)
+                bytes = String(Catalog.rasterFromDataUrl(url) || "")
             if (bytes && bytes.length >= 24 && bytes.length <= Catalog.COVER_PNG_MAX
                     && (Catalog.isPng(bytes) || Catalog.isJpeg(bytes))) {
                 acceptBytes(bytes)
                 return
             }
-            var url = String(dataUrl || "")
             if (!url && bytes && Catalog.isPng(bytes))
                 url = "data:image/png;base64," + Catalog.b64encode(bytes)
             else if (!url && bytes && Catalog.isJpeg(bytes))
@@ -3003,33 +3129,57 @@ Item {
                 acceptBytes(small)
             })
         }
-        var coverCid = Catalog.cleanText(work.cover, 200)
-        var dest = coverCid ? coverDestPath(coverCid) : ""
-        if (dest && files && typeof files.fileSize === "function") {
-            var n = Number(files.fileSize(dest)) || 0
-            if (n >= 24 && n <= 2000000 && typeof files.readAll === "function") {
-                files.readAll(dest, 0, function () {}, function (bytes) {
-                    takeRaster("", bytes)
+        function renderFresh() {
+            var coverCid = Catalog.cleanText(work.cover, 200)
+            var dest = coverCid ? coverDestPath(coverCid) : ""
+            if (dest && files && typeof files.fileSize === "function") {
+                var n = Number(files.fileSize(dest)) || 0
+                if (n >= 24 && n <= 2000000 && typeof files.readAll === "function") {
+                    files.readAll(dest, 0, function () {}, function (bytes) {
+                        takeRaster("", bytes)
+                    })
+                    return
+                }
+            }
+            var ext = Catalog.extensionOf(work.filename)
+            if (ext === "pdf" && files && typeof files.caller === "function") {
+                files.caller("parallel_shelf_core", "renderPageDataUrl", [work.cid, 0, 400], function (r) {
+                    var val = (r && r.ok && typeof r.value === "string") ? r.value : ""
+                    takeRaster(val, "")
+                }, 4000)
+                return
+            }
+            if (ext === "epub" && files && typeof files.epubInfo === "function") {
+                files.epubInfo(work.cid, function (info) {
+                    var dataUrl = (info && info.coverDataUrl) ? String(info.coverDataUrl) : ""
+                    takeRaster(dataUrl, "")
                 })
                 return
             }
+            then()
         }
-        var ext = Catalog.extensionOf(work.filename)
-        if (ext === "pdf" && files && typeof files.caller === "function") {
-            files.caller("parallel_shelf_core", "renderPageDataUrl", [work.cid, 0, 400], function (r) {
-                var val = (r && r.ok && typeof r.value === "string") ? r.value : ""
-                takeRaster(val, Catalog.pngFromDataUrl(val))
-            }, 4000)
-            return
-        }
-        if (ext === "epub" && files && typeof files.epubInfo === "function") {
-            files.epubInfo(work.cid, function (info) {
-                var dataUrl = (info && info.coverDataUrl) ? String(info.coverDataUrl) : ""
-                takeRaster(dataUrl, Catalog.rasterFromDataUrl(dataUrl))
+        if (savedPath && files && typeof files.probe === "function"
+                && typeof files.readAll === "function") {
+            files.probe(savedPath, function (n) {
+                if (n >= 24 && n <= Catalog.COVER_PNG_MAX)
+                    files.readAll(savedPath, n, function () {}, function (bytes) {
+                        acceptBytes(bytes, true)
+                    })
+                else
+                    renderFresh()
             })
             return
         }
-        then()
+        renderFresh()
+    }
+
+    function smallCoverPath(cid) {
+        var key = Catalog.holdName(cid)
+        var root = String(destRoot() || "").replace(/\/+$/, "")
+        if (!key || !root || root.charAt(0) !== "/" || Catalog.isGlobalTmp(root)
+                || isForbiddenWritePath(root))
+            return ""
+        return root + "/parallel-shelf-inline-" + key + ".img"
     }
 
     // ---- Fetching from Storage --------------------------------------------

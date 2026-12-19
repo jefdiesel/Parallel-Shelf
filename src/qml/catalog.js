@@ -319,6 +319,50 @@ function cryptoPubFromSeed(seed) {
     return ""
 }
 
+function cryptoSignedSnapshot(max) {
+    try {
+        if (typeof Sign !== "undefined" && typeof Sign.signedSnapshot === "function")
+            return Sign.signedSnapshot(max)
+    } catch (e5) {
+    }
+    if (typeof signedSnapshot === "function")
+        return signedSnapshot(max)
+    return {}
+}
+
+function cryptoRememberSigned(map) {
+    try {
+        if (typeof Sign !== "undefined" && typeof Sign.rememberSignedMap === "function")
+            return Sign.rememberSignedMap(map)
+    } catch (e6) {
+    }
+    if (typeof rememberSignedMap === "function")
+        return rememberSignedMap(map)
+    return 0
+}
+
+function cryptoHasSigned(seed, text) {
+    try {
+        if (typeof Sign !== "undefined" && typeof Sign.hasSigned === "function")
+            return Sign.hasSigned(seed, text)
+    } catch (e8) {
+    }
+    if (typeof hasSigned === "function")
+        return hasSigned(seed, text)
+    return false
+}
+
+function cryptoTakeSignedDirty() {
+    try {
+        if (typeof Sign !== "undefined" && typeof Sign.takeSignedDirty === "function")
+            return Sign.takeSignedDirty()
+    } catch (e7) {
+    }
+    if (typeof takeSignedDirty === "function")
+        return takeSignedDirty()
+    return false
+}
+
 function cryptoMakeSeed(entropy) {
     try {
         if (typeof Sign !== "undefined" && typeof Sign.makeSeed === "function")
@@ -556,13 +600,17 @@ function verifyWorkAuthored(pub, work, authored) {
     return cryptoVerify(pub, workSignText(pub, cid, id, work.addedAt, authored.seq), authored.sig)
 }
 
-function verifiedPublishers(ann) {
-    var map = {}
-    if (!ann || typeof ann !== "object") return map
+// Unverified "pub authored cid" claims in an announcement, as
+// { cid, pub, text, sig }. CIDs already in `knownRaw` are skipped: the first
+// verified publisher of a CID wins, so re-checking them is wasted work.
+function authoredClaims(ann, knownRaw) {
+    var out = []
+    if (!ann || typeof ann !== "object") return out
     var pub = cleanText(ann.pub, 88)
-    if (!pub) return map
+    if (!pub) return out
     var authored = readAuthored(ann.authored)
-    if (!authored.length) return map
+    if (!authored.length) return out
+    var known = knownRaw ? readPublishers(knownRaw) : {}
     var byCid = {}
     var i
     var listed = ann.works || []
@@ -573,11 +621,27 @@ function verifiedPublishers(ann) {
     }
     for (i = 0; i < authored.length; i++) {
         var a = authored[i]
+        if (known[a.cid]) continue
         var work = byCid[a.cid]
         if (!work && a.id)
             work = { cid: a.cid, id: a.id, addedAt: a.addedAt }
-        if (work && verifyWorkAuthored(pub, work, a))
-            map[a.cid] = pub
+        var wcid = cleanText(work && work.cid, 200)
+        var id = safeId(work && work.id)
+        if (!wcid || !id) continue
+        out.push({ cid: a.cid, pub: pub, sig: a.sig,
+                   text: workSignText(pub, wcid, id, work.addedAt, a.seq) })
+    }
+    return out
+}
+
+function verifiedPublishers(ann, knownRaw) {
+    var map = {}
+    var claims = authoredClaims(ann, knownRaw)
+    var i
+    for (i = 0; i < claims.length; i++) {
+        var c = claims[i]
+        if (!map[c.cid] && cryptoVerify(c.pub, c.text, c.sig))
+            map[c.cid] = c.pub
     }
     return map
 }
@@ -691,24 +755,30 @@ function acceptRetract(event, publishersRaw) {
     return { ok: true, pending: false, event: ev }
 }
 
-function signStateDocument(publishers, retracted, pending) {
-    return JSON.stringify({
+function signStateDocument(publishers, retracted, pending, signed) {
+    var doc = {
         kind: "parallel-shelf-sign-state",
         version: 1,
         publishers: readPublishers(publishers),
         retracted: readRetracted(retracted),
         pending: readRetracted(pending)
-    })
+    }
+    if (signed && typeof signed === "object" && Object.keys(signed).length)
+        doc.signed = signed
+    return JSON.stringify(doc)
 }
 
 function readSignState(raw) {
     var obj = typeof raw === "string" ? readJson(raw) : raw
     if (!obj || typeof obj !== "object")
-        return { publishers: "{}", retracted: "[]", pending: "[]" }
+        return { publishers: "{}", retracted: "[]", pending: "[]", signed: {} }
+    var signed = obj.signed && typeof obj.signed === "object" && !Array.isArray(obj.signed)
+        ? obj.signed : {}
     return {
         publishers: JSON.stringify(readPublishers(obj.publishers)),
         retracted: JSON.stringify(readRetracted(obj.retracted)),
-        pending: JSON.stringify(readRetracted(obj.pending))
+        pending: JSON.stringify(readRetracted(obj.pending)),
+        signed: signed
     }
 }
 
@@ -1518,10 +1588,15 @@ function cleanInlineCover(raw) {
         s = s.substring("data:image/jpeg;base64,".length)
     if (s.length < 32 || s.length > COVER_INLINE_MAX)
         return ""
-    var bytes = b64decode(s)
-    if (!isPng(bytes) && !isJpeg(bytes))
+    // Same answer as decoding it all (b64decode drops the same characters),
+    // but only the magic bytes are decoded: this runs per card and per
+    // announce, and a full 12 KB decode costs ~20 ms in V4.
+    var digits = s.replace(/[^A-Za-z0-9+/]/g, "")
+    var head = b64decode(digits.substring(0, 12))
+    if (!isPng(head) && !isJpeg(head))
         return ""
-    if (bytes.length < 24 || bytes.length > COVER_PNG_MAX)
+    var n = Math.floor(digits.length * 3 / 4)
+    if (n < 24 || n > COVER_PNG_MAX)
         return ""
     return s
 }
@@ -1588,7 +1663,44 @@ function authoredEntry(ident, work) {
     }
 }
 
-function attachSignatures(obj, identity, ownedExtra, retracts, claimWorks) {
+// Same length as a real Ed25519 signature in base64, so the size check in
+// signedPointerText can shrink first and sign the final list once.
+var ANNOUNCE_SIG_PLACEHOLDER = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+
+function announceCids(obj) {
+    var cids = []
+    var works = (obj && obj.works) || []
+    var i
+    for (i = 0; i < works.length; i++) {
+        var listedCid = cleanText(works[i] && works[i].cid, 200)
+        if (listedCid) cids.push(listedCid)
+    }
+    return cids
+}
+
+// Authored-claim texts attachSignatures would sign for these works and are
+// not remembered yet, so a caller can sign them one per tick beforehand.
+function unsignedClaimTexts(identity, works, ownedExtra, claimWorks) {
+    var ident = readIdentity(identity)
+    if (!ident) return []
+    var owned = ownedCidSet(ident, ownedExtra)
+    var list = (works || []).concat(claimWorks || [])
+    var seen = {}
+    var out = []
+    var i
+    for (i = 0; i < list.length; i++) {
+        var w = list[i]
+        var wcid = cleanText(w && w.cid, 200)
+        var id = safeId(w && w.id)
+        if (!wcid || !id || !owned[wcid] || seen[wcid]) continue
+        seen[wcid] = true
+        var text = workSignText(ident.pub, wcid, id, w.addedAt, ownedSeq(ident, wcid) || 1)
+        if (!cryptoHasSigned(ident.seed, text)) out.push(text)
+    }
+    return out
+}
+
+function attachSignatures(obj, identity, ownedExtra, retracts, claimWorks, placeholderSig) {
     var ident = readIdentity(identity)
     if (!ident || !obj) return obj
     var owned = ownedCidSet(ident, ownedExtra)
@@ -1626,18 +1738,17 @@ function attachSignatures(obj, identity, ownedExtra, retracts, claimWorks) {
         if (ev) events.push(ev)
     }
     if (events.length) obj.retracts = events
-    var cids = []
-    for (i = 0; i < works.length; i++) {
-        var listedCid = cleanText(works[i] && works[i].cid, 200)
-        if (listedCid) cids.push(listedCid)
+    if (placeholderSig) {
+        obj.sig = ANNOUNCE_SIG_PLACEHOLDER
+        return obj
     }
-    var announceSig = cryptoSign(ident.seed, announceSignText(ident.pub, obj.cid || "", cids))
+    var announceSig = cryptoSign(ident.seed, announceSignText(ident.pub, obj.cid || "", announceCids(obj)))
     if (announceSig) obj.sig = announceSig
     return obj
 }
 
 function signedPointerText(obj, identity, ownedExtra, retracts, maxBytes, claimWorks) {
-    obj = attachSignatures(obj, identity, ownedExtra, retracts, claimWorks)
+    obj = attachSignatures(obj, identity, ownedExtra, retracts, claimWorks, true)
     var text = escapeAscii(JSON.stringify(obj))
     var cap = maxBytes || DELIVERY_BYTES_MAX
     while (text.length > cap) {
@@ -1653,7 +1764,14 @@ function signedPointerText(obj, identity, ownedExtra, retracts, maxBytes, claimW
             break
         }
         delete obj.sig
-        obj = attachSignatures(obj, identity, ownedExtra, obj.retracts, claimWorks)
+        obj = attachSignatures(obj, identity, ownedExtra, obj.retracts, claimWorks, true)
+        text = escapeAscii(JSON.stringify(obj))
+    }
+    if (obj && obj.sig === ANNOUNCE_SIG_PLACEHOLDER) {
+        var ident = readIdentity(identity)
+        var sig = ident ? cryptoSign(ident.seed, announceSignText(ident.pub, obj.cid || "", announceCids(obj))) : ""
+        if (sig) obj.sig = sig
+        else delete obj.sig
         text = escapeAscii(JSON.stringify(obj))
     }
     return text
@@ -2000,24 +2118,35 @@ function b64table() {
     return table
 }
 
+var B64_PAIRS = null
+
+// 12 bits per table lookup: about 4x faster than one char at a time in V4.
 function b64encode(bytes) {
     var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    if (!B64_PAIRS) {
+        B64_PAIRS = []
+        var p
+        for (p = 0; p < 4096; p++) B64_PAIRS.push(chars.charAt(p >> 6) + chars.charAt(p & 63))
+    }
     var s = String(bytes || "")
+    var n = s.length
     var out = ""
     var parts = []
     var i
-    for (i = 0; i < s.length; i += 3) {
-        var a = s.charCodeAt(i) & 255
-        var b = i + 1 < s.length ? (s.charCodeAt(i + 1) & 255) : 0
-        var c = i + 2 < s.length ? (s.charCodeAt(i + 2) & 255) : 0
-        out += chars.charAt(a >> 2)
-        out += chars.charAt(((a & 3) << 4) | (b >> 4))
-        out += i + 1 < s.length ? chars.charAt(((b & 15) << 2) | (c >> 6)) : "="
-        out += i + 2 < s.length ? chars.charAt(c & 63) : "="
+    for (i = 0; i + 2 < n; i += 3) {
+        var t = ((s.charCodeAt(i) & 255) << 16) | ((s.charCodeAt(i + 1) & 255) << 8)
+            | (s.charCodeAt(i + 2) & 255)
+        out += B64_PAIRS[t >> 12] + B64_PAIRS[t & 4095]
         if (out.length > 8192) {
             parts.push(out)
             out = ""
         }
+    }
+    if (i < n) {
+        var a = s.charCodeAt(i) & 255
+        var b = i + 1 < n ? (s.charCodeAt(i + 1) & 255) : 0
+        out += chars.charAt(a >> 2) + chars.charAt(((a & 3) << 4) | (b >> 4))
+            + (i + 1 < n ? chars.charAt((b & 15) << 2) : "=") + "="
     }
     parts.push(out)
     return parts.join("")

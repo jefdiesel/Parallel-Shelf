@@ -613,6 +613,27 @@ test("inbox hand-off wires core methods, 5s polling, and Sent from LNS Browser s
   assert.match(main, /library\.fetchForAdd/)
 })
 
+test("GUI thread: Ed25519 checks and Store history are paced, signatures and small covers reused", () => {
+  const library = readFileSync(new URL("../src/qml/Library.qml", import.meta.url), "utf8")
+  assert.match(library, /Catalog\.authoredClaims\(ann, publishersJson\)/)
+  assert.doesNotMatch(library, /Catalog\.verifiedPublishers\(/)
+  assert.match(library, /function pumpClaims/)
+  assert.match(library, /id: claimPump; interval: 16/)
+  assert.match(library, /function pumpHistory/)
+  assert.match(library, /historyBacklog = historyBacklog\.concat\(list\)/)
+  assert.match(library, /Date\.now\(\) - t0 < 30/)
+  assert.match(library, /Catalog\.cryptoSignedSnapshot\(96\)/)
+  assert.match(library, /Catalog\.cryptoRememberSigned\(state\.signed\)/)
+  assert.match(library, /if \(Catalog\.cryptoTakeSignedDirty\(\)\)/)
+  assert.match(library, /signStateSave\.restart\(\)/)
+  assert.match(library, /function warmSignatures/)
+  assert.match(library, /Catalog\.unsignedClaimTexts\(opts\.identity, works, opts\.ownedCids, opts\.claimWorks\)/)
+  assert.match(library, /if \(gen === announceGen\) sendAnnounce\(gen, cid\)/)
+  assert.match(library, /function smallCoverPath/)
+  assert.match(library, /parallel-shelf-inline-/)
+  assert.doesNotMatch(library, /takeRaster\(val, Catalog\.pngFromDataUrl\(val\)\)/)
+})
+
 test("release QML is 0.3.6 cover/load plus signed retract, Keep-seeder, AMS Store, Open=Keep, Open preempt", () => {
   const library = readFileSync(new URL("../src/qml/Library.qml", import.meta.url), "utf8")
   const bookcase = readFileSync(new URL("../src/qml/Bookcase.qml", import.meta.url), "utf8")

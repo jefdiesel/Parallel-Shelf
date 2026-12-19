@@ -219,6 +219,8 @@ void testCacheRoundTripAndSearchRanking()
     const QString cachePath = parallelShelfFreeBooksCatalogPath();
     check(!cachePath.isEmpty() && parallelShelfAllowDiskWrite(cachePath),
           "catalog cache path is inside core app data folder");
+    QFile::remove(cachePath);
+    parallelShelfFreeBooksClearMemoryCache();
 
     const QJsonObject stBefore = parallelShelfFreeCatalogStatus();
     check(stBefore.value(QStringLiteral("have")).toBool() == false, "status before write has have=false");
@@ -332,7 +334,8 @@ void testCacheRoundTripAndSearchRanking()
     const auto capHits = parallelShelfFreeBooksSearchEntries(big, QStringLiteral("volume"), 500);
     check(capHits.size() == 100, "search limit caps at 100");
 
-    // Restore HOME
+    // Restore HOME and clean up test cache file
+    QFile::remove(cachePath);
     if (oldHome.isEmpty()) qunsetenv("HOME");
     else qputenv("HOME", oldHome);
     parallelShelfFreeBooksClearMemoryCache();

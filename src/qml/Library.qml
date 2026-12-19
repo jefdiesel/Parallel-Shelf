@@ -139,6 +139,12 @@ Item {
     property bool deliveryProbeBusy: false
     property int deliveryStartGen: 0
     property int storePeer: 0
+    // delivery-01.do-ams3.logos.dev — the Store addr that answered
+    // this Mac before the empty-peer overlay (749 ms, 50 messages).
+    property string cachedStoreAddr: "/dns4/delivery-01.do-ams3.logos.dev.status.im/tcp/30303/p2p/16Uiu2HAmQabBHENv6kgCHAT8Cic517WQqE6RRtrmKVRCDVfazVNj"
+    property var failedStoreAddrs: ({})
+    property bool storeQueryPending: false
+    property int storeRetryMs: 8000
     property string deliveryNetwork: ""
     property string deliveryConnection: ""
     property bool deliveryConnected: false
@@ -167,6 +173,13 @@ Item {
     property var announceBackoffMs: [5000, 30000, 120000, 600000]
     property int periodicAnnounceMs: 900000
     property bool announcePending: false
+    property int announceMinMs: 8000
+    property int lastAnnounceAt: 0
+    property var coverSourceBound: ({})
+    property var coverFileOk: ({})
+    property var coverFileChecked: ({})
+    property int coverFileRev: 0
+    property int announceCoverTurn: 0
     readonly property bool hasOwnWorks: {
         var list = lib.works || []
         var owned = lib.shelfOwned || {}
@@ -314,6 +327,14 @@ Item {
     property var myRetracts: []
     property var retractClaims: []
     property bool publisherLoadDone: false
+    // Authored claims waiting for their Ed25519 check (pumpClaims), and Store
+    // messages waiting to be applied (pumpHistory). Both drain a little per
+    // tick so the GUI thread keeps painting.
+    property var claimQueue: []
+    property var claimQueued: ({})
+    property var historyBacklog: []
+    property bool signStateWriting: false
+    property bool signStateAgain: false
 
     readonly property string catalogTopic: Catalog.topicFor(saved.topicOverride)
     readonly property alias savedOverrides: saved.overrides
@@ -441,14 +462,33 @@ Item {
         persistSignState()
     }
 
+    // Coalesced: Store history can change this state many times a second,
+    // and two writeAll calls on one path must not interleave their pieces.
     function persistSignState() {
         if (isSettingsTestOrg()) return
+        signStateSave.restart()
+    }
+
+    function writeSignState() {
+        if (isSettingsTestOrg()) return
+        if (signStateWriting) {
+            signStateAgain = true
+            return
+        }
         var path = signStatePath()
         if (!path || !files || typeof files.writeAll !== "function")
             return
-        var doc = Catalog.signStateDocument(publishersJson, retractedJson, pendingRetractsJson)
+        var doc = Catalog.signStateDocument(publishersJson, retractedJson, pendingRetractsJson,
+            Catalog.cryptoSignedSnapshot(96))
+        signStateWriting = true
         files.ensureDir(path, function () {
-            files.writeAll(path, doc, function () {})
+            files.writeAll(path, doc, function () {
+                signStateWriting = false
+                if (signStateAgain) {
+                    signStateAgain = false
+                    signStateSave.restart()
+                }
+            })
         })
     }
 
@@ -485,6 +525,7 @@ Item {
         if (!statePath) return
         files.readAll(statePath, 0, function () {}, function (stateBytes) {
             var state = Catalog.readSignState(stateBytes)
+            Catalog.cryptoRememberSigned(state.signed)
             if (state.publishers && state.publishers !== "{}")
                 publishersJson = state.publishers
             if (state.retracted && state.retracted !== "[]")
@@ -598,35 +639,88 @@ Item {
     }
 
     function rememberVerifiedPublishers(ann) {
-        var map = Catalog.verifiedPublishers(ann)
-        var cid
+        var claims = Catalog.authoredClaims(ann, publishersJson)
+        var i
+        for (i = 0; i < claims.length && claimQueue.length < 2000; i++) {
+            var key = claims[i].cid + "|" + claims[i].pub + "|" + claims[i].sig
+            if (claimQueued[key]) continue
+            claimQueued[key] = true
+            claimQueue.push(claims[i])
+        }
+        if (claimQueue.length && !claimPump.running)
+            claimPump.start()
+        flushPendingRetracts()
+    }
+
+    // One Ed25519 verify per tick (~270 ms each in V4): a Store page of
+    // announcements used to verify hundreds in one go and freeze the app.
+    // Arrival order is kept, so the first verified publisher of a CID wins.
+    function pumpClaims() {
+        var known = Catalog.readPublishers(publishersJson)
         var changed = false
-        for (cid in map) {
-            var before = publishersJson
-            publishersJson = Catalog.rememberPublisher(publishersJson, cid, map[cid])
-            if (publishersJson !== before) changed = true
+        var t0 = Date.now()
+        while (claimQueue.length && Date.now() - t0 < 12) {
+            var c = claimQueue.shift()
+            delete claimQueued[c.cid + "|" + c.pub + "|" + c.sig]
+            if (known[c.cid] || !Catalog.cryptoVerify(c.pub, c.text, c.sig))
+                continue
+            publishersJson = Catalog.rememberPublisher(publishersJson, c.cid, c.pub)
+            known[c.cid] = c.pub
+            changed = true
         }
         if (changed) {
             flushPendingRetracts()
             persistSignState()
-        } else {
-            flushPendingRetracts()
         }
+        if (claimQueue.length)
+            claimPump.restart()
     }
 
     function flushPendingRetracts() {
+        if (!pendingRetractsJson || pendingRetractsJson === "[]") return
         var pending = Catalog.readRetracted(pendingRetractsJson)
         if (!pending.length) return
+        // Only a CID that now has a verified publisher can settle; the rest
+        // wait without another signature check.
+        var known = Catalog.readPublishers(publishersJson)
         var keep = []
+        var settled = false
         var i
         for (i = 0; i < pending.length; i++) {
+            if (!known[pending[i].cid]) {
+                keep.push(pending[i])
+                continue
+            }
+            settled = true
             var accepted = Catalog.acceptRetract(pending[i], publishersJson)
             if (accepted.ok)
                 takeVerifiedRetract(accepted.event)
             else if (accepted.pending)
                 keep.push(pending[i])
         }
-        pendingRetractsJson = JSON.stringify(keep)
+        if (settled)
+            pendingRetractsJson = JSON.stringify(keep)
+    }
+
+    function cidListKey(list) {
+        var i
+        var out = []
+        for (i = 0; i < (list || []).length; i++)
+            out.push(Catalog.cleanText(list[i] && list[i].cid, 200))
+        return out.join("\n")
+    }
+
+    function shelfKey(list) {
+        var i
+        var out = []
+        for (i = 0; i < (list || []).length; i++) {
+            var w = list[i]
+            if (!w) continue
+            out.push([Catalog.cleanText(w.cid, 200), Catalog.cleanText(w.cover, 200),
+                      w.coverPng ? 1 : 0, Number(w.size) || 0,
+                      Catalog.validChainCid(w.chain) || "", w.mine ? 1 : 0].join("|"))
+        }
+        return out.join("\n")
     }
 
     function takeVerifiedRetract(event) {
@@ -636,7 +730,11 @@ Item {
             return
         retractedJson = Catalog.addRetracted(retractedJson, ev)
         var keep = keepCidSet()
-        works = Catalog.filterRetracted(works, retractedJson, keep)
+        var next = Catalog.filterRetracted(works, retractedJson, keep)
+        // Do not remount every card when this CID is already gone
+        // (Stop sharing already dropped it).
+        if (cidListKey(works) !== cidListKey(next))
+            works = next
         persistSignState()
         // A Keep copy still seeds. Re-announce so other 0.3.7 apps can
         // find the card again; the original poster cannot wipe keepers.
@@ -646,13 +744,25 @@ Item {
     }
 
     function applyRetracts(events) {
+        // Every announce repeats its retracts. Skip ones already applied or
+        // already pending before paying for a signature check.
+        var done = Catalog.retractedCidSet(retractedJson)
+        var waiting = {}
+        var pendingNow = Catalog.readRetracted(pendingRetractsJson)
         var i
+        for (i = 0; i < pendingNow.length; i++)
+            waiting[pendingNow[i].cid] = pendingNow[i].sig
         for (i = 0; i < (events || []).length; i++) {
-            var accepted = Catalog.acceptRetract(events[i], publishersJson)
-            if (accepted.ok)
+            var ev = Catalog.readRetract(events[i])
+            if (!ev || done[ev.cid] || waiting[ev.cid] === ev.sig)
+                continue
+            var accepted = Catalog.acceptRetract(ev, publishersJson)
+            if (accepted.ok) {
                 takeVerifiedRetract(accepted.event)
-            else if (accepted.pending) {
+                done[ev.cid] = true
+            } else if (accepted.pending) {
                 pendingRetractsJson = Catalog.addRetracted(pendingRetractsJson, accepted.event)
+                waiting[ev.cid] = ev.sig
                 persistSignState()
             }
         }
@@ -734,6 +844,9 @@ Item {
     Timer { id: connectedGiveUp; interval: 120000; repeat: false; onTriggered: lib.onConnectedGiveUp() }
     Timer { id: persistSyncLogTimer; interval: 800; repeat: false; onTriggered: lib.flushSyncLog() }
     Timer { id: delayTick; interval: 100; repeat: true; onTriggered: lib.flushDelayQ() }
+    Timer { id: claimPump; interval: 16; repeat: false; onTriggered: lib.pumpClaims() }
+    Timer { id: historyPump; interval: 1; repeat: false; onTriggered: lib.pumpHistory() }
+    Timer { id: signStateSave; interval: 400; repeat: false; onTriggered: lib.writeSignState() }
     Timer { id: coverRetryWatch; interval: 2000; repeat: true; onTriggered: lib.runCoverRetries() }
     Timer { id: announceRetry; repeat: false; onTriggered: lib.retryAnnounce() }
     Timer {
@@ -741,6 +854,18 @@ Item {
         interval: 1500
         repeat: false
         onTriggered: lib.reannounceOwn()
+    }
+    Timer {
+        id: coverFileRevSoon
+        interval: 250
+        repeat: false
+        onTriggered: lib.coverFileRev++
+    }
+    Timer {
+        id: storeRetrySoon
+        interval: 8000
+        repeat: false
+        onTriggered: lib.readHistory()
     }
     Timer {
         id: periodicAnnounce
@@ -1071,6 +1196,8 @@ Item {
     function deliveryWentDown() {
         if (deliveryState !== "down")
             deliveryState = "down"
+        cachedStoreAddr = storePeers[0]
+        failedStoreAddrs = ({})
         scheduleReconnect()
     }
 
@@ -1612,6 +1739,7 @@ Item {
         var next = Catalog.safeSource(path)
         if (next) map[cid] = next
         saved.holds = JSON.stringify(map)
+        recheckCoverFile(cid)
     }
 
     function forgetHoldSetting(cid) {
@@ -1754,6 +1882,25 @@ Item {
         restoreDests()
         if (publisher && publisher.seed)
             claimOwnedFromShelf()
+    }
+
+    function destFileReady(work, n) {
+        n = Number(n) || 0
+        if (!work) return false
+        var want = Number(work.size) || 0
+        if (Catalog.isEpub(work.filename)) {
+            if (n < 22) return false
+            return want > 0 ? n >= want : true
+        }
+        if (Catalog.extensionOf(work.filename) === "pdf") {
+            if (n < 1000) return false
+            return want > 0 ? n >= want : true
+        }
+        if (Catalog.isText(work.filename)) {
+            if (n < 1) return false
+            return want > 0 ? n >= want : true
+        }
+        return n >= destReadyBytes(work)
     }
 
     function destPdfReady(n) {
@@ -2261,6 +2408,58 @@ Item {
         return storePeers
     }
 
+    function isPeerDialFail(err) {
+        var e = String(err || "").toUpperCase()
+        return e.indexOf("PEER_DIAL") >= 0 || e.indexOf("DIAL_FAILURE") >= 0
+            || e.indexOf("DIAL FAILURE") >= 0
+    }
+
+    function isPeerAddrParseFail(err) {
+        var e = String(err || "").toLowerCase()
+        return e.indexOf("no peer address") >= 0 || e.indexOf("parse peer addr") >= 0
+            || e.indexOf("failed to parse peer") >= 0
+    }
+
+    function knownStoreAddrs() {
+        var raw = activeStorePeers() || []
+        var logos = []
+        var i
+        for (i = 0; i < raw.length; i++) {
+            var a = String(raw[i] || "")
+            if (a && a.indexOf("logos.dev") >= 0)
+                logos.push(a)
+        }
+        if (logos.length)
+            return logos
+        return storePeers
+    }
+
+    function markStoreFail(addr) {
+        addr = String(addr || "")
+        if (!addr) {
+            if (!cachedStoreAddr)
+                cachedStoreAddr = storePeers[0]
+            return
+        }
+        var next = {}
+        var k
+        for (k in failedStoreAddrs)
+            next[k] = failedStoreAddrs[k]
+        next[addr] = true
+        failedStoreAddrs = next
+        if (cachedStoreAddr === addr || !cachedStoreAddr)
+            cachedStoreAddr = storePeerForQuery() || storePeers[0]
+    }
+
+    function storePeerForQuery() {
+        // Never empty. Never walk 6 fleet ids. Pin the logos.dev
+        // Store that filled Parallel on this Mac (delivery-01.do-ams3).
+        var a = String(cachedStoreAddr || "")
+        if (a)
+            return a
+        return storePeers[0]
+    }
+
     function inspectDeliveryNode(reused) {
         deliveryNodeReused = !!reused
         stampLog(reused
@@ -2332,6 +2531,10 @@ Item {
         historyBackoffStep = 0
         connectionPoll.interval = 8000
         stampLog("Connected. Asking Store for the book list.")
+        if (historyStoreBusy) {
+            storeQueryPending = true
+            return
+        }
         readHistory()
     }
 
@@ -2352,6 +2555,13 @@ Item {
     }
 
     function scheduleStoreRetry() {
+        if (deliveryState === "running" && deliveryConnected) {
+            if (storeRetrySoon.running) return
+            stampLog("Will ask Store again in " + (Math.max(2000, storeRetryMs) / 1000) + "s.")
+            storeRetrySoon.interval = Math.max(2000, storeRetryMs)
+            storeRetrySoon.start()
+            return
+        }
         scheduleReconnect()
     }
 
@@ -2370,6 +2580,9 @@ Item {
         historyStoreBusy = false
         historyWaitingConnected = false
         historyStoreStarted = false
+        storeQueryPending = false
+        cachedStoreAddr = storePeers[0]
+        failedStoreAddrs = ({})
         deliveryConnected = false
         deliveryConnection = ""
         deliveryNodeReused = false
@@ -2587,26 +2800,24 @@ Item {
     }
 
     function readHistory() {
-        if (historyStoreBusy) return
         if (deliveryState !== "running") return
-        var peers = activeStorePeers()
-        if (!peers || !peers.length) {
-            stampLog("Could not ask Store: no Store nodes.")
+        if (historyStoreBusy) {
+            storeQueryPending = true
+            return
+        }
+        storeRetrySoon.stop()
+        var peer = storePeerForQuery() || storePeers[0]
+        if (!peer) {
+            stampLog("Could not ask Store: no Store address.")
             scheduleStoreRetry()
             return
         }
-        if (storePeer >= peers.length) {
-            stampLog("Could not ask Store: all " + peers.length + " nodes failed.")
-            storePeer = 0
-            scheduleStoreRetry()
-            return
-        }
-        var peer = peers[storePeer]
         var t0 = Date.now()
-        stampLog("Asking Store for books.")
+        stampLog("Asking Store for books (" + shortPeer(peer) + ").")
         historyStoreBusy = true
+        storeQueryPending = false
         var query = JSON.stringify({
-            requestId: "parallel-shelf-" + storePeer + "-" + t0,
+            requestId: "parallel-shelf-store-" + t0,
             includeData: true,
             paginationForward: false,
             contentTopics: [lib.catalogTopic],
@@ -2621,10 +2832,18 @@ Item {
             var messages = page && page.messages ? page.messages : []
             if (!answer || !answer.ok) {
                 stampLog("Store did not answer (" + ms + " ms). " + clipLog(err, 160))
-                storePeer += 1
-                readHistory()
+                cachedStoreAddr = storePeers[0]
+                stampLog("Store did not answer. Will retry the same logos.dev Store.")
+                if (storeQueryPending) {
+                    storeQueryPending = false
+                    afterMs(400, function () { lib.readHistory() })
+                    return
+                }
+                scheduleStoreRetry()
                 return
             }
+            cachedStoreAddr = peer
+            failedStoreAddrs = ({})
             stampLog("Store answered with "
                 + messages.length + " message" + (messages.length === 1 ? "" : "s")
                 + " (" + ms + " ms).")
@@ -2633,17 +2852,34 @@ Item {
                 stampLog("Store had no book lists yet.")
                 return
             }
-            var i
-            for (i = 0; i < messages.length; i++) {
-                var hash = messages[i] && messages[i].messageHash ? String(messages[i].messageHash) : ""
-                if (hash) {
-                    if (seenMessages[hash]) continue
-                    rememberSeenMessage(hash)
-                }
-                var message = messages[i] && messages[i].message ? messages[i].message : messages[i]
-                applyDeliveryBody(message ? message.payload : "", message ? message.timestamp : 0, "history")
-            }
+            applyHistoryMessages(messages)
         }, 20000)
+    }
+
+    // A Store page is up to 50 announcements (base64 JSON, ~40 KB each).
+    // Apply them within a small time budget per tick, never all at once.
+    function applyHistoryMessages(messages) {
+        var list = messages || []
+        if (!list.length) return
+        historyBacklog = historyBacklog.concat(list)
+        if (!historyPump.running)
+            historyPump.start()
+    }
+
+    function pumpHistory() {
+        var t0 = Date.now()
+        while (historyBacklog.length && Date.now() - t0 < 30) {
+            var m = historyBacklog.shift()
+            var hash = m && m.messageHash ? String(m.messageHash) : ""
+            if (hash) {
+                if (seenMessages[hash]) continue
+                rememberSeenMessage(hash)
+            }
+            var message = m && m.message ? m.message : m
+            applyDeliveryBody(message ? message.payload : "", message ? message.timestamp : 0, "history")
+        }
+        if (historyBacklog.length)
+            historyPump.restart()
     }
 
     function extractMessageHash(value) {
@@ -2674,7 +2910,7 @@ Item {
             if (isMine(w)) ownMap[cid] = true
             else if (isKept(w)) keptMap[cid] = true
         }
-        return { ownCids: ownMap, keptCids: keptMap }
+        return { ownCids: ownMap, keptCids: keptMap, coverTurn: announceCoverTurn++ }
     }
 
     function scheduleAnnounceRetry() {
@@ -2698,6 +2934,12 @@ Item {
     function scheduleReannounceOwn() {
         if (deliveryState !== "running" || !hasAnnounceWorks) return
         if (reannounceSoon.running) return
+        var wait = 1500
+        if (lastAnnounceAt) {
+            var remain = announceMinMs - (Date.now() - lastAnnounceAt)
+            if (remain > wait) wait = remain
+        }
+        reannounceSoon.interval = Math.max(1500, wait)
         reannounceSoon.start()
     }
 
@@ -2714,8 +2956,22 @@ Item {
 
     function announce(resetBackoff) {
         if (deliveryState !== "running") return
+        // Open of a Parallel Shelf CID uses the same Storage/Delivery
+        // bridge as catalog send + inline covers. Hold the announce;
+        // keeper debounce still retries after Open finishes.
+        if (openingWork && openingWork.cid) {
+            announcePending = true
+            scheduleReannounceOwn()
+            return
+        }
+        if (lastAnnounceAt && (Date.now() - lastAnnounceAt) < announceMinMs) {
+            announcePending = true
+            scheduleReannounceOwn()
+            return
+        }
         var cid = unannounced || (announcePending ? (lastAnnounceCid || Catalog.cleanText(saved.catalog, 200)) : "")
         if (!cid && !(announcePending && hasAnnounceWorks)) return
+        lastAnnounceAt = Date.now()
         if (resetBackoff) {
             announceBackoffStep = 0
             announceRetry.stop()
@@ -2724,37 +2980,62 @@ Item {
         lastAnnounceCid = cid
         attachInlineCovers(works, function () {
             if (gen !== announceGen) return
-            var payload = Catalog.catalogPointer(cid, works, announcePriority(), signOpts())
-            var inlineN = 0
-            var listed = Catalog.readAnnouncement(payload)
-            var i
-            if (listed && listed.works) {
-                for (i = 0; i < listed.works.length; i++) {
-                    if (listed.works[i] && listed.works[i].coverPng)
-                        inlineN++
-                }
-            }
-            stampLog("Shared the shelf list"
-                + (inlineN ? (" with covers for " + inlineN + " book" + (inlineN === 1 ? "" : "s")) : "")
-                + ".")
-            call("delivery_module", "send", [lib.catalogTopic, payload], function (sent) {
-                if (gen !== announceGen) return
-                if (!sent.ok) {
-                    log("announce: " + sent.error)
-                    if (!unannounced && cid) unannounced = cid
-                    announcePending = true
-                    scheduleAnnounceRetry()
-                    return
-                }
-                var hash = extractMessageHash(sent.value)
-                if (hash) {
-                    lastAnnounceHash = hash
-                    rememberSeenMessage(hash)
-                }
-                if (unannounced === cid) unannounced = ""
-                announcePending = false
-            }, Math.max(200, Math.min(15000, lib.shareTimeoutMs)))
+            warmSignatures(function () {
+                if (gen === announceGen) sendAnnounce(gen, cid)
+            })
         })
+    }
+
+    // Sign each owned book's claim on its own tick (~120 ms each in V4) so
+    // the first announce after a restart or an import never freezes the app.
+    function warmSignatures(done) {
+        var opts = signOpts()
+        var texts = opts ? Catalog.unsignedClaimTexts(opts.identity, works, opts.ownedCids, opts.claimWorks) : []
+        var i = 0
+        function step() {
+            if (i >= texts.length) {
+                done()
+                return
+            }
+            Catalog.cryptoSign(opts.identity.seed, texts[i++])
+            afterMs(0, step)
+        }
+        step()
+    }
+
+    function sendAnnounce(gen, cid) {
+        var payload = Catalog.catalogPointer(cid, works, announcePriority(), signOpts())
+        if (Catalog.cryptoTakeSignedDirty())
+            persistSignState()
+        var inlineN = 0
+        var listed = Catalog.readAnnouncement(payload)
+        var i
+        if (listed && listed.works) {
+            for (i = 0; i < listed.works.length; i++) {
+                if (listed.works[i] && listed.works[i].coverPng)
+                    inlineN++
+            }
+        }
+        stampLog("Shared the shelf list"
+            + (inlineN ? (" with covers for " + inlineN + " book" + (inlineN === 1 ? "" : "s")) : "")
+            + ".")
+        call("delivery_module", "send", [lib.catalogTopic, payload], function (sent) {
+            if (gen !== announceGen) return
+            if (!sent.ok) {
+                log("announce: " + sent.error)
+                if (!unannounced && cid) unannounced = cid
+                announcePending = true
+                scheduleAnnounceRetry()
+                return
+            }
+            var hash = extractMessageHash(sent.value)
+            if (hash) {
+                lastAnnounceHash = hash
+                rememberSeenMessage(hash)
+            }
+            if (unannounced === cid) unannounced = ""
+            announcePending = false
+        }, Math.max(200, Math.min(15000, lib.shareTimeoutMs)))
     }
 
     function attachInlineCovers(list, done) {
@@ -2763,9 +3044,12 @@ Item {
         var mine = []
         var i
         for (i = 0; i < (list || []).length; i++) {
-            if (list[i] && isMine(list[i]) && !Catalog.cleanInlineCover(list[i].coverPng))
+            if (list[i] && (isMine(list[i]) || isKept(list[i]))
+                    && !Catalog.cleanInlineCover(list[i].coverPng))
                 mine.push(list[i])
         }
+        if (mine.length > 3)
+            mine = mine.slice(0, 3)
         if (!mine.length) {
             done()
             return
@@ -2798,26 +3082,39 @@ Item {
             then()
             return
         }
-        function acceptBytes(bytes) {
+        // The small cover is made once per CID and kept next to the books, so
+        // later boots and announces reuse it instead of rendering again.
+        var savedPath = smallCoverPath(work.cid)
+        function acceptBytes(bytes, fromDisk) {
             bytes = String(bytes || "")
             if ((!Catalog.isPng(bytes) && !Catalog.isJpeg(bytes))
                     || bytes.length < 24 || bytes.length > Catalog.COVER_PNG_MAX) {
+                if (fromDisk) {
+                    renderFresh()
+                    return
+                }
                 stampLog("Skipped a tiny cover for " + bookPhrase(work) + ".")
                 then()
                 return
             }
             work.coverPng = Catalog.b64encode(bytes)
+            if (!fromDisk && savedPath && files && typeof files.writeAll === "function")
+                files.writeAll(savedPath, bytes, function () {})
             stampLog("Cover ready for " + bookPhrase(work) + ".")
             then()
         }
         function takeRaster(dataUrl, rawBytes) {
-            var bytes = String(rawBytes || Catalog.rasterFromDataUrl(dataUrl) || "")
+            var url = String(dataUrl || "")
+            var bytes = String(rawBytes || "")
+            // A page render is far over the inline cap; shrink it without
+            // decoding all of its base64 in JS first.
+            if (!bytes && url && url.length <= Catalog.COVER_INLINE_MAX + 64)
+                bytes = String(Catalog.rasterFromDataUrl(url) || "")
             if (bytes && bytes.length >= 24 && bytes.length <= Catalog.COVER_PNG_MAX
                     && (Catalog.isPng(bytes) || Catalog.isJpeg(bytes))) {
                 acceptBytes(bytes)
                 return
             }
-            var url = String(dataUrl || "")
             if (!url && bytes && Catalog.isPng(bytes))
                 url = "data:image/png;base64," + Catalog.b64encode(bytes)
             else if (!url && bytes && Catalog.isJpeg(bytes))
@@ -2832,33 +3129,57 @@ Item {
                 acceptBytes(small)
             })
         }
-        var coverCid = Catalog.cleanText(work.cover, 200)
-        var dest = coverCid ? coverDestPath(coverCid) : ""
-        if (dest && files && typeof files.fileSize === "function") {
-            var n = Number(files.fileSize(dest)) || 0
-            if (n >= 24 && n <= 2000000 && typeof files.readAll === "function") {
-                files.readAll(dest, 0, function () {}, function (bytes) {
-                    takeRaster("", bytes)
+        function renderFresh() {
+            var coverCid = Catalog.cleanText(work.cover, 200)
+            var dest = coverCid ? coverDestPath(coverCid) : ""
+            if (dest && files && typeof files.fileSize === "function") {
+                var n = Number(files.fileSize(dest)) || 0
+                if (n >= 24 && n <= 2000000 && typeof files.readAll === "function") {
+                    files.readAll(dest, 0, function () {}, function (bytes) {
+                        takeRaster("", bytes)
+                    })
+                    return
+                }
+            }
+            var ext = Catalog.extensionOf(work.filename)
+            if (ext === "pdf" && files && typeof files.caller === "function") {
+                files.caller("parallel_shelf_core", "renderPageDataUrl", [work.cid, 0, 400], function (r) {
+                    var val = (r && r.ok && typeof r.value === "string") ? r.value : ""
+                    takeRaster(val, "")
+                }, 4000)
+                return
+            }
+            if (ext === "epub" && files && typeof files.epubInfo === "function") {
+                files.epubInfo(work.cid, function (info) {
+                    var dataUrl = (info && info.coverDataUrl) ? String(info.coverDataUrl) : ""
+                    takeRaster(dataUrl, "")
                 })
                 return
             }
+            then()
         }
-        var ext = Catalog.extensionOf(work.filename)
-        if (ext === "pdf" && files && typeof files.caller === "function") {
-            files.caller("parallel_shelf_core", "renderPageDataUrl", [work.cid, 0, 400], function (r) {
-                var val = (r && r.ok && typeof r.value === "string") ? r.value : ""
-                takeRaster(val, Catalog.pngFromDataUrl(val))
-            }, 4000)
-            return
-        }
-        if (ext === "epub" && files && typeof files.epubInfo === "function") {
-            files.epubInfo(work.cid, function (info) {
-                var dataUrl = (info && info.coverDataUrl) ? String(info.coverDataUrl) : ""
-                takeRaster(dataUrl, Catalog.rasterFromDataUrl(dataUrl))
+        if (savedPath && files && typeof files.probe === "function"
+                && typeof files.readAll === "function") {
+            files.probe(savedPath, function (n) {
+                if (n >= 24 && n <= Catalog.COVER_PNG_MAX)
+                    files.readAll(savedPath, n, function () {}, function (bytes) {
+                        acceptBytes(bytes, true)
+                    })
+                else
+                    renderFresh()
             })
             return
         }
-        then()
+        renderFresh()
+    }
+
+    function smallCoverPath(cid) {
+        var key = Catalog.holdName(cid)
+        var root = String(destRoot() || "").replace(/\/+$/, "")
+        if (!key || !root || root.charAt(0) !== "/" || Catalog.isGlobalTmp(root)
+                || isForbiddenWritePath(root))
+            return ""
+        return root + "/parallel-shelf-inline-" + key + ".img"
     }
 
     // ---- Fetching from Storage --------------------------------------------
@@ -2879,30 +3200,11 @@ Item {
         next()
     }
 
-    function listedAlreadyOnShelf(listed) {
-        var have = {}
-        var i
-        var shelf = works || []
-        for (i = 0; i < shelf.length; i++) {
-            var haveCid = Catalog.cleanText(shelf[i] && shelf[i].cid, 200)
-            if (haveCid) have[haveCid] = true
-        }
-        for (i = 0; i < (listed || []).length; i++) {
-            var cid = Catalog.cleanText(listed[i] && listed[i].cid, 200)
-            if (cid && !have[cid]) return false
-        }
-        return true
-    }
-
     function applyCatalogList(listed, cid, deliveredAt) {
         if (!listed) return
         if (Catalog.cleanText(cid, 200) === Catalog.CLEAN_CATALOG_CID)
             return
         listed = Catalog.filterWithdrawn(listed, saved.withdrawn)
-        // Do not drop incoming cards that a keeper still lists. A signed
-        // retract hides the original poster's listing; a later catalog that
-        // still includes the CID (Keep/seeder) puts it back so others can
-        // pick it up. The original poster cannot wipe keepers.
         // Empty listed is a no-op. Do not pin saved.catalog to an empty
         // launch CID or later Share catalogs are harder to become current.
         if (!listed.length)
@@ -2911,13 +3213,6 @@ Item {
             largestCatalog = listed.length
             if (cid) saved.catalog = cid
         }
-        listed = Catalog.uniqueCards(listed)
-        // Duplicate Store/live catalogs remount every card (Image status=2
-        // spinner) if we assign works again. Skip when every listed CID is
-        // already on the shelf; a keeper restore still applies when a CID
-        // is missing.
-        if (listedAlreadyOnShelf(listed))
-            return
         var at = Catalog.stampAddedAt(deliveredAt)
         var i
         if (at) {
@@ -2926,13 +3221,19 @@ Item {
                     listed[i].addedAt = at
             }
         }
+        listed = Catalog.uniqueCards(listed)
         var seed = Catalog.filterWithdrawn(Catalog.merge(
             onlyMine(Catalog.readCatalog(saved.shelf, true) || []),
             readKeptList()
         ), saved.withdrawn)
         var before = works.length
-        works = stampLocals(Catalog.uniqueCards(Catalog.filterWithdrawn(
+        var nextShelf = stampLocals(Catalog.uniqueCards(Catalog.filterWithdrawn(
             Catalog.merge(Catalog.merge(seed, works), listed), saved.withdrawn)))
+        // Store history repeats the same catalog many times. Reassigning an
+        // identical shelf remounts every card and reloads every cover.
+        if (shelfKey(nextShelf) === shelfKey(works))
+            return
+        works = nextShelf
         persistUniqueKept()
         restoreDests()
         var names = []
@@ -3189,6 +3490,7 @@ Item {
         persistDests()
         if (Catalog.isTransientDest(path))
             stabilizeDest(work, path)
+        recheckCoverFile(cid)
     }
 
     function stabilizeDest(work, path) {
@@ -3307,6 +3609,96 @@ Item {
             takeJson(dir + "/parallel-shelf-sources.json")
             takeJson(dir + "/parallel-shelf-holds.json")
         }
+    }
+
+    // A shelf card is shown only when this install has a usable local file to
+    // draw its cover from (dest, hold, or the shared source). Missing or empty
+    // files keep the card hidden; there is no fetch or retry for it here.
+    function hasCoverFile(work) {
+        var _ = coverFileRev
+        var cid = Catalog.cleanText(work && work.cid, 200)
+        return !!(cid && coverFileOk[cid])
+    }
+
+    function checkCoverFiles(list) {
+        var i
+        for (i = 0; i < (list || []).length; i++)
+            checkCoverFile(list[i])
+    }
+
+    function recheckCoverFile(cid) {
+        cid = Catalog.cleanText(cid, 200)
+        if (!cid || coverFileOk[cid] || !coverFileChecked[cid]) return
+        delete coverFileChecked[cid]
+        checkCoverFile(workByCid(cid))
+    }
+
+    function checkCoverFile(work) {
+        var cid = Catalog.cleanText(work && work.cid, 200)
+        if (!cid || coverFileOk[cid] || coverFileChecked[cid]) return
+        coverFileChecked[cid] = true
+        var paths = [destKnownPath(work), cardHold(work)]
+        if (isMine(work))
+            paths.push(cardSource(work))
+        var seen = {}
+        var todo = []
+        var i
+        for (i = 0; i < paths.length; i++) {
+            var p = Catalog.safeSource(paths[i])
+            if (p && p.charAt(0) === "/" && !seen[p]) {
+                seen[p] = true
+                todo.push(p)
+            }
+        }
+        function tryNext() {
+            if (!todo.length || !files || typeof files.probe !== "function") return
+            var path = todo.shift()
+            files.probe(path, function (n) {
+                if (!destFileReady(work, n)) {
+                    tryNext()
+                    return
+                }
+                var next = {}
+                var k
+                for (k in coverFileOk) next[k] = coverFileOk[k]
+                next[cid] = true
+                coverFileOk = next
+                if (!coverFileRevSoon.running)
+                    coverFileRevSoon.start()
+            })
+        }
+        tryNext()
+    }
+
+    // Core renders a cover only from a hold or a remembered source. A Parallel
+    // or Keep dest fetched on an earlier run may not be remembered, so tell
+    // core about the dest file (once per CID) before drawing its cover.
+    function bindCoverSource(work, then) {
+        if (typeof then !== "function") then = function () {}
+        var cid = Catalog.cleanText(work && work.cid, 200)
+        if (!cid || isMine(work) || coverSourceBound[cid] || !files
+                || typeof files.probe !== "function" || typeof files.rememberSource !== "function") {
+            then()
+            return
+        }
+        var path = destKnownPath(work)
+        if (!path || path.charAt(0) !== "/") {
+            then()
+            return
+        }
+        var next = {}
+        var k
+        for (k in coverSourceBound) next[k] = coverSourceBound[k]
+        next[cid] = true
+        coverSourceBound = next
+        files.probe(path, function (n) {
+            if ((Number(n) || 0) < destReadyBytes(work)) {
+                then()
+                return
+            }
+            rememberDest(work, path)
+            files.rememberSource(cid, path, function () { then() })
+        })
     }
 
     function claimDestFromDisk(work) {
@@ -3686,6 +4078,8 @@ Item {
         openingWork = null
         lastFetchFrom = origin || "hold"
         fetchProgress = 1
+        if (work && !isMine(work))
+            keepWork(work, path, "")
         dropJob()
         function ready(resolvedPath) {
             epubReady(work, resolvedPath || path || "")
@@ -3705,6 +4099,8 @@ Item {
         openWatch.stop()
         openingWork = null
         fetchProgress = 1
+        if (work && !isMine(work) && bytes && !Catalog.isPageStub(bytes))
+            keepWork(work, lastShareFile && lastShareFile[work.cid], bytes)
         log("open bytes cid=" + work.cid + " bytes=" + bytes.length)
         if (Catalog.isText(work.filename)) {
             textReady(work, Catalog.utf8decode(bytes))
@@ -4010,6 +4406,8 @@ Item {
                 fetchProgress = 1
                 log("fetch disk cid=" + work.cid + " path=" + path + " pages=" + n)
                 keepLastShare(work.cid, stub, path, isMine(work))
+                if (!isMine(work))
+                    keepWork(work, path, "")
                 dropJob()
                 openFromHold(work, stub)
                 next()
@@ -4550,6 +4948,8 @@ Item {
             fetchProgress = 1
             log("fetch disk cid=" + work.cid + " path=" + dest + " pages=" + n)
             keepLastShare(work.cid, stub, dest, isMine(work))
+            if (!isMine(work))
+                keepWork(work, dest, "")
             dropJob()
             openFromHold(work, stub)
         }
@@ -4587,14 +4987,15 @@ Item {
         if (files && typeof files.probe === "function") {
             files.probe(dest, function (n) {
                 if (!openingWork || openingWork.cid !== work.cid) return
-                // Others always downloadToUrl the CID. Mine and kept works open a
-                // dest already cached on this machine when present.
-                if ((isMine(work) || isKept(work)) && Catalog.isEpub(work.filename) && n >= 22) {
+                // Open a dest that is already the full file. Mine, Keep, and
+                // a Parallel Shelf copy that this install already fetched
+                // skip Storage. A missing or short dest still downloadToUrl.
+                if (Catalog.isEpub(work.filename) && destFileReady(work, n)) {
                     log("open dest already cid=" + work.cid + " n=" + n)
                     openEpubFromDisk(work, dest, "downloadToUrl")
                     return
                 }
-                if ((isMine(work) || isKept(work)) && n > 1000) {
+                if (Catalog.extensionOf(work.filename) === "pdf" && destFileReady(work, n)) {
                     log("open dest already cid=" + work.cid + " n=" + n)
                     openFromDest(work, dest)
                     return
@@ -4744,14 +5145,53 @@ Item {
         })
     }
 
+    function queueHasOpenJob() {
+        var i
+        for (i = 0; i < queue.length; i++) {
+            var q = queue[i]
+            if (q && (q.wantOpen || q.kind === "file" || q.kind === "text" || q.kind === "save"))
+                return true
+        }
+        return false
+    }
+
+    function bumpOpenAheadOfCatalog() {
+        if (!job || job.kind !== "catalog") return false
+        if (!queueHasOpenJob()) return false
+        log("open preempt catalog cid=" + job.cid)
+        dropJob()
+        return true
+    }
+
+    function takeQueuedJob() {
+        if (!queue.length) return null
+        var i
+        for (i = 0; i < queue.length; i++) {
+            var q = queue[i]
+            if (q && (q.wantOpen || q.kind === "file" || q.kind === "text" || q.kind === "save")) {
+                queue = queue.slice(0, i).concat(queue.slice(i + 1))
+                return q
+            }
+        }
+        var first = queue[0]
+        queue = queue.slice(1)
+        return first
+    }
+
     function next() {
-        if (storageState !== "running" || job) return
+        if (storageState !== "running") return
+        if (job && job.kind === "catalog")
+            bumpOpenAheadOfCatalog()
+        if (job) return
         if (!queue.length) {
             shelfSettled()
             return
         }
-        var started = queue[0]
-        queue = queue.slice(1)
+        var started = takeQueuedJob()
+        if (!started) {
+            shelfSettled()
+            return
+        }
         if ((started.kind === "file" || started.kind === "text" || started.kind === "save")
                 && Catalog.isChainOnlyWork(started.work)) {
             // The file lives on LEZ only (it was added from LEZ); Logos Storage has no copy.

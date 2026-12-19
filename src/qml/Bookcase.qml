@@ -442,14 +442,9 @@ Item {
                                     coverArt.triedCatalogCover = false
                                     // Local page/EPUB rasters beat Delivery thumbnails. If dest
                                     // raster fails, fall through to catalog cover / inline JPEG.
-                                    if (isPdf && bay.app && typeof bay.app.requestSandboxPage === "function") {
+                                    if ((isPdf || isEpub) && bay.app && typeof bay.app.requestShelfCover === "function") {
                                         coverWait = true
-                                        bay.app.requestSandboxPage(scid, 0, 640, onCoverDone)
-                                        return
-                                    }
-                                    if (isEpub && bay.app && typeof bay.app.requestSandboxEpubCover === "function") {
-                                        coverWait = true
-                                        bay.app.requestSandboxEpubCover(scid, onCoverDone)
+                                        bay.app.requestShelfCover(card.modelData, isPdf ? "pdf" : "epub", onCoverDone)
                                         return
                                     }
                                     if (useCatalogCover())

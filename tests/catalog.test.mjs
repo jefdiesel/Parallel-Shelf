@@ -1873,6 +1873,58 @@ test("signed announce and retract: verify, forge ignored, 0.3.6 still parses", (
   const relisted = c.uniqueCards(c.merge(hidden, [river]))
   assert.equal(relisted.length, 2)
 
+  const jpeg = Buffer.from([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46,
+    0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
+    0x00, 0x01, 0x00, 0x00, 0xff, 0xd9, 0x00, 0x00,
+  ])
+  const jpegB64 = jpeg.toString("base64")
+  const withCover = {
+    ...river,
+    cover: "zDvCoverCid",
+    coverPng: jpegB64,
+    mine: true,
+  }
+  const signedCover = c.catalogPointer("zDvSignedCover", [withCover], {
+    ownCids: { [river.cid]: true },
+  }, {
+    identity: owned,
+    ownedCids: { [river.cid]: true },
+    retracts: [],
+  })
+  assert.ok(signedCover.length <= c.DELIVERY_BYTES_MAX)
+  const coverAnn = c.readAnnouncement(signedCover)
+  assert.equal(coverAnn.works[0].cover, "zDvCoverCid")
+  assert.equal(coverAnn.works[0].coverPng, jpegB64)
+  assert.equal(c.verifiedPublishers(coverAnn)[river.cid], owned.pub)
+
+  const bigJpeg = Buffer.concat([jpeg.subarray(0, 22), Buffer.alloc(11000, 7), Buffer.from([0xff, 0xd9])])
+  const bigB64 = bigJpeg.toString("base64")
+  const many = Array.from({ length: 6 }, (_, i) => ({
+    ...river,
+    id: river.id + "-r" + i,
+    cid: "zDvRotate" + i,
+    title: "Rotate " + i,
+    addedAt: river.addedAt + i,
+    coverPng: bigB64,
+    mine: true,
+  }))
+  const seen = new Set()
+  for (let turn = 0; turn < 6; turn++) {
+    const msg = c.catalogPointer("zDvRotateCat", many, { coverTurn: turn }, {
+      identity: owned,
+      ownedCids: {},
+      retracts: [],
+    })
+    assert.ok(msg.length <= c.DELIVERY_BYTES_MAX)
+    const ann = c.readAnnouncement(msg)
+    assert.equal(ann.works.length, 6)
+    const withPng = ann.works.filter((w) => w.coverPng)
+    assert.ok(withPng.length >= 1 && withPng.length < 6)
+    for (const w of withPng) seen.add(w.cid)
+  }
+  assert.equal(seen.size, 6)
+
   const withRetract = c.catalogPointer("zDvAfterStop", [tide], {}, {
     identity: owned,
     retracts: [retract],
@@ -1929,3 +1981,144 @@ test("retroactive owned merge and claimWorks prove publisher after drop", () => 
   assert.equal(unsignedPubs[river.cid], undefined)
 })
 
+
+// TweetNaCl runs on the GUI thread (~130 ms per key, ~270 ms per sign or
+// verify in Qt V4). Count the real Ed25519 calls a sandbox makes.
+function countingSandbox() {
+  const s = loadCatalog(true)
+  const real = s.nacl.sign.detached
+  const n = { signs: 0, checks: 0 }
+  const counting = function (m, sk) { n.signs++; return real(m, sk) }
+  counting.verify = function (m, sig, pk) { n.checks++; return real.verify(m, sig, pk) }
+  s.nacl.sign.detached = counting
+  return { s, n }
+}
+
+const memoWorks = Array.from({ length: 5 }, (_, i) => ({
+  ...river, id: "m" + i, cid: "zDvMemo" + i, title: "Memo " + i, addedAt: 10 + i, mine: true,
+}))
+
+test("Ed25519 work happens once: signatures and checks are remembered, known publishers skipped", () => {
+  const { s, n } = countingSandbox()
+  let owned = s.identityFromSeed(s.cryptoMakeSeed("memo-seed"))
+  for (const w of memoWorks) owned = s.ownPublished(owned, w.cid, 1)
+  const opts = { identity: owned, ownedCids: {}, retracts: [] }
+  const first = s.catalogPointer("zDvMemoCat", memoWorks, {}, opts)
+  assert.equal(n.signs, 6)
+  assert.equal(s.catalogPointer("zDvMemoCat", memoWorks, {}, opts), first)
+  assert.equal(n.signs, 6)
+
+  const ann = s.readAnnouncement(first)
+  const pubs = s.verifiedPublishers(ann)
+  assert.equal(Object.keys(pubs).length, 5)
+  assert.equal(n.checks, 5)
+  s.verifiedPublishers(ann)
+  assert.equal(n.checks, 5)
+  const known = JSON.stringify(pubs)
+  assert.equal(s.authoredClaims(ann, "{}").length, 5)
+  assert.equal(s.authoredClaims(ann, known).length, 0)
+  same(s.verifiedPublishers(ann, known), {})
+
+  const forged = JSON.parse(first)
+  forged.authored[0].sig = forged.authored[1].sig
+  const bad = s.verifiedPublishers(s.readAnnouncement(JSON.stringify(forged)))
+  assert.equal(bad[forged.authored[0].cid], undefined)
+  assert.equal(Object.keys(bad).length, 4)
+})
+
+test("signatures survive a restart through the sign-state file, junk is ignored", () => {
+  const { s } = countingSandbox()
+  let owned = s.identityFromSeed(s.cryptoMakeSeed("memo-seed-2"))
+  for (const w of memoWorks) owned = s.ownPublished(owned, w.cid, 1)
+  const opts = { identity: owned, ownedCids: {}, retracts: [] }
+  const first = s.catalogPointer("zDvMemoCat", memoWorks, {}, opts)
+  const doc = s.signStateDocument("{}", "[]", "[]", s.cryptoSignedSnapshot(96))
+
+  const { s: next, n } = countingSandbox()
+  const state = next.readSignState(doc)
+  assert.equal(next.cryptoRememberSigned(state.signed), 6)
+  assert.equal(next.catalogPointer("zDvMemoCat", memoWorks, {}, opts), first)
+  assert.equal(n.signs, 0)
+  assert.equal(next.cryptoTakeSignedDirty(), false)
+
+  assert.equal(next.cryptoRememberSigned({ x: "not-a-signature" }), 0)
+  assert.equal(next.cryptoRememberSigned(null), 0)
+  assert.equal(next.cryptoRememberSigned(["a"]), 0)
+  same(next.readSignState(s.signStateDocument("{}", "[]", "[]")).signed, {})
+  assert.doesNotMatch(s.signStateDocument("{}", "[]", "[]", {}), /signed/)
+  assert.equal(Object.keys(s.cryptoSignedSnapshot(2)).length, 2)
+})
+
+test("a shrunk announce is signed once, over the CIDs it really lists", () => {
+  const { s, n } = countingSandbox()
+  const ident = s.identityFromSeed(s.cryptoMakeSeed("shrink-seed"))
+  const works = Array.from({ length: 12 }, (_, i) => s.publicWork({
+    id: "s" + i, title: "Shrink " + i, author: "A", filename: "s" + i + ".pdf",
+    cid: "zDvShrink" + i, size: 10, addedAt: 100 + i,
+  }))
+  const text = s.signedPointerText({ kind: "shelf", cid: "zDvShrinkCat", works }, ident, {}, [], 1200)
+  assert.ok(text.length <= 1200)
+  const obj = JSON.parse(text)
+  assert.ok(obj.works.length > 0 && obj.works.length < 12)
+  assert.equal(n.signs, 1)
+  assert.notEqual(obj.sig, s.ANNOUNCE_SIG_PLACEHOLDER)
+  assert.equal(obj.sig.length, s.ANNOUNCE_SIG_PLACEHOLDER.length)
+  const cids = obj.works.map((w) => w.cid)
+  assert.equal(s.cryptoVerify(obj.pub, s.announceSignText(obj.pub, obj.cid, cids), obj.sig), true)
+})
+
+test("b64encode matches standard base64 for every tail length and large input", () => {
+  for (let len = 0; len < 40; len++) {
+    const buf = Buffer.from(Array.from({ length: len }, (_, i) => (i * 37 + len) & 255))
+    assert.equal(c.b64encode(buf.toString("latin1")), buf.toString("base64"))
+  }
+  const big = Buffer.alloc(300001).map((_, i) => (i * 131) & 255)
+  assert.equal(c.b64encode(big.toString("latin1")), big.toString("base64"))
+  assert.equal(c.b64decode(c.b64encode(big.toString("latin1"))), big.toString("latin1"))
+  assert.equal(c.b64encode("\u0141\u00ff"), Buffer.from([0x41, 0xff]).toString("base64"))
+})
+
+test("cleanInlineCover checks only magic and length, with the same answers as a full decode", () => {
+  const full = (raw) => {
+    let s = String(raw || "").replace(/\s+/g, "")
+    if (s.indexOf("data:image/png;base64,") === 0) s = s.substring(22)
+    else if (s.indexOf("data:image/jpeg;base64,") === 0) s = s.substring(23)
+    if (s.length < 32 || s.length > c.COVER_INLINE_MAX) return ""
+    const bytes = c.b64decode(s)
+    if (!c.isPng(bytes) && !c.isJpeg(bytes)) return ""
+    if (bytes.length < 24 || bytes.length > c.COVER_PNG_MAX) return ""
+    return s
+  }
+  const png = (n) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(Math.max(0, n - 8), 3)]).subarray(0, n)
+  const jpg = (n) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(Math.max(0, n - 4), 9)]).subarray(0, n)
+  const cases = []
+  for (const n of [0, 3, 8, 23, 24, 25, 26, 27, 100, 11999, 12000, 12001, 12002])
+    for (const make of [png, jpg]) {
+      const b64 = make(n).toString("base64")
+      cases.push(b64, b64.replace(/=+$/, ""), "data:image/png;base64," + b64, "data:image/jpeg;base64," + b64,
+        b64.replace(/(.{60})/g, "$1\n"), b64.substring(0, 10) + "-_.*" + b64.substring(10), " " + b64 + " ")
+    }
+  cases.push("", null, undefined, "x".repeat(40), Buffer.from("GIF89a" + "z".repeat(40)).toString("base64"), "A".repeat(16001))
+  for (const raw of cases) assert.equal(c.cleanInlineCover(raw), full(raw), String(raw).substring(0, 40))
+})
+
+test("warming claim signatures one at a time leaves only the list signature for the announce", () => {
+  const { s, n } = countingSandbox()
+  let owned = s.identityFromSeed(s.cryptoMakeSeed("warm-seed"))
+  for (const w of memoWorks) owned = s.ownPublished(owned, w.cid, 1)
+  const claim = { cid: "zDvWarmGone", id: "gone1", addedAt: 99 }
+  owned = s.ownPublished(owned, claim.cid, 1)
+  const texts = s.unsignedClaimTexts(owned, memoWorks, {}, [claim])
+  assert.equal(texts.length, 6)
+  for (const t of texts) s.cryptoSign(owned.seed, t)
+  assert.equal(n.signs, 6)
+  same(s.unsignedClaimTexts(owned, memoWorks, {}, [claim]), [])
+  const msg = s.catalogPointer("zDvWarmCat", memoWorks, {}, {
+    identity: owned, ownedCids: {}, retracts: [], claimWorks: [claim],
+  })
+  assert.equal(n.signs, 7)
+  const ann = s.readAnnouncement(msg)
+  assert.equal(ann.authored.length, 6)
+  assert.equal(Object.keys(s.verifiedPublishers(ann)).length, 6)
+  same(s.unsignedClaimTexts(null, memoWorks, {}, []), [])
+})

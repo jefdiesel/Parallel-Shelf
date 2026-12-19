@@ -1764,6 +1764,17 @@ Item {
             verify(network.historyReads > 0, "it asked the store nodes")
             compare(late.shelf.library.deliveryState, "running")
             compare(titles(late), ["Early Book"])
+            var peers = network.storeQueryPeers || []
+            verify(peers.length > 0, "storeQuery ran")
+            var i
+            var seen = ({})
+            for (i = 0; i < peers.length; i++) {
+                verify(String(peers[i]).length > 0, "storeQuery never sends empty peer")
+                verify(String(peers[i]).indexOf("logos.dev") >= 0, "storeQuery uses a logos.dev Store")
+                seen[peers[i]] = true
+            }
+            compare(Object.keys(seen).length, 1, "one cached Store multiaddr, not a six-peer walk")
+            compare(String(late.shelf.library.cachedStoreAddr).indexOf("delivery-01.do-ams3.logos.dev") >= 0, true)
         }
 
         function test_the_shelf_survives_a_restart_from_local_memory() {
@@ -2789,6 +2800,44 @@ Item {
                 return ana.basecamp.sandboxImages.activeCount() === 0
             }, 5000, "cover sandbox URL is released when card is removed")
             verify(ana.basecamp.sandboxImages.releasedUrls.indexOf(coverUrl) >= 0)
+        }
+
+        function test_stop_sharing_one_book_keeps_other_cover() {
+            var proof = dir + "/farewell-to-westphalia-foss-edition.pdf"
+            var ana = install({ sandboxImagesEnabled: true })
+            running(ana)
+            share(ana, "Farewell to Westphalia", "Jarrad Hope and Peter Ludlow", proof)
+            var keepWork = ana.shelf.shownMine[0]
+            waitPersist(ana, keepWork.cid, 2276462)
+            var cover = null
+            tryVerify(function () {
+                cover = findChild(ana.shelf, "cardCoverImage")
+                return cover
+                        && cover.status === Image.Ready
+                        && String(cover.source).indexOf("image://sandbox-media/") === 0
+            }, 20000, "Farewell cover loaded")
+            function farewellCoverReady() {
+                var c = findChild(ana.shelf, "cardCoverImage")
+                return c && c.status === Image.Ready
+                        && String(c.source).indexOf("image://sandbox-media/") === 0
+            }
+
+            share(ana, "Stop Me", "Ana", file("stop-me-cover.txt", "bye"))
+            tryVerify(function () { return ana.shelf.shownMine.length === 2 }, 5000)
+            tryVerify(farewellCoverReady, 8000, "Farewell cover stays after adding a second book")
+
+            var stopWork = null
+            var i
+            for (i = 0; i < ana.shelf.shownMine.length; i++) {
+                if (ana.shelf.shownMine[i] && ana.shelf.shownMine[i].title === "Stop Me")
+                    stopWork = ana.shelf.shownMine[i]
+            }
+            verify(stopWork && stopWork.cid)
+            ana.shelf.library.stopSharing(stopWork)
+            tryVerify(function () { return ana.shelf.shownMine.length === 1 }, 8000,
+                      "Stop sharing removed only that book")
+            compare(ana.shelf.shownMine[0].cid, keepWork.cid)
+            tryVerify(farewellCoverReady, 5000, "Farewell cover stays after Stop sharing the other book")
         }
     }
 }

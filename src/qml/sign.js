@@ -1211,11 +1211,48 @@ function hexToU8(hex) {
     return u
 }
 
+// This runs on the GUI thread. In Qt's V4 a key derivation costs ~130 ms and a
+// sign or verify ~270 ms, so a few dozen in a row freeze the app. All three
+// are deterministic: compute each once and remember it.
+var MEMO_MAX = 2048
+var _keys = {}
+var _keyCount = 0
+var _signed = {}
+var _signedCount = 0
+var _signedDirty = false
+var _checked = {}
+var _checkedCount = 0
+
+function _keyFor(seedB64) {
+    var key = String(seedB64 || "")
+    var hit = _keys[key]
+    if (hit) return hit
+    var seed = b64ToU8(key)
+    if (seed.length !== 32) return null
+    var kp = nacl.sign.keyPair.fromSeed(seed)
+    if (_keyCount >= 8) {
+        _keys = {}
+        _keyCount = 0
+    }
+    hit = { secretKey: kp.secretKey, pub: u8ToB64(kp.publicKey) }
+    _keys[key] = hit
+    _keyCount++
+    return hit
+}
+
+function _rememberSigned(memo, sig) {
+    if (_signedCount >= MEMO_MAX) {
+        _signed = {}
+        _signedCount = 0
+    }
+    if (_signed[memo] === undefined) _signedCount++
+    _signed[memo] = sig
+}
+
 function pubFromSeed(seedB64) {
     try {
-        var seed = b64ToU8(seedB64)
-        if (seed.length !== 32) return ""
-        return u8ToB64(nacl.sign.keyPair.fromSeed(seed).publicKey)
+        var k = _keyFor(seedB64)
+        return k ? k.pub : ""
     } catch (e) {
         return ""
     }
@@ -1223,25 +1260,84 @@ function pubFromSeed(seedB64) {
 
 function signMessage(seedB64, text) {
     try {
-        var seed = b64ToU8(seedB64)
-        if (seed.length !== 32) return ""
-        var kp = nacl.sign.keyPair.fromSeed(seed)
-        var sig = nacl.sign.detached(textToU8(text), kp.secretKey)
-        return u8ToB64(sig)
+        var k = _keyFor(seedB64)
+        if (!k) return ""
+        var memo = k.pub + "\n" + String(text)
+        var hit = _signed[memo]
+        if (hit) return hit
+        var sig = u8ToB64(nacl.sign.detached(textToU8(text), k.secretKey))
+        _rememberSigned(memo, sig)
+        _signedDirty = true
+        return sig
     } catch (e2) {
         return ""
     }
 }
 
 function verifyMessage(pubB64, text, sigB64) {
+    var memo = String(pubB64 || "") + "\n" + String(sigB64 || "") + "\n" + String(text)
+    var hit = _checked[memo]
+    if (hit !== undefined) return hit
+    var ok = false
     try {
         var pub = b64ToU8(pubB64)
         var sig = b64ToU8(sigB64)
-        if (pub.length !== 32 || sig.length !== 64) return false
-        return nacl.sign.detached.verify(textToU8(text), sig, pub) === true
+        if (pub.length === 32 && sig.length === 64)
+            ok = nacl.sign.detached.verify(textToU8(text), sig, pub) === true
     } catch (e3) {
+        ok = false
+    }
+    if (_checkedCount >= MEMO_MAX) {
+        _checked = {}
+        _checkedCount = 0
+    }
+    _checked[memo] = ok
+    _checkedCount++
+    return ok
+}
+
+// Signatures this app made, newest last, so the next boot can reuse them
+// instead of re-signing every owned book. Signatures are public (they ride
+// every announce); only pub+text keys and sig values are kept.
+function signedSnapshot(max) {
+    var keys = Object.keys(_signed)
+    var n = Math.max(0, Math.floor(Number(max) || 0))
+    if (n && keys.length > n) keys = keys.slice(keys.length - n)
+    var out = {}
+    var i
+    for (i = 0; i < keys.length; i++) out[keys[i]] = _signed[keys[i]]
+    return out
+}
+
+function rememberSignedMap(map) {
+    if (!map || typeof map !== "object" || Array.isArray(map)) return 0
+    var keys = Object.keys(map)
+    var n = 0
+    var i
+    for (i = 0; i < keys.length && i < MEMO_MAX; i++) {
+        var sig = String(map[keys[i]] || "")
+        if (keys[i].length > 2000 || !/^[A-Za-z0-9+/]{86}==$/.test(sig)) continue
+        if (_signed[keys[i]] === undefined) {
+            _rememberSigned(keys[i], sig)
+            n++
+        }
+    }
+    return n
+}
+
+function hasSigned(seedB64, text) {
+    try {
+        var k = _keyFor(seedB64)
+        return !!k && _signed[k.pub + "\n" + String(text)] !== undefined
+    } catch (e4) {
         return false
     }
+}
+
+function takeSignedDirty() {
+    var was = _signedDirty
+    _signedDirty = false
+    return was
 }
 
 function makeSeed(entropy) {

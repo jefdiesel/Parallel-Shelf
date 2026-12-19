@@ -65,6 +65,9 @@ Item {
                 return person.shelf.library.storageState === "running"
                         && person.shelf.library.deliveryState === "running"
             }, 5000, "Storage and Delivery start")
+            // Production holds 8s between announces so Basecamp does not abort.
+            // These cases prove retry/periodic send, not the live cap.
+            person.shelf.library.announceMinMs = 0
         }
 
         function file(name, content) {

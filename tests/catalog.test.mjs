@@ -2122,3 +2122,93 @@ test("warming claim signatures one at a time leaves only the list signature for 
   assert.equal(Object.keys(s.verifiedPublishers(ann)).length, 6)
   same(s.unsignedClaimTexts(null, memoWorks, {}, []), [])
 })
+
+test("free books helpers: DOI normalization, language tag, and core reply unwrapping", () => {
+  // DOI normalization
+  assert.equal(c.normalizeDoiInput("10.1038/Nature12373"), "10.1038/nature12373")
+  assert.equal(c.normalizeDoiInput("  https://doi.org/10.1038/nature12373  "), "10.1038/nature12373")
+  assert.equal(c.normalizeDoiInput("http://dx.doi.org/10.1145/12345.67890"), "10.1145/12345.67890")
+  assert.equal(c.normalizeDoiInput("DOI: 10.48550/arXiv.2301.00001"), "10.48550/arxiv.2301.00001")
+  assert.equal(c.normalizeDoiInput("not-a-doi"), "")
+  assert.equal(c.normalizeDoiInput("10.12/too-short"), "")
+  assert.equal(c.normalizeDoiInput("10.1038/has space"), "")
+  assert.equal(c.normalizeDoiInput("10.1038/" + "a".repeat(300)), "")
+
+  // Language tag shown only when not en
+  assert.equal(c.showLanguageTag("en"), "")
+  assert.equal(c.showLanguageTag("EN"), "")
+  assert.equal(c.showLanguageTag(""), "")
+  assert.equal(c.showLanguageTag("fr"), "fr")
+  assert.equal(c.showLanguageTag("de"), "de")
+
+  // freeCatalogStatus
+  same(c.readFreeCatalogStatus({ ok: true, value: { have: true, rows: 78500, fetchedAt: 1700000000 } }),
+       { ok: true, have: true, rows: 78500, fetchedAt: 1700000000, error: "" })
+  assert.equal(c.readFreeCatalogStatus({ ok: false, error: "boom" }).ok, false)
+
+  // freeCatalogUpdate
+  same(c.readFreeCatalogUpdate({ ok: true, value: { rows: 78500, fetchedAt: 1700000100 } }),
+       { ok: true, rows: 78500, fetchedAt: 1700000100, error: "" })
+  assert.match(c.readFreeCatalogUpdate({ ok: false, error: "timeout" }).error, /did not answer/)
+
+  // freeCatalogSearch
+  const sr = c.readFreeCatalogSearch({
+    ok: true,
+    value: [
+      { id: 1342, title: "Pride and Prejudice", authors: "Austen, Jane, 1775-1817", language: "en", issued: "1998-06-01" },
+      { id: 0, title: "Bad id" },
+      { id: 17489, title: "Les Misérables", authors: "Hugo, Victor", language: "fr", issued: "2006-01-01" },
+    ],
+  })
+  assert.equal(sr.ok, true)
+  assert.equal(sr.rows.length, 2)
+  assert.equal(sr.rows[0].id, 1342)
+  assert.equal(sr.rows[1].language, "fr")
+
+  // openAccessByDoi
+  const dr = c.readOpenAccessDoi({
+    ok: true,
+    value: {
+      doi: "10.1038/nature12373",
+      title: "A Paper",
+      authors: "Alice Smith, Bob Jones",
+      year: 2023,
+      isOa: true,
+      pdfUrls: ["https://example.org/a.pdf", "http://insecure.org/b.pdf", "https://example.org/a.pdf"],
+      landingUrl: "https://doi.org/10.1038/nature12373",
+    },
+  })
+  assert.equal(dr.ok, true)
+  same(dr.paper.pdfUrls, ["https://example.org/a.pdf"])
+  assert.equal(dr.paper.landingUrl, "https://doi.org/10.1038/nature12373")
+  assert.equal(dr.paper.year, 2023)
+
+  // readFreeBookFile: supports both size and bytes, and error landingUrl
+  const sha = "6814f64427f035faaf789ebe6e7754cd6d06f9b61cf250c4649b1d53036ae58a"
+  const fb = c.readFreeBookFile({
+    ok: true,
+    value: {
+      path: "/x/stage-1/Pride and Prejudice - pg1342.epub",
+      bytes: 123456,
+      sha256: sha,
+      filename: "Pride and Prejudice - pg1342.epub",
+      contentType: "application/epub+zip",
+      source: "Project Gutenberg",
+    },
+  })
+  assert.equal(fb.ok, true)
+  assert.equal(fb.size, 123456)
+  assert.equal(fb.source, "Project Gutenberg")
+
+  const notPdf = c.readFreeBookFile({
+    ok: false,
+    value: { landingUrl: "https://journal.example.org/article/123" },
+    error: "This link gives a web page, not a PDF.",
+  })
+  assert.equal(notPdf.ok, false)
+  assert.equal(notPdf.error, "This link gives a web page, not a PDF.")
+  assert.equal(notPdf.landingUrl, "https://journal.example.org/article/123")
+
+  assert.equal(c.readFreeBookFile({ ok: true, value: { path: "/a/../b.epub", bytes: 10, sha256: sha } }).ok, false)
+  assert.equal(c.readFreeBookFile({ ok: true, value: { path: "/x/a.epub", bytes: c.FREE_BOOK_BYTES_MAX + 1, sha256: sha } }).ok, false)
+})

@@ -6,6 +6,7 @@
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -338,6 +339,23 @@ static void testAttrParserTerminates()
     QHash<QString, int> ids;
     const QVector<ParallelShelfEpubBlock> blocks = parallelShelfParseXhtmlBlocks(html, &ids);
     check(blocks.size() == 1 && blocks[0].text == QLatin1String("Hello"), "xhtml with stray '/' in a tag still parses");
+    alarm(0);
+}
+
+// A long run of '&' with no ';' used to make the entity decoder quadratic
+// (400 KiB took ~30 s; a 16 MB chapter, hours), hanging the core on Open.
+static void testEntityDecoderLinear()
+{
+    alarm(20);
+    QElapsedTimer t;
+    t.start();
+    const QByteArray html = "<html><body><p>" + QByteArray(2 * 1024 * 1024, '&') + "</p></body></html>";
+    QHash<QString, int> ids;
+    const QVector<ParallelShelfEpubBlock> blocks = parallelShelfParseXhtmlBlocks(html, &ids);
+    check(blocks.size() == 1, "2 MB of '&' parses into one block");
+    check(t.elapsed() < 5000, "2 MB of '&' parses in under 5 s");
+    check(parallelShelfDecodeHtmlEntities(QStringLiteral("a &amp; b &mdash;c &bogus; &&lt;")) == QStringLiteral("a & b ") + QChar(0x2014) + QStringLiteral("c &bogus; &<"),
+          "entities still decode next to stray '&'");
     alarm(0);
 }
 
@@ -1013,6 +1031,7 @@ int main(int argc, char **argv)
     testZipLimits();
     testXhtmlBlocks();
     testAttrParserTerminates();
+    testEntityDecoderLinear();
     testSyntheticEpub2And3();
     testEpubFolderShare();
     testPdfTextPostProcessing();

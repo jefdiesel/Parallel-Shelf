@@ -275,9 +275,6 @@ Item {
             })
             if (res.ok && res.source)
                 SandboxImg.registerSandboxImage(reg, key, res.source)
-            if (res.ok && dataUrl && n === 0 && w === 640
-                    && library && typeof library.persistCoverRaster === "function")
-                library.persistCoverRaster(cid, dataUrl)
             deliver(res)
         })
     }
@@ -308,8 +305,6 @@ Item {
             if (inlineRes.ok && inlineRes.source) {
                 SandboxImg.registerSandboxImage(reg, inlineKey, inlineRes.source)
                 root.retainSandboxImageUrl(inlineRes.source)
-                if (library && typeof library.persistCoverRaster === "function" && work && work.cid)
-                    library.persistCoverRaster(work.cid, dataUrl)
                 if (typeof onDone === "function")
                     onDone({ ok: true, source: inlineRes.source, code: "ok", reason: "" })
                 return
@@ -387,9 +382,6 @@ Item {
                 })
                 if (res.ok && res.source)
                     SandboxImg.registerSandboxImage(reg, key, res.source)
-                if (res.ok && dataUrl && library && typeof library.persistCoverRaster === "function"
-                        && work && work.cid)
-                    library.persistCoverRaster(work.cid, dataUrl)
                 deliver(res)
             })
         })
@@ -467,8 +459,6 @@ Item {
             })
             if (res.ok && res.source)
                 SandboxImg.registerSandboxImage(reg, key, res.source)
-            if (res.ok && dataUrl && library && typeof library.persistCoverRaster === "function")
-                library.persistCoverRaster(cid, dataUrl)
             deliver(res)
         })
     }

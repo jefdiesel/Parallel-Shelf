@@ -176,14 +176,12 @@ Item {
     property int announceMinMs: 8000
     property int lastAnnounceAt: 0
     property int applyMinMs: 500
-    property int applyCardMax: 1
     property int lastApplyAt: 0
     property var pendingApply: null
-    property bool shelfRevealBusy: false
     property int coverInFlight: 0
     readonly property int coverInFlightMax: 2
     property var pendingCoverReady: []
-    property int historyApplyMax: 1
+    property int historyApplyMax: 6
     // cid → { url, cover, coverPng }. Survives a works= remount so a
     // loaded dest/catalog cover is not dropped when Stop sharing one book.
     property var coverMem: ({})
@@ -265,7 +263,6 @@ Item {
     property var sharePullFinish: null
     property var byCid: ({})
     property var destById: ({})
-    property var coverById: ({})
     property var destClaim: ({})
     property int downloadedRev: 0
     readonly property string shelfEpoch: "0.3.0"
@@ -324,8 +321,6 @@ Item {
         property string kept: ""
         // Dest files under module_data (Your Shelf and Parallel). Survives quit.
         property string dests: ""
-        // Dest and catalog cover rasters (book CID → PNG/JPEG path). Survives quit.
-        property string covers: ""
         // Test runs set this to a /parallel-shelf-test/... topic (Catalog.topicFor).
         property string topicOverride: ""
     }
@@ -1440,7 +1435,7 @@ Item {
     readonly property alias savedShelf: saved.shelf
 
     function persistShelf() {
-        if (freezePersist || shelfRevealBusy) return
+        if (freezePersist) return
         pinSettingsToDataFolder()
         if (!isSettingsTestOrg() && !settingsIniPath(destRoot()))
             return
@@ -1845,7 +1840,6 @@ Item {
             }
             persistUniqueKept()
             restoreDests()
-            restoreCovers()
             if (publisher && publisher.seed)
                 claimOwnedFromShelf()
             return
@@ -1854,13 +1848,12 @@ Item {
         var combined = keptList.length
             ? Catalog.filterWithdrawn(Catalog.merge(listed, keptList), saved.withdrawn)
             : listed
-        restoreDests()
-        restoreCovers()
         if (combined.length) {
-            shelfRevealBusy = true
-            queuePendingApply(combined, "", 0)
+            works = stampLocals(Catalog.uniqueCards(combined))
             persistUniqueKept()
+            persistShelf()
         }
+        restoreDests()
         if (publisher && publisher.seed)
             claimOwnedFromShelf()
     }
@@ -2854,7 +2847,7 @@ Item {
         }
         if (i < messages.length) {
             var rest = i
-            afterMs(Math.max(400, applyMinMs), function () { lib.applyHistoryMessages(messages, rest) })
+            afterMs(80, function () { lib.applyHistoryMessages(messages, rest) })
         }
     }
 
@@ -3305,40 +3298,24 @@ Item {
                     newcomers[i].addedAt = at
             }
         }
-        var maxN = Math.max(1, Number(applyCardMax) || 1)
-        var take = newcomers.slice(0, maxN)
-        var rest = newcomers.slice(maxN)
         var before = works.length
-        // One card at a time. Do not merge the whole saved shelf back in
-        // (that dumped Your Shelf on the first Parallel add).
         works = stampLocals(Catalog.uniqueCards(Catalog.filterWithdrawn(
-            Catalog.merge(works, take), saved.withdrawn)))
+            Catalog.merge(works, newcomers), saved.withdrawn)))
         persistUniqueKept()
-        for (i = 0; i < take.length; i++)
-            claimDestFromDisk(take[i])
+        restoreDests()
         var names = []
-        for (i = 0; i < take.length; i++) {
-            if (take[i] && take[i].title)
-                names.push(take[i].title)
+        for (i = 0; i < newcomers.length; i++) {
+            if (newcomers[i] && newcomers[i].title)
+                names.push(newcomers[i].title)
         }
         log("catalog " + (cid || "") + " listed=" + listed.length
             + " shelf=" + works.length + " added=" + (works.length - before)
             + (names.length ? (" titles=" + names.join(", ")) : ""))
-        if (!firstNonEmptyLogged && take.length) {
+        if (!firstNonEmptyLogged && newcomers.length) {
             firstNonEmptyLogged = true
             stampLog("Heard a list of books from others"
                 + (names.length ? (": " + names.slice(0, 8).join(", ")) : "")
                 + ".")
-        }
-        if (rest.length) {
-            pendingApply = { listed: rest, cid: cid, deliveredAt: deliveredAt }
-            applySoon.interval = Math.max(280, applyMinMs)
-            applySoon.start()
-            return
-        }
-        if (shelfRevealBusy) {
-            shelfRevealBusy = false
-            persistShelf()
         }
     }
 
@@ -3505,7 +3482,6 @@ Item {
             hiddenCards: saved.hiddenCards,
             kept: saved.kept,
             dests: saved.dests,
-            covers: saved.covers,
             topicOverride: saved.topicOverride
         }
         if (files && typeof files.ensureDir === "function") {
@@ -3525,7 +3501,6 @@ Item {
         saved.hiddenCards = snap.hiddenCards
         saved.kept = snap.kept
         saved.dests = snap.dests
-        saved.covers = snap.covers
         saved.topicOverride = snap.topicOverride
         try { saved.sync() } catch (e4) {}
     }
@@ -3563,184 +3538,6 @@ Item {
             return
         files.ensureDir(path, function () {
             files.writeAll(path, doc, function () {})
-        })
-    }
-
-    function coversFilePath() {
-        var dir = destFolder()
-        if (!dir) return ""
-        var path = dir + "/parallel-shelf-covers.json"
-        if (isForbiddenWritePath(path)) return ""
-        return path
-    }
-
-    function cardCoverPath(cid) {
-        var key = Catalog.holdName(cid)
-        var dir = destFolder()
-        if (!key || !dir) return ""
-        var path = dir + "/parallel-shelf-card-" + key + ".png"
-        if (isForbiddenWritePath(path)) return ""
-        return path
-    }
-
-    function persistCoverMap() {
-        var doc = Catalog.destsDocument(coverById)
-        saved.covers = doc
-        var path = coversFilePath()
-        if (!path || !files || typeof files.writeAll !== "function")
-            return
-        files.ensureDir(path, function () {
-            files.writeAll(path, doc, function () {})
-        })
-    }
-
-    function rememberCoverFile(cid, path) {
-        cid = Catalog.cleanText(cid, 200)
-        path = Catalog.pathOf(path)
-        if (!cid || !path || path.charAt(0) !== "/" || Catalog.isGlobalTmp(path)
-                || isForbiddenWritePath(path))
-            return
-        var next = {}
-        var k
-        for (k in coverById) next[k] = coverById[k]
-        next[cid] = path
-        coverById = next
-        persistCoverMap()
-    }
-
-    function persistCoverRaster(cid, dataUrl) {
-        cid = Catalog.cleanText(cid, 200)
-        var bytes = Catalog.rasterFromDataUrl(dataUrl)
-        if (!cid || !bytes || bytes.length < 24)
-            return
-        var path = cardCoverPath(cid)
-        if (!path || !files)
-            return
-        var raw = String(dataUrl || "")
-        var pngHead = "data:image/png;base64,"
-        var jpgHead = "data:image/jpeg;base64,"
-        var b64 = ""
-        if (raw.indexOf(pngHead) === 0)
-            b64 = raw.substring(pngHead.length)
-        else if (raw.indexOf(jpgHead) === 0)
-            b64 = raw.substring(jpgHead.length)
-        else
-            b64 = Catalog.b64encode(bytes)
-        function wrote(ok) {
-            if (ok)
-                rememberCoverFile(cid, path)
-        }
-        function save() {
-            if (typeof files.writeBase64All === "function" && b64)
-                files.writeBase64All(path, b64, wrote)
-            else if (typeof files.writeAll === "function")
-                files.writeAll(path, bytes, wrote)
-        }
-        if (typeof files.ensureDir === "function") {
-            files.ensureDir(path, function () { save() })
-            return
-        }
-        save()
-    }
-
-    function coverFileReady(cid) {
-        cid = Catalog.cleanText(cid, 200)
-        var path = (cid && coverById[cid]) ? coverById[cid] : cardCoverPath(cid)
-        if (!path || path.charAt(0) !== "/")
-            return false
-        if (!files || typeof files.fileSize !== "function")
-            return !!(cid && coverById[cid])
-        var n = Number(files.fileSize(path)) || 0
-        return n >= 24
-    }
-
-    function persistedCoverPath(cid) {
-        cid = Catalog.cleanText(cid, 200)
-        if (cid && coverById[cid])
-            return coverById[cid]
-        var path = cardCoverPath(cid)
-        return coverFileReady(cid) ? path : ""
-    }
-
-    function loadPersistedCover(cid, done) {
-        if (typeof done !== "function")
-            done = function () {}
-        cid = Catalog.cleanText(cid, 200)
-        var path = persistedCoverPath(cid)
-        if (!cid || !path || !files || typeof files.readAll !== "function") {
-            done({ ok: false, source: "" })
-            return
-        }
-        files.readAll(path, 0, function () {}, function (bytes) {
-            var dataUrl = ""
-            if (Catalog.isPng(bytes))
-                dataUrl = "data:image/png;base64," + Catalog.b64encode(bytes)
-            else if (Catalog.isJpeg(bytes))
-                dataUrl = "data:image/jpeg;base64," + Catalog.b64encode(bytes)
-            if (!dataUrl) {
-                done({ ok: false, source: "" })
-                return
-            }
-            var url = ""
-            if (typeof lib.sandboxSourceFor === "function") {
-                try { url = String(lib.sandboxSourceFor(dataUrl) || "") } catch (e) { url = "" }
-            }
-            if (!url || url.indexOf("image://sandbox-media/") !== 0) {
-                done({ ok: false, source: "" })
-                return
-            }
-            rememberLoadedCover(cid, url, null)
-            rememberCoverFile(cid, path)
-            done({ ok: true, source: url })
-        })
-    }
-
-    function bindCatalogCoverFile(coverCid, path) {
-        coverCid = Catalog.cleanText(coverCid, 200)
-        path = Catalog.pathOf(path)
-        if (!coverCid || !path)
-            return
-        var list = works || []
-        var i
-        for (i = 0; i < list.length; i++) {
-            var w = list[i]
-            if (Catalog.cleanText(w && w.cover, 200) === coverCid
-                    && Catalog.cleanText(w && w.cid, 200))
-                rememberCoverFile(w.cid, path)
-        }
-    }
-
-    function applyCoverMap(map) {
-        if (!map || typeof map !== "object")
-            return
-        var next = {}
-        var k
-        for (k in coverById) next[k] = coverById[k]
-        for (k in map) {
-            var p = Catalog.pathOf(map[k])
-            if (!p || p.charAt(0) !== "/" || Catalog.isGlobalTmp(p)
-                    || isForbiddenWritePath(p))
-                continue
-            if (!next[k])
-                next[k] = p
-        }
-        coverById = next
-    }
-
-    function restoreCovers() {
-        applyCoverMap(Catalog.readDests(saved.covers))
-        if (!files || typeof files.readAll !== "function") {
-            persistCoverMap()
-            return
-        }
-        var path = coversFilePath()
-        if (!path || isForbiddenWritePath(path)) {
-            persistCoverMap()
-            return
-        }
-        files.readAll(path, 200000, function () {}, function (bytes) {
-            applyCoverMap(Catalog.readDests(bytes))
-            persistCoverMap()
         })
     }
 
@@ -7108,7 +6905,6 @@ Item {
             if (path) {
                 stampLog("Cover arrived for " + bookPhraseForCid(coverCid) + ".")
                 clearCoverRetry(coverCid)
-                bindCatalogCoverFile(coverCid, path)
                 noteCoverReady(coverCid)
             } else {
                 stampLog("Could not fetch a cover for " + bookPhraseForCid(coverCid) + ".")

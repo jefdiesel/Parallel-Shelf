@@ -368,7 +368,6 @@ Item {
                             property bool coverDestroyed: false
                             property bool coverWait: false
                             property bool triedCatalogCover: false
-                            property string persistTriedCid: ""
                             property int coverTries: 0
                             property int maxCoverTries: 250  // 120 ms a try = 30 s
                             source: coverSrc
@@ -408,10 +407,16 @@ Item {
                             }
                             function armCover() {
                                 var scid = card.modelData ? Catalog.cleanText(card.modelData.cid, 200) : ""
-                                // Once a cover is showing or loading, leave it.
-                                if (scid && coverArt.armedCid === scid && coverArt.coverSandboxUrl
-                                        && (coverArt.status === Image.Ready
-                                            || coverArt.status === Image.Loading)) {
+                                // 0.3.6 path: leave a cover that is already showing.
+                                if (scid && coverArt.armedCid === scid
+                                        && coverArt.status === Image.Ready
+                                        && coverArt.coverSandboxUrl) {
+                                    coverWait = false
+                                    return
+                                }
+                                if (scid && coverArt.armedCid === scid
+                                        && coverArt.status === Image.Loading
+                                        && coverArt.coverSandboxUrl) {
                                     coverWait = false
                                     return
                                 }
@@ -419,41 +424,12 @@ Item {
                                         && typeof bay.library.loadedCoverUrl === "function")
                                     ? bay.library.loadedCoverUrl(scid) : ""
                                 if (keptUrl && coverArt.status !== Image.Error) {
-                                    if (coverArt.coverSrc === keptUrl
-                                            && (coverArt.status === Image.Ready
-                                                || coverArt.status === Image.Loading)) {
-                                        coverWait = false
-                                        return
-                                    }
                                     coverRetry.stop()
                                     coverWait = false
                                     coverArt.armedCid = scid
                                     coverArt.coverSandboxUrl = keptUrl
-                                    coverArt.coverSrc = keptUrl
-                                    return
-                                }
-                                if (scid && coverArt.persistTriedCid !== scid
-                                        && bay.library
-                                        && typeof bay.library.coverFileReady === "function"
-                                        && bay.library.coverFileReady(scid)
-                                        && typeof bay.library.loadPersistedCover === "function") {
-                                    coverArt.persistTriedCid = scid
-                                    coverRetry.stop()
-                                    coverWait = true
-                                    var persistGen = ++coverArt.coverGen
-                                    bay.library.loadPersistedCover(scid, function (res) {
-                                        if (coverArt.coverDestroyed || persistGen !== coverArt.coverGen)
-                                            return
-                                        coverWait = false
-                                        var got = (res && res.ok && res.source) ? String(res.source) : ""
-                                        if (got) {
-                                            coverArt.armedCid = scid
-                                            coverArt.coverSandboxUrl = got
-                                            coverArt.coverSrc = got
-                                            return
-                                        }
-                                        coverArt.armCover()
-                                    })
+                                    if (coverArt.coverSrc !== keptUrl)
+                                        coverArt.coverSrc = keptUrl
                                     return
                                 }
                                 coverRetry.stop()
@@ -498,76 +474,40 @@ Item {
                                         coverArt.releaseCoverSandbox()
                                     }
                                     function useCatalogCover() {
-                                        // Pictures from the shared catalog/announce.
-                                        // Cover CID / inline JPEG can land after dest
-                                        // raster started; also reuse coverMem fields.
                                         var work = card.modelData
-                                        var cat = work ? Catalog.cleanText(work.cover, 200) : ""
-                                        var png = work ? Catalog.cleanInlineCover(work.coverPng) : ""
-                                        var mem = (scid && bay.library && bay.library.coverMem)
-                                            ? bay.library.coverMem[scid] : null
-                                        if (!cat && mem)
-                                            cat = Catalog.cleanText(mem.cover, 200)
-                                        if (!png && mem)
-                                            png = Catalog.cleanInlineCover(mem.coverPng)
-                                        if (!(cat || png) || !bay.app
+                                        if (!work || !bay.app
                                                 || typeof bay.app.requestCatalogCover !== "function")
                                             return false
-                                        if (!work)
-                                            work = { cid: scid }
-                                        if (cat && !Catalog.cleanText(work.cover, 200))
-                                            work.cover = cat
-                                        if (png && !Catalog.cleanInlineCover(work.coverPng))
-                                            work.coverPng = png
+                                        var cat = Catalog.cleanText(work.cover, 200)
+                                        var png = Catalog.cleanInlineCover(work.coverPng)
+                                        if (!(cat || png))
+                                            return false
                                         coverWait = true
                                         bay.app.requestCatalogCover(work, onCoverDone)
                                         return true
                                     }
-                                    coverArt.triedCatalogCover = false
-                                    // Dest raster first when this install has a dest
-                                    // (Your Shelf / Keep). Parallel cards usually have
-                                    // no dest — use catalog/JPEG immediately, do not
-                                    // occupy the dest-raster slot. Dest fail → catalog.
                                     function destCoverLikely() {
                                         var lib = bay.library
                                         var work = card.modelData
                                         if (!lib || !work) return false
-                                        // Dest raster only when a dest file is actually
-                                        // there. Parallel cards have catalog/JPEG covers
-                                        // and no dest — do not occupy the dest slot.
                                         if (typeof lib.destLooksReady === "function")
                                             return !!lib.destLooksReady(work)
-                                        var cid = scid
-                                        return !!(lib.destById && cid && lib.destById[cid])
+                                        return !!(lib.destById && scid && lib.destById[scid])
                                     }
-                                    function beginDestCover(kind) {
-                                        var lib = bay.library
-                                        var inflight = lib ? (Number(lib.coverInFlight) || 0) : 0
-                                        var maxN = lib && lib.coverInFlightMax ? lib.coverInFlightMax : 2
-                                        if (inflight >= maxN)
-                                            return false
-                                        if (lib)
-                                            lib.coverInFlight = inflight + 1
-                                        coverWait = true
-                                        var wrapped = function (res) {
-                                            if (bay.library && Number(bay.library.coverInFlight) > 0)
-                                                bay.library.coverInFlight = Number(bay.library.coverInFlight) - 1
-                                            onCoverDone(res)
-                                        }
-                                        if (kind === "pdf")
-                                            bay.app.requestSandboxPage(scid, 0, 640, wrapped)
-                                        else
-                                            bay.app.requestSandboxEpubCover(scid, wrapped)
-                                        return true
-                                    }
+                                    coverArt.triedCatalogCover = false
+                                    // Dest raster only when a dest file is here
+                                    // (Your Shelf). Parallel has no dest — catalog
+                                    // JPEG/CID, dest fail still falls through.
                                     if (destCoverLikely()) {
                                         if (isPdf && bay.app && typeof bay.app.requestSandboxPage === "function") {
-                                            if (beginDestCover("pdf"))
-                                                return
+                                            coverWait = true
+                                            bay.app.requestSandboxPage(scid, 0, 640, onCoverDone)
+                                            return
                                         }
                                         if (isEpub && bay.app && typeof bay.app.requestSandboxEpubCover === "function") {
-                                            if (beginDestCover("epub"))
-                                                return
+                                            coverWait = true
+                                            bay.app.requestSandboxEpubCover(scid, onCoverDone)
+                                            return
                                         }
                                     }
                                     if (useCatalogCover())
@@ -633,7 +573,7 @@ Item {
                         Timer {
                             id: coverLater
                             objectName: "coverLaterTimer"
-                            interval: 1600 + (card.index % 6) * 220
+                            interval: 20000
                             repeat: true
                             running: !!(card.modelData && card.modelData.cid)
                                      && coverArt.useSandboxImages

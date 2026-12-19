@@ -2195,47 +2195,40 @@ test("warming claim signatures one at a time leaves only the list signature for 
   same(s.unsignedClaimTexts(null, memoWorks, {}, []), [])
 })
 
-function applyCidOps(have, ops) {
-  const rows = have.slice()
-  for (const o of ops) {
-    if (o.op === "remove") rows.splice(o.at, 1)
-    else if (o.op === "append") rows.push(o.cid)
-    else if (o.op === "insert") rows.splice(o.at, 0, o.cid)
-    else if (o.op === "move") {
-      const item = rows.splice(o.from, 1)[0]
-      rows.splice(o.to, 0, item)
-    }
-  }
-  return rows
-}
-
 test("freezeCidOrder appends an older catalog card at the end", () => {
   same(c.freezeCidOrder(["new"], ["old", "new"]), ["new", "old"])
 })
 
-test("cidModelOps appends a new CID; it does not insert in front", () => {
-  const have = ["b", "c"]
-  const want = ["a", "b", "c"]
-  const ops = c.cidModelOps(have, want)
-  assert.equal(ops.filter((o) => o.op === "remove" || o.op === "insert" || o.op === "move").length, 0)
-  same(ops, [{ op: "append", cid: "a" }])
-  same(applyCidOps(have, ops), ["b", "c", "a"])
+test("freezeCidOrder never moves placed cards when add-time order changes", () => {
+  same(c.freezeCidOrder(["a", "b", "c"], ["c", "a", "b"]), ["a", "b", "c"])
+  same(c.freezeCidOrder(["a", "b", "c"], ["a", "c"]), ["a", "c"])
 })
 
-test("cidModelOps does not move cards when add-time order changes", () => {
-  const have = ["a", "b", "c"]
-  const want = ["c", "a", "b"]
-  const ops = c.cidModelOps(have, want)
-  same(ops, [])
-  same(c.freezeCidOrder(have, want), have)
+test("revealBatch waits for 3 ready covers, in slot order", () => {
+  const order = ["a", "b", "c", "d", "e"]
+  same(c.revealBatch(order, {}, { a: true, c: true }, {}, 3, false), [])
+  same(c.revealBatch(order, {}, { a: true, c: true, e: true, d: true }, {}, 3, false), ["a", "c", "d"])
 })
 
-test("cidModelOps only removes a CID that left the shelf", () => {
-  const have = ["a", "b", "c"]
-  const want = ["a", "c"]
-  const ops = c.cidModelOps(have, want)
-  same(ops, [{ op: "remove", at: 1 }])
-  same(applyCidOps(have, ops), ["a", "c"])
+test("revealBatch never hands back already shown or failed cards", () => {
+  const order = ["a", "b", "c", "d"]
+  same(c.revealBatch(order, { a: true }, { a: true, b: true, c: true, d: true }, {}, 3, false), ["b", "c", "d"])
+  same(c.revealBatch(order, {}, { a: true, b: true, d: true }, { c: true }, 3, false), ["a", "b", "d"])
+})
+
+test("revealBatch shows a short tail when nothing else is left, or when forced", () => {
+  const order = ["a", "b", "c", "d"]
+  same(c.revealBatch(order, { a: true, b: true }, { c: true, d: true }, {}, 3, false), ["c", "d"])
+  same(c.revealBatch(order, {}, { b: true }, {}, 3, false), [])
+  same(c.revealBatch(order, {}, { b: true }, {}, 3, true), ["b"])
+  same(c.revealBatch(order, {}, {}, {}, 3, true), [])
+})
+
+test("warmCids preloads the next unrevealed covers and holds revealed ones until their card is ready", () => {
+  const order = ["a", "b", "c", "d", "e"]
+  same(c.warmCids(order, {}, {}, {}, 2), ["a", "b"])
+  same(c.warmCids(order, { a: true }, {}, {}, 2), ["a", "b", "c"])
+  same(c.warmCids(order, { a: true }, { a: true }, { b: true }, 2), ["c", "d"])
 })
 
 test("freezeWorkList keeps first-append order and appends newcomers", () => {

@@ -1380,34 +1380,53 @@ function freezeWorkList(prev, next) {
     return out
 }
 
-function cidModelOps(have, want) {
-    have = (have || []).map(function (c) { return String(c || "") }).filter(function (c) { return !!c })
-    var frozen = freezeCidOrder(have, want)
-    var frozenSet = {}
-    var haveSet = {}
-    var ops = []
-    var rows = have.slice()
+// Shelf reveal. A card is built only once its cover has already loaded
+// off the grid, and cards arrive a few at a time so the shelf fills from
+// top to bottom. Returns the next CIDs to append, or [] to wait.
+// Waits for a full batch unless every remaining candidate is ready or
+// `force` is set (a batch has been waiting too long).
+function revealBatch(order, revealed, ready, skip, max, force) {
+    revealed = revealed || {}
+    ready = ready || {}
+    skip = skip || {}
+    max = Math.max(1, Number(max) || 3)
+    var batch = []
+    var remaining = 0
     var i
-    var cid
-    for (i = 0; i < frozen.length; i++)
-        frozenSet[frozen[i]] = true
-    for (i = rows.length - 1; i >= 0; i--) {
-        if (!frozenSet[rows[i]]) {
-            ops.push({ op: "remove", at: i })
-            rows.splice(i, 1)
-        }
+    for (i = 0; i < (order || []).length; i++) {
+        var cid = String(order[i] || "")
+        if (!cid || revealed[cid] || skip[cid]) continue
+        remaining++
+        if (ready[cid] && batch.length < max) batch.push(cid)
     }
-    for (i = 0; i < rows.length; i++)
-        haveSet[rows[i]] = true
-    for (i = 0; i < frozen.length; i++) {
-        cid = frozen[i]
-        if (!haveSet[cid]) {
-            ops.push({ op: "append", cid: cid })
-            rows.push(cid)
-            haveSet[cid] = true
+    if (!batch.length) return []
+    if (batch.length >= max || batch.length === remaining || force) return batch
+    return []
+}
+
+// CIDs whose cover should be loading off the grid: the next `ahead`
+// unrevealed ones in slot order, plus revealed cards whose own picture
+// has not arrived yet (their preload keeps the cached URL alive).
+function warmCids(order, revealed, cardReady, skip, ahead) {
+    revealed = revealed || {}
+    cardReady = cardReady || {}
+    skip = skip || {}
+    ahead = Math.max(1, Number(ahead) || 9)
+    var out = []
+    var queued = 0
+    var i
+    for (i = 0; i < (order || []).length; i++) {
+        var cid = String(order[i] || "")
+        if (!cid) continue
+        if (revealed[cid]) {
+            if (!cardReady[cid]) out.push(cid)
+            continue
         }
+        if (skip[cid] || queued >= ahead) continue
+        out.push(cid)
+        queued++
     }
-    return ops
+    return out
 }
 
 // A local Share's uploadFinalize CID is what Storage actually holds.

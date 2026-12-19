@@ -31,6 +31,11 @@ Item {
     property var shownMine: []
     property var coverShown: ({})
     property var shownOthers: []
+    // Shelf reveal pacing (both bookcases): wait, then a few ready covers
+    // at a time. Test harnesses may set these lower before the shelf loads.
+    property int shelfRevealDelayMs: 5000
+    property int shelfRevealEveryMs: 3000
+    property int shelfRevealBatch: 3
     property string notice: ""
 
     property bool adding: false
@@ -1900,6 +1905,9 @@ Item {
             app: root
             library: root.library
             works: root.shownMine
+            revealDelayMs: root.shelfRevealDelayMs
+            revealEveryMs: root.shelfRevealEveryMs
+            revealBatch: root.shelfRevealBatch
             heading: "Your Shelf"
             emptyLine: root.mineEmptyLine()
             // Your Shelf is local: only Storage being down is a reason to
@@ -1924,6 +1932,9 @@ Item {
             app: root
             library: root.library
             works: root.shownOthers
+            revealDelayMs: root.shelfRevealDelayMs
+            revealEveryMs: root.shelfRevealEveryMs
+            revealBatch: root.shelfRevealBatch
             heading: "Parallel Shelf"
             emptyLine: root.othersEmptyLine()
             syncing: root.othersSyncing()

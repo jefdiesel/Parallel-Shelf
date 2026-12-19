@@ -54,7 +54,7 @@ Rectangle {
             color: panel.pal.ink
             font.pixelSize: 13
             text: "Stop sharing “" + (panel.work ? (panel.work.title || "") : "")
-                  + "”? It leaves your shelf and this computer stops serving the file. People who already downloaded it keep their copy, and apps that already listed it may still show it."
+                  + "”? It leaves your shelf. This computer stops serving the file and sends a signed retract so other Parallel Shelf 0.3.7 apps hide the listing. People who already downloaded it or pressed Keep keep their copy. Copies already in Storage are not deleted, and older apps that do not verify retracts may still show it."
                   + ((panel.work && panel.work.chain)
                      ? " The copy on LEZ is permanent and cannot be removed; this only stops your computer serving it."
                      : "")

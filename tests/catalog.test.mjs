@@ -7,10 +7,17 @@ import { readFileSync } from "node:fs"
 import vm from "node:vm"
 
 // catalog.js is a QML script, not a module, so load it into a sandbox and
-// read its functions back out.
-const source = readFileSync(new URL("../src/qml/catalog.js", import.meta.url), "utf8")
-const sandbox = {}
-vm.runInNewContext(source, sandbox)
+// read its functions back out. Strip QML `.import` and load sign.js first.
+const signSource = readFileSync(new URL("../src/qml/sign.js", import.meta.url), "utf8")
+    .replace(/^\.pragma library\n/m, "")
+const catalogText = readFileSync(new URL("../src/qml/catalog.js", import.meta.url), "utf8")
+const source = catalogText.replace(/^\.import[^\n]*\n/gm, "")
+function loadCatalog(withSign) {
+  const sandbox = {}
+  vm.runInNewContext((withSign ? signSource + "\n" : "") + source, sandbox)
+  return sandbox
+}
+const sandbox = loadCatalog(true)
 const c = sandbox
 
 // Objects made inside the sandbox have a different prototype, so compare
@@ -1790,3 +1797,89 @@ test("fetchLezToDir replies: a verified file on disk, or a plain error", () => {
   assert.equal(c.readLezFile({ ok: true, value: { path: "/x/a.pdf", sha256: "not-hex", size: 1 } }).ok, false)
   assert.equal(c.readLezFile({ ok: true, value: { path: "/x/a.pdf", sha256: sha, size: 0 } }).ok, false)
 })
+
+function oldReadAnnouncement(body) {
+  const obj = JSON.parse(body)
+  if (!obj || obj.kind !== "shelf" || typeof obj.cid !== "string") return null
+  const listed = Array.isArray(obj.works) ? c.merge(obj.works, null, false) : []
+  if (!obj.cid && !listed.length) return null
+  return { cid: obj.cid, works: listed }
+}
+
+test("identity lives under module_data parallel-shelf, never plugins", () => {
+  const app = "/Users/ana/Library/Application Support/LogosBasecamp/module_data/parallel_shelf_core"
+  assert.equal(c.identityFilePath(app),
+    app + "/parallel-shelf/publisher.json")
+  assert.equal(c.signStateFilePath(app),
+    app + "/parallel-shelf/catalog-sign.json")
+  assert.equal(c.identityFilePath("/tmp"), "")
+  const plugin = "/Users/ana/Library/Application Support/LogosBasecamp/plugins/parallel_shelf"
+  assert.equal(c.identityFilePath(plugin), "")
+  assert.equal(c.IDENTITY_FILE, "publisher.json")
+})
+
+test("signed announce and retract: verify, forge ignored, 0.3.6 still parses", () => {
+  const ident = c.identityFromSeed(c.cryptoMakeSeed("ana-seed-1"))
+  assert.ok(ident && ident.pub && ident.seed)
+  const owned = c.ownPublished(ident, river.cid, 1)
+  assert.equal(c.identityOwns(owned, river.cid), true)
+  const msg = c.catalogPointer("zDvSignedCat", [river, tide], { ownCids: { [river.cid]: true } }, {
+    identity: owned,
+    ownedCids: { [river.cid]: true },
+    retracts: [],
+  })
+  assert.match(msg, /^[\x00-\x7e]*$/)
+  assert.ok(msg.length <= c.DELIVERY_BYTES_MAX)
+  const old = oldReadAnnouncement(msg)
+  assert.equal(old.cid, "zDvSignedCat")
+  assert.equal(old.works.length, 2)
+  assert.equal(old.retracts, undefined)
+
+  const ann = c.readAnnouncement(msg)
+  assert.equal(ann.cid, "zDvSignedCat")
+  assert.equal(ann.pub, owned.pub)
+  assert.ok(ann.authored.length >= 1)
+  const pubs = c.verifiedPublishers(ann)
+  assert.equal(pubs[river.cid], owned.pub)
+  assert.equal(pubs[tide.cid], undefined)
+
+  const retract = c.retractEvent(owned, river.cid, 2, 1000)
+  assert.equal(c.verifyRetract(retract), true)
+  assert.equal(c.retractMatchesPublisher(retract, owned.pub), true)
+  const other = c.identityFromSeed(c.cryptoMakeSeed("ben-seed-1"))
+  assert.equal(c.retractMatchesPublisher(retract, other.pub), false)
+
+  const forged = Object.assign({}, retract, { pub: other.pub })
+  assert.equal(c.verifyRetract(forged), false)
+  const unsigned = { kind: "shelf-retract", cid: river.cid, pub: owned.pub, seq: 2, ts: 1000, sig: "" }
+  assert.equal(c.verifyRetract(unsigned), false)
+  assert.equal(oldReadAnnouncement(c.retractDocument(retract)), null)
+
+  let publishers = c.rememberPublisher("{}", river.cid, owned.pub)
+  assert.equal(c.acceptRetract(retract, publishers).ok, true)
+  assert.equal(c.acceptRetract(forged, publishers).ok, false)
+  assert.equal(c.acceptRetract(unsigned, publishers).ok, false)
+
+  const pending = c.acceptRetract(retract, "{}")
+  assert.equal(pending.ok, false)
+  assert.equal(pending.pending, true)
+
+  let retracted = c.addRetracted("[]", retract)
+  const kept = c.filterRetracted([river, tide], retracted, { [river.cid]: true })
+  assert.equal(kept.length, 2)
+  const hidden = c.filterRetracted([river, tide], retracted, {})
+  assert.equal(hidden.length, 1)
+  assert.equal(hidden[0].cid, tide.cid)
+
+  const withRetract = c.catalogPointer("zDvAfterStop", [tide], {}, {
+    identity: owned,
+    retracts: [retract],
+  })
+  const bundled = c.readAnnouncement(withRetract)
+  assert.equal(bundled.retracts.length, 1)
+  assert.equal(bundled.retracts[0].cid, river.cid)
+  const oldBundled = oldReadAnnouncement(withRetract)
+  assert.equal(oldBundled.works.length, 1)
+  assert.equal(oldBundled.works[0].cid, tide.cid)
+})
+

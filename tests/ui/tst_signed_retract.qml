@@ -1,0 +1,222 @@
+import QtQuick 2.15
+import QtTest 1.2
+import QtCore
+import "../../src/qml"
+import "bytes.js" as Bytes
+import "../../src/qml/catalog.js" as Catalog
+
+Item {
+    id: bench
+    width: 960
+    height: 680
+
+    readonly property string dir: "/tmp/parallel-shelf-tests"
+
+    Component { id: networkMaker; FakeNetwork {} }
+    Component { id: installMaker; Install {} }
+    Component { id: memoryMaker; Settings { category: "parallel_shelf_v1" } }
+
+    TestCase {
+        id: check
+        name: "SignedRetract037"
+        when: windowShown
+
+        property var network: null
+        property var memory: null
+
+        function initTestCase() {
+            Qt.application.organization = "parallel-shelf-tests"
+            Qt.application.domain = "parallel-shelf.test"
+            memory = memoryMaker.createObject(bench)
+        }
+
+        function forget() {
+            memory.setValue("catalog", "")
+            memory.setValue("shelf", "")
+            memory.setValue("locals", "")
+            memory.setValue("holds", "")
+            memory.setValue("epoch", "")
+            memory.setValue("downloaded", "")
+            memory.setValue("textFontSize", 17)
+            memory.setValue("readingPositions", "")
+            memory.setValue("overrides", "")
+            memory.setValue("withdrawn", "")
+            memory.setValue("hiddenCards", "")
+            memory.setValue("kept", "")
+            memory.sync()
+        }
+
+        function init() {
+            forget()
+            network = createTemporaryObject(networkMaker, bench)
+        }
+
+        function cleanup() {
+            compare(network.mistakes, [], "calls the real modules would refuse")
+        }
+
+        function install(options) {
+            var made = createTemporaryObject(installMaker, bench, { network: network })
+            var name
+            for (name in options || {}) made.basecamp[name] = options[name]
+            return made
+        }
+
+        function running(person) {
+            var library = person.shelf.library
+            tryVerify(function () {
+                return library.storageState === "running" && library.deliveryState === "running"
+            }, 5000, "Storage and Delivery start")
+        }
+
+        function file(relPath, bytes) {
+            var full = dir + "/" + relPath
+            var written = false
+            Bytes.writeFile(full, bytes, function () { written = true })
+            tryVerify(function () { return written }, 5000)
+            return full
+        }
+
+        function share(person, title, author, path) {
+            var library = person.shelf.library
+            var before = library.works.length
+            library.share(title, author, path)
+            tryVerify(function () {
+                return !library.sharing && library.works.length === before + 1
+            }, 8000, "share completed")
+            tryVerify(function () { return !library.catalogBusy }, 5000, "catalog published")
+        }
+
+        function findNamed(node, name) {
+            if (!node) return null
+            if (node.objectName === name) return node
+            var kids = node.children || []
+            var i
+            for (i = 0; i < kids.length; i++) {
+                var hit = findNamed(kids[i], name)
+                if (hit) return hit
+            }
+            return null
+        }
+
+        function test_signed_retract_hides_on_other_037_keeps_copy_ignores_forge() {
+            var ana = install()
+            var ben = install()
+            running(ana)
+            running(ben)
+
+            var path = file("Documents/signed-retract.txt", "Ana wrote this for Parallel Shelf.")
+            share(ana, "Signed River", "Ana", path)
+            var anaCid = ana.shelf.library.works[0].cid
+            verify(anaCid.length > 0)
+            verify(ana.shelf.library.publisher && ana.shelf.library.publisher.pub.length > 0)
+            compare(Catalog.identityOwns(ana.shelf.library.publisher, anaCid), true)
+
+            tryVerify(function () { return ben.shelf.shownOthers.length === 1 }, 5000,
+                      "Ben sees Ana's book on Parallel Shelf")
+            compare(ben.shelf.shownOthers[0].cid, anaCid)
+            compare(Catalog.publisherOf(ben.shelf.library.publishersJson, anaCid),
+                    ana.shelf.library.publisher.pub)
+
+            var signedAnn = null
+            var i
+            for (i = network.history.length - 1; i >= 0; i--) {
+                var parsed = Catalog.readAnnouncement(network.history[i].body)
+                if (parsed && parsed.pub && parsed.authored && parsed.authored.length) {
+                    signedAnn = parsed
+                    break
+                }
+            }
+            verify(signedAnn !== null, "Ana's announce is signed")
+            compare(signedAnn.pub, ana.shelf.library.publisher.pub)
+
+            ana.shelf.openStopSharing(ana.shelf.shownMine[0])
+            var stopDlg = ana.shelf.stopDialog
+            tryVerify(function () { return stopDlg.visible }, 2000)
+            var stopBody = findNamed(stopDlg, "shelf.stop.body")
+            verify(stopBody !== null)
+            verify(stopBody.text.indexOf("Stop sharing “Signed River”?") === 0)
+            verify(stopBody.text.indexOf("Keep keep their copy") >= 0)
+            verify(stopBody.text.indexOf("Copies already in Storage are not deleted") >= 0)
+            waitForRendering(stopDlg.confirmButton)
+            mouseClick(stopDlg.confirmButton)
+            tryVerify(function () { return stopDlg.finished }, 5000, "Stop sharing finished")
+
+            var retractMsg = null
+            for (i = network.history.length - 1; i >= 0; i--) {
+                var bodyAnn = Catalog.readAnnouncement(network.history[i].body)
+                if (bodyAnn && bodyAnn.retracts && bodyAnn.retracts.length) {
+                    retractMsg = bodyAnn
+                    break
+                }
+            }
+            verify(retractMsg !== null, "signed retract went out on Delivery")
+            compare(retractMsg.retracts[0].cid, anaCid)
+            compare(Catalog.verifyRetract(retractMsg.retracts[0]), true)
+
+            tryVerify(function () { return ben.shelf.shownOthers.length === 0 }, 5000,
+                      "Ben hides the listing after verified retract")
+            compare(ana.shelf.shownMine.length, 0)
+
+            var other = Catalog.identityFromSeed(Catalog.cryptoMakeSeed("forger"))
+            var fakeEvent = Catalog.retractEvent(other, anaCid, 9, Date.now())
+            network.send(null, Catalog.TOPIC, Catalog.retractDocument(fakeEvent))
+            wait(120)
+            compare(ben.shelf.shownOthers.length, 0, "forged retract of already-hidden CID stays hidden")
+
+            var tideBytes = "Ben's own tide notes."
+            var tidePath = file("Documents/tide.txt", tideBytes)
+            share(ben, "Tide Notes", "Ben", tidePath)
+            var tideCid = ben.shelf.library.works[0].cid
+            compare(ben.shelf.shownMine.length, 1)
+
+            var unsigned = JSON.stringify({
+                kind: "shelf-retract",
+                cid: tideCid,
+                pub: ben.shelf.library.publisher.pub,
+                seq: 2,
+                ts: Date.now(),
+                sig: ""
+            })
+            network.send(null, Catalog.TOPIC, unsigned)
+            wait(120)
+            compare(ben.shelf.shownMine.length, 1, "unsigned retract is ignored")
+
+            var anaForge = Catalog.retractEvent(ana.shelf.library.publisher, tideCid, 2, Date.now())
+            network.send(null, Catalog.TOPIC, Catalog.retractDocument(anaForge))
+            wait(120)
+            compare(ben.shelf.shownMine.length, 1, "retract signed by someone else is ignored")
+        }
+
+        function test_keep_copy_stays_after_signed_retract() {
+            var ana = install()
+            var ben = install()
+            running(ana)
+            running(ben)
+
+            var path = file("Documents/keep-copy.txt", "Keep this after retract.")
+            share(ana, "Keep After Retract", "Ana", path)
+            var cid = ana.shelf.library.works[0].cid
+            tryVerify(function () { return ben.shelf.shownOthers.length === 1 }, 5000)
+
+            ben.shelf.open(ben.shelf.shownOthers[0])
+            tryVerify(function () { return ben.shelf.shownMine.length === 1 }, 4000,
+                      "Ben kept the book on Your Shelf")
+            compare(ben.shelf.shownMine[0].kept, true)
+            compare(ben.shelf.shownOthers.length, 0)
+            ben.shelf.closeReader()
+
+            ana.shelf.openStopSharing(ana.shelf.shownMine[0])
+            var stopDlg = ana.shelf.stopDialog
+            tryVerify(function () { return stopDlg.visible }, 2000)
+            waitForRendering(stopDlg.confirmButton)
+            mouseClick(stopDlg.confirmButton)
+            tryVerify(function () { return stopDlg.finished }, 5000)
+
+            tryVerify(function () { return ana.shelf.shownMine.length === 0 }, 3000)
+            compare(ben.shelf.shownMine.length, 1, "Keep copy stays on Your Shelf")
+            compare(ben.shelf.shownMine[0].cid, cid)
+            compare(ben.shelf.shownOthers.length, 0, "listing is not on Parallel Shelf")
+        }
+    }
+}

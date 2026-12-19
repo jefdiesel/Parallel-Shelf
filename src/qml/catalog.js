@@ -1,7 +1,11 @@
+.import "sign.js" as Sign
 var TOPIC = "/parallel-shelf/3/catalog/json"
 // 0.2.x cleaned catalog (6 keepers including Farewell). 0.3.0 starts
 // empty: do not seed or merge this CID. New Delivery topic so 0.2.x
 // announcements never arrive.
+// 0.3.7 signs announce/retract on this same topic. Extra JSON fields are
+// ignored by 0.3.6; kind "shelf-retract" is ignored by 0.3.6. Epoch stays
+// 0.3.0 so a new epoch does not empty the shelf.
 var CLEAN_CATALOG_CID = "zDvZRwzm9nEbZSUGB9hkYJ3ZVffew3yvjhJpK6o2RqU9m7gzEnYL"
 // Test runs only: a Settings override moves the catalog to a separate topic so
 // test shelves never reach real users. Anything else falls back to TOPIC.
@@ -34,6 +38,15 @@ var POSITIONS_MAX = 500
 var OVERRIDES_MAX = 500
 var WITHDRAWN_MAX = 500
 var KEPT_MAX = 500
+var PUBLISHERS_MAX = 500
+var RETRACTED_MAX = 500
+var IDENTITY_KIND = "parallel-shelf-identity"
+var IDENTITY_FILE = "publisher.json"
+var SIGN_STATE_FILE = "catalog-sign.json"
+var RETRACT_KIND = "shelf-retract"
+var SIGN_WORK = "parallel-shelf.work.v1"
+var SIGN_ANNOUNCE = "parallel-shelf.announce.v1"
+var SIGN_RETRACT = "parallel-shelf.retract.v1"
 var LNS_NAME_MAX = 64
 var LNS_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
 var SHA256_RE = /^[0-9a-f]{64}$/
@@ -247,6 +260,431 @@ function destPath(work, appData) {
     if (fileNameOf(root) === "parallel-shelf")
         return root + "/" + destFileName(work)
     return root + "/parallel-shelf/" + destFileName(work)
+}
+
+function destFolderPath(appData) {
+    var dummy = destPath({ id: "pub", filename: "x.pdf" }, appData)
+    if (!dummy) return ""
+    var slash = dummy.lastIndexOf("/")
+    if (slash <= 0) return ""
+    return dummy.substring(0, slash)
+}
+
+function identityFilePath(appData, viewDir) {
+    var folder = destFolderPath(appData)
+    if (!folder) return ""
+    var path = folder + "/" + IDENTITY_FILE
+    if (isForbiddenWritePath(path, viewDir)) return ""
+    return path
+}
+
+function signStateFilePath(appData, viewDir) {
+    var folder = destFolderPath(appData)
+    if (!folder) return ""
+    var path = folder + "/" + SIGN_STATE_FILE
+    if (isForbiddenWritePath(path, viewDir)) return ""
+    return path
+}
+
+function cryptoSign(seed, text) {
+    try {
+        if (typeof Sign !== "undefined" && typeof Sign.signMessage === "function")
+            return Sign.signMessage(seed, text)
+    } catch (e) {
+    }
+    if (typeof signMessage === "function")
+        return signMessage(seed, text)
+    return ""
+}
+
+function cryptoVerify(pub, text, sig) {
+    try {
+        if (typeof Sign !== "undefined" && typeof Sign.verifyMessage === "function")
+            return Sign.verifyMessage(pub, text, sig) === true
+    } catch (e2) {
+    }
+    if (typeof verifyMessage === "function")
+        return verifyMessage(pub, text, sig) === true
+    return false
+}
+
+function cryptoPubFromSeed(seed) {
+    try {
+        if (typeof Sign !== "undefined" && typeof Sign.pubFromSeed === "function")
+            return Sign.pubFromSeed(seed)
+    } catch (e3) {
+    }
+    if (typeof pubFromSeed === "function")
+        return pubFromSeed(seed)
+    return ""
+}
+
+function cryptoMakeSeed(entropy) {
+    try {
+        if (typeof Sign !== "undefined" && typeof Sign.makeSeed === "function")
+            return Sign.makeSeed(entropy)
+    } catch (e4) {
+    }
+    if (typeof makeSeed === "function")
+        return makeSeed(entropy)
+    return ""
+}
+
+function workSignText(pub, cid, id, addedAt, seq) {
+    return SIGN_WORK + "\n" + pub + "\n" + cid + "\n" + id + "\n"
+        + String(stampAddedAt(addedAt)) + "\n" + String(seq)
+}
+
+function announceSignText(pub, catalogCid, workCids) {
+    var cids = (workCids || []).slice()
+    cids.sort()
+    return SIGN_ANNOUNCE + "\n" + pub + "\n" + catalogCid + "\n" + cids.join("\n")
+}
+
+function retractSignText(pub, cid, seq, ts) {
+    return SIGN_RETRACT + "\n" + pub + "\n" + cid + "\n" + String(seq) + "\n"
+        + String(stampAddedAt(ts))
+}
+
+function readIdentity(raw) {
+    var obj = typeof raw === "string" ? readJson(raw) : raw
+    if (!obj || typeof obj !== "object" || obj.kind !== IDENTITY_KIND)
+        return null
+    var pub = cleanText(obj.pub, 88)
+    var seed = cleanText(obj.seed, 88)
+    if (!pub || !seed || cryptoPubFromSeed(seed) !== pub)
+        return null
+    var owned = {}
+    var src = obj.owned
+    if (src && typeof src === "object" && !Array.isArray(src)) {
+        var k
+        for (k in src) {
+            var cid = cleanText(k, 200)
+            var seq = Math.max(1, Math.floor(Number(src[k] && src[k].seq !== undefined
+                ? src[k].seq : src[k]) || 1))
+            if (cid) owned[cid] = { seq: seq }
+        }
+    }
+    return {
+        kind: IDENTITY_KIND,
+        version: 1,
+        pub: pub,
+        seed: seed,
+        createdAt: stampAddedAt(obj.createdAt) || 0,
+        owned: owned
+    }
+}
+
+function identityDocument(id) {
+    var ident = readIdentity(id)
+    if (!ident) return ""
+    return JSON.stringify({
+        kind: IDENTITY_KIND,
+        version: 1,
+        pub: ident.pub,
+        seed: ident.seed,
+        createdAt: ident.createdAt,
+        owned: ident.owned
+    })
+}
+
+function newIdentity(entropy) {
+    var seed = cryptoMakeSeed(String(entropy || "") + "|" + Date.now() + "|" + Math.random())
+    var pub = cryptoPubFromSeed(seed)
+    if (!seed || !pub) return null
+    return {
+        kind: IDENTITY_KIND,
+        version: 1,
+        pub: pub,
+        seed: seed,
+        createdAt: Date.now(),
+        owned: {}
+    }
+}
+
+function identityFromSeed(seed) {
+    seed = cleanText(seed, 88)
+    var pub = cryptoPubFromSeed(seed)
+    if (!seed || !pub) return null
+    return {
+        kind: IDENTITY_KIND,
+        version: 1,
+        pub: pub,
+        seed: seed,
+        createdAt: 0,
+        owned: {}
+    }
+}
+
+function identityOwns(identity, cid) {
+    var ident = readIdentity(identity)
+    cid = cleanText(cid, 200)
+    if (!ident || !cid || !ident.owned) return false
+    return !!ident.owned[cid]
+}
+
+function ownPublished(identity, cid, seq) {
+    var ident = readIdentity(identity)
+    cid = cleanText(cid, 200)
+    if (!ident || !cid) return ident
+    var nextOwned = {}
+    var k
+    for (k in ident.owned) nextOwned[k] = ident.owned[k]
+    nextOwned[cid] = { seq: Math.max(1, Math.floor(Number(seq) || 1)) }
+    return {
+        kind: IDENTITY_KIND,
+        version: 1,
+        pub: ident.pub,
+        seed: ident.seed,
+        createdAt: ident.createdAt,
+        owned: nextOwned
+    }
+}
+
+function ownedSeq(identity, cid) {
+    var ident = readIdentity(identity)
+    cid = cleanText(cid, 200)
+    if (!ident || !cid || !ident.owned || !ident.owned[cid]) return 0
+    return Math.max(1, Math.floor(Number(ident.owned[cid].seq) || 1))
+}
+
+function readRetract(obj) {
+    if (!obj || typeof obj !== "object") return null
+    if (obj.kind && obj.kind !== RETRACT_KIND) return null
+    var cid = cleanText(obj.cid, 200)
+    var pub = cleanText(obj.pub, 88)
+    var sig = cleanText(obj.sig, 128)
+    var seq = Math.floor(Number(obj.seq) || 0)
+    var ts = stampAddedAt(obj.ts)
+    if (!cid || !pub || !sig || seq < 1) return null
+    return { kind: RETRACT_KIND, cid: cid, pub: pub, seq: seq, ts: ts, sig: sig }
+}
+
+function publicRetract(event) {
+    var ev = readRetract(event)
+    if (!ev) return null
+    return {
+        kind: RETRACT_KIND,
+        cid: ev.cid,
+        pub: ev.pub,
+        seq: ev.seq,
+        ts: ev.ts,
+        sig: ev.sig
+    }
+}
+
+function retractEvent(identity, cid, seq, ts) {
+    var ident = readIdentity(identity)
+    cid = cleanText(cid, 200)
+    if (!ident || !cid) return null
+    seq = Math.max(1, Math.floor(Number(seq) || 1))
+    ts = stampAddedAt(ts) || Date.now()
+    var sig = cryptoSign(ident.seed, retractSignText(ident.pub, cid, seq, ts))
+    if (!sig) return null
+    return {
+        kind: RETRACT_KIND,
+        cid: cid,
+        pub: ident.pub,
+        seq: seq,
+        ts: ts,
+        sig: sig
+    }
+}
+
+function retractDocument(event) {
+    var ev = publicRetract(event)
+    if (!ev) return ""
+    return escapeAscii(JSON.stringify(ev))
+}
+
+function verifyRetract(event) {
+    var ev = readRetract(event)
+    if (!ev) return false
+    return cryptoVerify(ev.pub, retractSignText(ev.pub, ev.cid, ev.seq, ev.ts), ev.sig)
+}
+
+function retractMatchesPublisher(event, publisherPub) {
+    var ev = readRetract(event)
+    if (!ev || !verifyRetract(ev)) return false
+    return ev.pub === cleanText(publisherPub, 88)
+}
+
+function readAuthored(raw) {
+    if (!Array.isArray(raw)) return []
+    var out = []
+    var i
+    for (i = 0; i < raw.length; i++) {
+        var item = raw[i]
+        if (!item || typeof item !== "object") continue
+        var cid = cleanText(item.cid, 200)
+        var sig = cleanText(item.sig, 128)
+        var seq = Math.max(1, Math.floor(Number(item.seq) || 1))
+        if (!cid || !sig) continue
+        out.push({ cid: cid, seq: seq, sig: sig })
+    }
+    return out
+}
+
+function verifyWorkAuthored(pub, work, authored) {
+    pub = cleanText(pub, 88)
+    if (!pub || !work || !authored) return false
+    var cid = cleanText(work.cid, 200)
+    var id = safeId(work.id)
+    if (!cid || !id) return false
+    return cryptoVerify(pub, workSignText(pub, cid, id, work.addedAt, authored.seq), authored.sig)
+}
+
+function verifiedPublishers(ann) {
+    var map = {}
+    if (!ann || typeof ann !== "object") return map
+    var pub = cleanText(ann.pub, 88)
+    if (!pub) return map
+    var authored = readAuthored(ann.authored)
+    if (!authored.length || !ann.works) return map
+    var byCid = {}
+    var i
+    for (i = 0; i < ann.works.length; i++) {
+        var w = ann.works[i]
+        var cid = cleanText(w && w.cid, 200)
+        if (cid) byCid[cid] = w
+    }
+    for (i = 0; i < authored.length; i++) {
+        var a = authored[i]
+        var work = byCid[a.cid]
+        if (work && verifyWorkAuthored(pub, work, a))
+            map[a.cid] = pub
+    }
+    return map
+}
+
+function readPublishers(raw) {
+    var obj = typeof raw === "string" ? readJson(raw) : raw
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return {}
+    var out = {}
+    var keys = Object.keys(obj)
+    var i
+    for (i = 0; i < keys.length; i++) {
+        var cid = cleanText(keys[i], 200)
+        var pub = cleanText(obj[keys[i]], 88)
+        if (cid && pub) out[cid] = pub
+    }
+    return out
+}
+
+function rememberPublisher(raw, cid, pub) {
+    cid = cleanText(cid, 200)
+    pub = cleanText(pub, 88)
+    var map = readPublishers(raw)
+    if (!cid || !pub) return JSON.stringify(map)
+    if (map[cid]) return JSON.stringify(map)
+    map[cid] = pub
+    var keys = Object.keys(map)
+    if (keys.length > PUBLISHERS_MAX) {
+        var drop = keys.length - PUBLISHERS_MAX
+        var i
+        for (i = 0; i < drop; i++) delete map[keys[i]]
+    }
+    return JSON.stringify(map)
+}
+
+function publisherOf(raw, cid) {
+    cid = cleanText(cid, 200)
+    if (!cid) return ""
+    var map = readPublishers(raw)
+    return map[cid] || ""
+}
+
+function readRetracted(raw) {
+    var arr = Array.isArray(raw) ? raw : readJson(String(raw || ""))
+    if (!Array.isArray(arr)) return []
+    var out = []
+    var seen = {}
+    var i
+    for (i = 0; i < arr.length; i++) {
+        var ev = readRetract(arr[i])
+        if (!ev || seen[ev.cid]) continue
+        seen[ev.cid] = true
+        out.push(ev)
+    }
+    if (out.length > RETRACTED_MAX)
+        out = out.slice(out.length - RETRACTED_MAX)
+    return out
+}
+
+function addRetracted(raw, event) {
+    var ev = readRetract(event)
+    var list = readRetracted(raw)
+    if (!ev) return JSON.stringify(list)
+    var next = []
+    var i
+    for (i = 0; i < list.length; i++) {
+        if (list[i].cid !== ev.cid) next.push(list[i])
+    }
+    next.push(ev)
+    if (next.length > RETRACTED_MAX)
+        next = next.slice(next.length - RETRACTED_MAX)
+    return JSON.stringify(next)
+}
+
+function retractedCidSet(raw) {
+    var list = readRetracted(raw)
+    var set = {}
+    var i
+    for (i = 0; i < list.length; i++) set[list[i].cid] = true
+    return set
+}
+
+function isRetractedCid(raw, cid) {
+    cid = cleanText(cid, 200)
+    if (!cid) return false
+    return !!retractedCidSet(raw)[cid]
+}
+
+function filterRetracted(works, raw, keepCids) {
+    var list = works || []
+    var dropped = retractedCidSet(raw)
+    if (!Object.keys(dropped).length) return list.slice(0)
+    var keep = cidSetOf(keepCids)
+    var out = []
+    var i
+    for (i = 0; i < list.length; i++) {
+        var w = list[i]
+        if (!w) continue
+        var cid = cleanText(w.cid, 200)
+        if (cid && dropped[cid] && !keep[cid]) continue
+        out.push(w)
+    }
+    return out
+}
+
+function acceptRetract(event, publishersRaw) {
+    var ev = readRetract(event)
+    if (!ev || !verifyRetract(ev)) return { ok: false, pending: false, event: ev }
+    var pub = publisherOf(publishersRaw, ev.cid)
+    if (!pub) return { ok: false, pending: true, event: ev }
+    if (pub !== ev.pub) return { ok: false, pending: false, event: ev }
+    return { ok: true, pending: false, event: ev }
+}
+
+function signStateDocument(publishers, retracted, pending) {
+    return JSON.stringify({
+        kind: "parallel-shelf-sign-state",
+        version: 1,
+        publishers: readPublishers(publishers),
+        retracted: readRetracted(retracted),
+        pending: readRetracted(pending)
+    })
+}
+
+function readSignState(raw) {
+    var obj = typeof raw === "string" ? readJson(raw) : raw
+    if (!obj || typeof obj !== "object")
+        return { publishers: "{}", retracted: "[]", pending: "[]" }
+    return {
+        publishers: JSON.stringify(readPublishers(obj.publishers)),
+        retracted: JSON.stringify(readRetracted(obj.retracted)),
+        pending: JSON.stringify(readRetracted(obj.pending))
+    }
 }
 
 function cidOnShelf(works, cid) {
@@ -1095,10 +1533,83 @@ function cidSetOf(spec) {
 // Optional small coverPng (base64) is packed after the works list if it fits.
 // Priority order within the cap: own shared works first, F9 kept works second,
 // then others (newest-first within each tier).
-function catalogPointer(cid, works, priority) {
+function ownedCidSet(identity, extra) {
+    var set = cidSetOf(extra)
+    var ident = readIdentity(identity)
+    if (ident && ident.owned) {
+        var k
+        for (k in ident.owned) {
+            var cid = cleanText(k, 200)
+            if (cid) set[cid] = true
+        }
+    }
+    return set
+}
+
+function attachSignatures(obj, identity, ownedExtra, retracts) {
+    var ident = readIdentity(identity)
+    if (!ident || !obj) return obj
+    var owned = ownedCidSet(ident, ownedExtra)
+    var authored = []
+    var works = obj.works || []
+    var i
+    for (i = 0; i < works.length; i++) {
+        var w = works[i]
+        var wcid = cleanText(w && w.cid, 200)
+        if (!wcid || !owned[wcid]) continue
+        var seq = ownedSeq(ident, wcid) || 1
+        var sig = cryptoSign(ident.seed, workSignText(ident.pub, wcid, w.id, w.addedAt, seq))
+        if (sig) authored.push({ cid: wcid, seq: seq, sig: sig })
+    }
+    obj.pub = ident.pub
+    if (authored.length) obj.authored = authored
+    var events = []
+    var list = retracts || []
+    for (i = 0; i < list.length; i++) {
+        var ev = publicRetract(list[i])
+        if (ev) events.push(ev)
+    }
+    if (events.length) obj.retracts = events
+    var cids = []
+    for (i = 0; i < works.length; i++) {
+        var listedCid = cleanText(works[i] && works[i].cid, 200)
+        if (listedCid) cids.push(listedCid)
+    }
+    var announceSig = cryptoSign(ident.seed, announceSignText(ident.pub, obj.cid || "", cids))
+    if (announceSig) obj.sig = announceSig
+    return obj
+}
+
+function signedPointerText(obj, identity, ownedExtra, retracts, maxBytes) {
+    obj = attachSignatures(obj, identity, ownedExtra, retracts)
+    var text = escapeAscii(JSON.stringify(obj))
+    var cap = maxBytes || DELIVERY_BYTES_MAX
+    while (text.length > cap) {
+        if (obj.retracts && obj.retracts.length) {
+            obj.retracts.pop()
+            if (!obj.retracts.length) delete obj.retracts
+        } else if (obj.authored && obj.authored.length) {
+            obj.authored.pop()
+            if (!obj.authored.length) delete obj.authored
+        } else if (obj.works && obj.works.length) {
+            obj.works.pop()
+        } else {
+            break
+        }
+        delete obj.sig
+        obj = attachSignatures(obj, identity, ownedExtra, obj.retracts)
+        text = escapeAscii(JSON.stringify(obj))
+    }
+    return text
+}
+
+function catalogPointer(cid, works, priority, signOpts) {
     cid = cleanText(cid, 200)
     if (!works || !works.length) {
-        return JSON.stringify({ kind: "shelf", cid: cid })
+        var empty = { kind: "shelf", cid: cid }
+        if (signOpts && signOpts.identity)
+            return signedPointerText(empty, signOpts.identity, signOpts.ownedCids, signOpts.retracts)
+        return JSON.stringify(empty)
     }
     var ownSet = cidSetOf(priority && priority.ownCids)
     var keptSet = cidSetOf(priority && priority.keptCids)
@@ -1160,7 +1671,10 @@ function catalogPointer(cid, works, priority) {
         used += newEnc.length - oldEnc.length
         picked[i] = withPng
     }
-    return escapeAscii(JSON.stringify({ kind: "shelf", cid: cid, works: picked }))
+    var pointer = { kind: "shelf", cid: cid, works: picked }
+    if (signOpts && signOpts.identity)
+        return signedPointerText(pointer, signOpts.identity, signOpts.ownedCids, signOpts.retracts)
+    return escapeAscii(JSON.stringify(pointer))
 }
 
 function readJson(text) {
@@ -1174,17 +1688,39 @@ function readJson(text) {
 }
 
 // Parses a Delivery announcement (0.2.0 pointer+works or 0.1.x pointer-only),
-// from plain JSON or base64. Returns { cid, works } or null.
+// from plain JSON or base64. Returns { cid, works, retracts } or null.
+// 0.3.7 shelf-retract events are a separate kind so 0.3.6 ignores them.
 function readAnnouncement(body) {
     var obj = readJson(body) || readJson(b64decode(body))
-    if (!obj || obj.kind !== "shelf" || typeof obj.cid !== "string") return null
+    if (!obj) return null
+    if (obj.kind === RETRACT_KIND) {
+        var only = readRetract(obj)
+        if (!only) return null
+        return { cid: "", works: [], retracts: [only], pub: only.pub, authored: [], sig: "" }
+    }
+    if (obj.kind !== "shelf" || typeof obj.cid !== "string") return null
     var cid = cleanText(obj.cid, 200)
     var listed = []
     if (Array.isArray(obj.works)) {
         listed = merge(obj.works, null, false)
     }
-    if (!cid && !listed.length) return null
-    return { cid: cid, works: listed }
+    var retracts = []
+    if (Array.isArray(obj.retracts)) {
+        var i
+        for (i = 0; i < obj.retracts.length; i++) {
+            var ev = readRetract(obj.retracts[i])
+            if (ev) retracts.push(ev)
+        }
+    }
+    if (!cid && !listed.length && !retracts.length) return null
+    return {
+        cid: cid,
+        works: listed,
+        retracts: retracts,
+        pub: cleanText(obj.pub, 88),
+        sig: cleanText(obj.sig, 128),
+        authored: readAuthored(obj.authored)
+    }
 }
 
 // The address in a "the catalog is here" message, or "" if it is not one.

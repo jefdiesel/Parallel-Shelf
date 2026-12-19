@@ -2,7 +2,7 @@
 
 A public library in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). People add books; other people can open them.
 
-You need **Logos Basecamp 0.4.1 or newer**. The published packages are **0.3.6** (the app and Parallel Shelf Core).
+You need **Logos Basecamp 0.4.1 or newer**. This tree is **0.3.7** locally (the app and Parallel Shelf Core metadata). Core code is unchanged.
 
 There are two shelves:
 
@@ -32,11 +32,17 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 
 **Download.** Use **Download** on the card to save a copy to `Downloads/Parallel Shelf/`.
 
-**Stop sharing.** Stops offering your file. Copies people already downloaded stay with them.
+**Stop sharing.** Stops offering your file on this computer and sends a signed retract so other 0.3.7 apps hide the listing. Copies people already downloaded or Kept stay with them. Storage replicas are not deleted. Older apps that do not verify retracts may still show the card.
 
 **Dashboard.** The status bar **Dashboard** opens Yours and Parallel rows (state, kept tag, Open / Download / Stop sharing) and a Logs tab with the timestamped copyable log.
 
 **LEZ.** Books stored as LEZ files open in Parallel Shelf. You do not need the LNS Browser for that.
+
+## 0.3.7
+
+Each install keeps a signing identity under `module_data/parallel_shelf_core/parallel-shelf/` (not in the app folder). Share announces are signed. Stop sharing sends a signed retract for a CID this install originally published. Other 0.3.7 apps that verify hide that listing. Unsigned or forged retracts are ignored. Downloaded and Keep copies stay; Storage is not wiped.
+
+The Delivery topic stays `/parallel-shelf/3/catalog/json`. The shelf epoch stays `0.3.0`. Signed fields ride on the same messages; 0.3.6 ignores them and ignores `shelf-retract`.
 
 ## 0.3.6
 

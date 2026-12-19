@@ -36,7 +36,8 @@ import "catalog.js" as Catalog
 // other people Shared, from Logos Delivery catalogs. Settings stay
 // parallel_shelf_v1 with Settings.location in module_data. Delivery
 // catalog epoch/topic is 0.3.0 / /parallel-shelf/3/catalog/json so
-// 0.2.x catalogs are not merged. persistShelf stores only mine and
+// 0.2.x catalogs are not merged. 0.3.7 signs announce/retract on that
+// same topic; extra fields do not bump the epoch. persistShelf stores only mine and
 // never blanks an existing shelf. Dest files live under module_data
 // so Parallel copies survive quit. Incoming catalogs merge without
 // mine. Open of others fetches from Storage. Page count is a relative
@@ -301,6 +302,12 @@ Item {
         property string topicOverride: ""
     }
 
+    property var publisher: null
+    property string publishersJson: "{}"
+    property string retractedJson: "[]"
+    property string pendingRetractsJson: "[]"
+    property var myRetracts: []
+
     readonly property string catalogTopic: Catalog.topicFor(saved.topicOverride)
     readonly property alias savedOverrides: saved.overrides
     readonly property alias savedWithdrawn: saved.withdrawn
@@ -390,6 +397,207 @@ Item {
         if (isWithdrawnCid(cid))
             saved.withdrawn = Catalog.removeWithdrawn(saved.withdrawn, cid)
         saved.hiddenCards = Catalog.removeHiddenCard(saved.hiddenCards, cid)
+    }
+
+    function identityPath() {
+        return Catalog.identityFilePath(destRoot(), Catalog.folderOf(Catalog.pathOf(Qt.resolvedUrl("Library.qml"))))
+    }
+
+    function signStatePath() {
+        return Catalog.signStateFilePath(destRoot(), Catalog.folderOf(Catalog.pathOf(Qt.resolvedUrl("Library.qml"))))
+    }
+
+    function ensurePublisherSync() {
+        if (publisher && publisher.pub && publisher.seed)
+            return publisher
+        var id = Catalog.newIdentity(String(Date.now()) + "|" + Math.random()
+            + "|" + destFolder() + "|" + String(works.length))
+        if (!id) return null
+        publisher = id
+        persistPublisher()
+        return publisher
+    }
+
+    function persistPublisher() {
+        if (isSettingsTestOrg()) return
+        var ident = Catalog.readIdentity(publisher)
+        if (!ident) return
+        var path = identityPath()
+        if (!path || !files || typeof files.writeAll !== "function")
+            return
+        var doc = Catalog.identityDocument(ident)
+        files.ensureDir(path, function () {
+            files.writeAll(path, doc, function () {})
+        })
+        persistSignState()
+    }
+
+    function persistSignState() {
+        if (isSettingsTestOrg()) return
+        var path = signStatePath()
+        if (!path || !files || typeof files.writeAll !== "function")
+            return
+        var doc = Catalog.signStateDocument(publishersJson, retractedJson, pendingRetractsJson)
+        files.ensureDir(path, function () {
+            files.writeAll(path, doc, function () {})
+        })
+    }
+
+    function loadPublisherFromDisk() {
+        if (isSettingsTestOrg()) return
+        if (publisher && publisher.seed) return
+        var path = identityPath()
+        if (!path || !files || typeof files.readAll !== "function")
+            return
+        files.readAll(path, 0, function () {}, function (bytes) {
+            var ident = Catalog.readIdentity(bytes)
+            if (ident)
+                publisher = ident
+            else if (!publisher)
+                ensurePublisherSync()
+        })
+        var statePath = signStatePath()
+        if (!statePath) return
+        files.readAll(statePath, 0, function () {}, function (stateBytes) {
+            var state = Catalog.readSignState(stateBytes)
+            if (state.publishers && state.publishers !== "{}")
+                publishersJson = state.publishers
+            if (state.retracted && state.retracted !== "[]")
+                retractedJson = state.retracted
+            if (state.pending && state.pending !== "[]")
+                pendingRetractsJson = state.pending
+        })
+    }
+
+    function markOwned(cid, seq) {
+        cid = Catalog.cleanText(cid, 200)
+        var ident = ensurePublisherSync()
+        if (!ident || !cid) return
+        publisher = Catalog.ownPublished(ident, cid, seq || 1)
+        persistPublisher()
+    }
+
+    function keepCidSet() {
+        var set = {}
+        var list = works || []
+        var i
+        for (i = 0; i < list.length; i++) {
+            var w = list[i]
+            var cid = Catalog.cleanText(w && w.cid, 200)
+            if (!cid) continue
+            if (isMine(w) || isKept(w)) set[cid] = true
+        }
+        var kept = readKeptList()
+        for (i = 0; i < kept.length; i++) {
+            var kcid = Catalog.cleanText(kept[i] && kept[i].cid, 200)
+            if (kcid) set[kcid] = true
+        }
+        return set
+    }
+
+    function signOpts() {
+        var ident = ensurePublisherSync()
+        if (!ident) return null
+        var owned = {}
+        var list = works || []
+        var i
+        for (i = 0; i < list.length; i++) {
+            var w = list[i]
+            var cid = Catalog.cleanText(w && w.cid, 200)
+            if (cid && isMine(w)) {
+                owned[cid] = true
+                if (!Catalog.identityOwns(publisher, cid))
+                    publisher = Catalog.ownPublished(publisher, cid, 1)
+            }
+        }
+        return { identity: publisher, ownedCids: owned, retracts: myRetracts }
+    }
+
+    function rememberVerifiedPublishers(ann) {
+        var map = Catalog.verifiedPublishers(ann)
+        var cid
+        var changed = false
+        for (cid in map) {
+            var before = publishersJson
+            publishersJson = Catalog.rememberPublisher(publishersJson, cid, map[cid])
+            if (publishersJson !== before) changed = true
+        }
+        if (changed) {
+            flushPendingRetracts()
+            persistSignState()
+        } else {
+            flushPendingRetracts()
+        }
+    }
+
+    function flushPendingRetracts() {
+        var pending = Catalog.readRetracted(pendingRetractsJson)
+        if (!pending.length) return
+        var keep = []
+        var i
+        for (i = 0; i < pending.length; i++) {
+            var accepted = Catalog.acceptRetract(pending[i], publishersJson)
+            if (accepted.ok)
+                takeVerifiedRetract(accepted.event)
+            else if (accepted.pending)
+                keep.push(pending[i])
+        }
+        pendingRetractsJson = JSON.stringify(keep)
+    }
+
+    function takeVerifiedRetract(event) {
+        var ev = Catalog.readRetract(event)
+        if (!ev) return
+        retractedJson = Catalog.addRetracted(retractedJson, ev)
+        var keep = keepCidSet()
+        works = Catalog.filterRetracted(works, retractedJson, keep)
+        persistSignState()
+    }
+
+    function applyRetracts(events) {
+        var i
+        for (i = 0; i < (events || []).length; i++) {
+            var accepted = Catalog.acceptRetract(events[i], publishersJson)
+            if (accepted.ok)
+                takeVerifiedRetract(accepted.event)
+            else if (accepted.pending) {
+                pendingRetractsJson = Catalog.addRetracted(pendingRetractsJson, accepted.event)
+                persistSignState()
+            }
+        }
+    }
+
+    function sendSignedRetract(cid, done) {
+        cid = Catalog.cleanText(cid, 200)
+        var ident = ensurePublisherSync()
+        if (!ident || !cid || !Catalog.identityOwns(ident, cid)) {
+            if (typeof done === "function") done(false)
+            return
+        }
+        var seq = Catalog.ownedSeq(ident, cid) + 1
+        var event = Catalog.retractEvent(ident, cid, seq, Date.now())
+        if (!event) {
+            if (typeof done === "function") done(false)
+            return
+        }
+        var nextMine = []
+        var i
+        for (i = 0; i < myRetracts.length; i++) {
+            if (myRetracts[i] && myRetracts[i].cid !== cid)
+                nextMine.push(myRetracts[i])
+        }
+        nextMine.push(event)
+        myRetracts = nextMine
+        takeVerifiedRetract(event)
+        publishersJson = Catalog.rememberPublisher(publishersJson, cid, ident.pub)
+        if (deliveryState !== "running") {
+            if (typeof done === "function") done(false)
+            return
+        }
+        var payload = Catalog.retractDocument(event)
+        call("delivery_module", "send", [lib.catalogTopic, payload], function (sent) {
+            if (typeof done === "function") done(!!(sent && sent.ok))
+        }, Math.max(200, Math.min(15000, lib.shareTimeoutMs)))
     }
 
     onHostChanged: if (lib.host && !lib.bridge) lib.findBridge()
@@ -2209,6 +2417,9 @@ Item {
         if (!ann) return
         if (source === "history" && Catalog.isStaleHistoryCatalog(ann.cid, saved.catalog))
             return
+        rememberVerifiedPublishers(ann)
+        if (ann.retracts && ann.retracts.length)
+            applyRetracts(ann.retracts)
         if (ann.works && ann.works.length) {
             if (ann.cid) {
                 rememberFetchedCatalog(ann.cid)
@@ -2369,7 +2580,7 @@ Item {
         lastAnnounceCid = cid
         attachInlineCovers(works, function () {
             if (gen !== announceGen) return
-            var payload = Catalog.catalogPointer(cid, works, announcePriority())
+            var payload = Catalog.catalogPointer(cid, works, announcePriority(), signOpts())
             var inlineN = 0
             var listed = Catalog.readAnnouncement(payload)
             var i
@@ -2529,6 +2740,7 @@ Item {
         if (Catalog.cleanText(cid, 200) === Catalog.CLEAN_CATALOG_CID)
             return
         listed = Catalog.filterWithdrawn(listed, saved.withdrawn)
+        listed = Catalog.filterRetracted(listed, retractedJson, keepCidSet())
         // Empty listed is a no-op. Do not pin saved.catalog to an empty
         // launch CID or later Share catalogs are harder to become current.
         if (!listed.length)
@@ -2551,8 +2763,8 @@ Item {
             readKeptList()
         ), saved.withdrawn)
         var before = works.length
-        works = stampLocals(Catalog.uniqueCards(Catalog.filterWithdrawn(
-            Catalog.merge(Catalog.merge(seed, works), listed), saved.withdrawn)))
+        works = stampLocals(Catalog.uniqueCards(Catalog.filterRetracted(Catalog.filterWithdrawn(
+            Catalog.merge(Catalog.merge(seed, works), listed), saved.withdrawn), retractedJson, keepCidSet())))
         persistUniqueKept()
         restoreDests()
         var names = []
@@ -5765,6 +5977,7 @@ Item {
                 keptRev++
             }
             ownCid(cid)
+            markOwned(cid, 1)
             var sharedWork = {
                 id: Catalog.newId(),
                 title: draft.title,
@@ -6421,6 +6634,7 @@ Item {
             if (gen !== stopShareGen) return
             // Step 3: remove from shelf & local settings, persist, re-announce.
             // Step 4: add CID to local withdrawn list (capped at 500).
+            var canRetract = Catalog.identityOwns(publisher, cid)
             dropCachedBytes(cid)
             var k
             var nextFiles = {}
@@ -6469,8 +6683,15 @@ Item {
                        : ("Stopped sharing “" + title + "”. Removed from your shelf."))
                 stopShareDone(cid, title, ok, msg)
             }
-            _stopPublishDone = doneAll
-            publishCatalog(true)
+            function afterRetract() {
+                if (gen !== stopShareGen) return
+                _stopPublishDone = doneAll
+                publishCatalog(true)
+            }
+            if (canRetract)
+                sendSignedRetract(cid, afterRetract)
+            else
+                afterRetract()
         }
 
         function afterStorageRemove() {
@@ -6673,6 +6894,7 @@ Item {
 
     Component.onCompleted: {
         pinSettingsToDataFolder()
+        loadPublisherFromDisk()
         restoreShelf()
         restoreDests()
         if (lib.parent)

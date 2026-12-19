@@ -179,10 +179,11 @@ Item {
     property int applyCardMax: 1
     property int lastApplyAt: 0
     property var pendingApply: null
+    property bool shelfRevealBusy: false
     property int coverInFlight: 0
     readonly property int coverInFlightMax: 2
     property var pendingCoverReady: []
-    property int historyApplyMax: 6
+    property int historyApplyMax: 1
     // cid → { url, cover, coverPng }. Survives a works= remount so a
     // loaded dest/catalog cover is not dropped when Stop sharing one book.
     property var coverMem: ({})
@@ -1436,7 +1437,7 @@ Item {
     readonly property alias savedShelf: saved.shelf
 
     function persistShelf() {
-        if (freezePersist) return
+        if (freezePersist || shelfRevealBusy) return
         pinSettingsToDataFolder()
         if (!isSettingsTestOrg() && !settingsIniPath(destRoot()))
             return
@@ -1850,11 +1851,12 @@ Item {
             ? Catalog.filterWithdrawn(Catalog.merge(listed, keptList), saved.withdrawn)
             : listed
         if (combined.length) {
-            works = stampLocals(Catalog.uniqueCards(combined))
+            shelfRevealBusy = true
+            queuePendingApply(combined, "", 0)
             persistUniqueKept()
-            persistShelf()
+        } else {
+            restoreDests()
         }
-        restoreDests()
         if (publisher && publisher.seed)
             claimOwnedFromShelf()
     }
@@ -2848,7 +2850,7 @@ Item {
         }
         if (i < messages.length) {
             var rest = i
-            afterMs(80, function () { lib.applyHistoryMessages(messages, rest) })
+            afterMs(Math.max(400, applyMinMs), function () { lib.applyHistoryMessages(messages, rest) })
         }
     }
 
@@ -3302,15 +3304,14 @@ Item {
         var maxN = Math.max(1, Number(applyCardMax) || 1)
         var take = newcomers.slice(0, maxN)
         var rest = newcomers.slice(maxN)
-        var seed = Catalog.filterWithdrawn(Catalog.merge(
-            onlyMine(Catalog.readCatalog(saved.shelf, true) || []),
-            readKeptList()
-        ), saved.withdrawn)
         var before = works.length
+        // One card at a time. Do not merge the whole saved shelf back in
+        // (that dumped Your Shelf on the first Parallel add).
         works = stampLocals(Catalog.uniqueCards(Catalog.filterWithdrawn(
-            Catalog.merge(Catalog.merge(seed, works), take), saved.withdrawn)))
+            Catalog.merge(works, take), saved.withdrawn)))
         persistUniqueKept()
-        restoreDests()
+        for (i = 0; i < take.length; i++)
+            claimDestFromDisk(take[i])
         var names = []
         for (i = 0; i < take.length; i++) {
             if (take[i] && take[i].title)
@@ -3327,8 +3328,13 @@ Item {
         }
         if (rest.length) {
             pendingApply = { listed: rest, cid: cid, deliveredAt: deliveredAt }
-            applySoon.interval = Math.max(200, applyMinMs)
+            applySoon.interval = Math.max(280, applyMinMs)
             applySoon.start()
+            return
+        }
+        if (shelfRevealBusy) {
+            shelfRevealBusy = false
+            persistShelf()
         }
     }
 

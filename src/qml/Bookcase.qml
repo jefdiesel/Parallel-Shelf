@@ -484,18 +484,28 @@ Item {
                                         return false
                                     }
                                     coverArt.triedCatalogCover = false
-                                    // Local page/EPUB rasters beat Delivery thumbnails. If dest
-                                    // raster fails, fall through to catalog cover / inline JPEG.
+                                    // Dest raster first when this install has a dest
+                                    // (Your Shelf / Keep). Parallel cards usually have
+                                    // no dest — use catalog/JPEG immediately, do not
+                                    // occupy the dest-raster slot. Dest fail → catalog.
+                                    function destCoverLikely() {
+                                        var lib = bay.library
+                                        var work = card.modelData
+                                        if (!lib || !work) return false
+                                        // Dest raster only when a dest file is actually
+                                        // there. Parallel cards have catalog/JPEG covers
+                                        // and no dest — do not occupy the dest slot.
+                                        if (typeof lib.destLooksReady === "function")
+                                            return !!lib.destLooksReady(work)
+                                        var cid = scid
+                                        return !!(lib.destById && cid && lib.destById[cid])
+                                    }
                                     function beginDestCover(kind) {
                                         var lib = bay.library
                                         var inflight = lib ? (Number(lib.coverInFlight) || 0) : 0
                                         var maxN = lib && lib.coverInFlightMax ? lib.coverInFlightMax : 2
-                                        if (inflight >= maxN) {
-                                            if (useCatalogCover())
-                                                return true
-                                            coverWait = false
-                                            return true
-                                        }
+                                        if (inflight >= maxN)
+                                            return false
                                         if (lib)
                                             lib.coverInFlight = inflight + 1
                                         coverWait = true
@@ -510,13 +520,15 @@ Item {
                                             bay.app.requestSandboxEpubCover(scid, wrapped)
                                         return true
                                     }
-                                    if (isPdf && bay.app && typeof bay.app.requestSandboxPage === "function") {
-                                        if (beginDestCover("pdf"))
-                                            return
-                                    }
-                                    if (isEpub && bay.app && typeof bay.app.requestSandboxEpubCover === "function") {
-                                        if (beginDestCover("epub"))
-                                            return
+                                    if (destCoverLikely()) {
+                                        if (isPdf && bay.app && typeof bay.app.requestSandboxPage === "function") {
+                                            if (beginDestCover("pdf"))
+                                                return
+                                        }
+                                        if (isEpub && bay.app && typeof bay.app.requestSandboxEpubCover === "function") {
+                                            if (beginDestCover("epub"))
+                                                return
+                                        }
                                     }
                                     if (useCatalogCover())
                                         return
@@ -574,8 +586,6 @@ Item {
                                 if (coverArt.coverDestroyed || !coverArt.useSandboxImages) return
                                 if (coverArt.status === Image.Ready && coverArt.coverSandboxUrl) return
                                 if (!card.modelData || String(card.modelData.cid) !== String(cid)) return
-                                if (bay.library && Number(bay.library.coverInFlight) >= (bay.library.coverInFlightMax || 2))
-                                    return
                                 coverArt.armCover()
                             }
                         }
@@ -583,13 +593,12 @@ Item {
                         Timer {
                             id: coverLater
                             objectName: "coverLaterTimer"
-                            interval: 14000 + (card.index % 8) * 900
+                            interval: 1600 + (card.index % 6) * 220
                             repeat: true
                             running: !!(card.modelData && card.modelData.cid)
                                      && coverArt.useSandboxImages
                                      && coverArt.status !== Image.Ready
                                      && !coverArt.coverWait
-                                     && (!bay.library || Number(bay.library.coverInFlight) < (bay.library.coverInFlightMax || 2))
                             onTriggered: coverArt.armCover()
                         }
 

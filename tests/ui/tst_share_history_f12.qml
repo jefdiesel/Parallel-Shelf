@@ -121,10 +121,10 @@ Item {
                 var c1 = network.put(b1)
                 cat1.push({
                     id: "hist-a-" + i,
-                    title: i % 2 === 0 ? "Farewell to Westphalia Foss Edition" : ("Pride and Prejudice " + i),
+                    title: "Peer copy A-" + i,
                     author: "Other Peer",
                     kind: "book",
-                    filename: i % 2 === 0 ? filename : ("book-" + i + ".txt"),
+                    filename: "book-a-" + i + ".txt",
                     cid: c1,
                     size: b1.length,
                     addedAt: 1000 + i
@@ -145,10 +145,10 @@ Item {
                 var c2 = network.put(b2)
                 cat2.push({
                     id: "hist-b-" + i,
-                    title: "Farewell to Westphalia Foss Edition",
+                    title: "Peer copy B-" + i,
                     author: "Another Peer",
                     kind: "book",
-                    filename: filename,
+                    filename: "book-b-" + i + ".txt",
                     cid: c2,
                     size: b2.length,
                     addedAt: 2000 + i
@@ -170,6 +170,7 @@ Item {
             var ana = install()
             ana.shelf.library.historyFallbackMs = 50
             running(ana)
+            ana.shelf.library.onConnectedGiveUp()
 
             tryVerify(function () {
                 return ana.shelf.library.works.length >= 55

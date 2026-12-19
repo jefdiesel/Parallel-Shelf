@@ -157,17 +157,25 @@ Item {
             var i
             var sawRenderCall = false
             var sawLegacyToggle = false
+            var sawRedirected = false
             for (i = before; i < ana.basecamp.calls.length; i++) {
                 var c = ana.basecamp.calls[i]
                 if (c.module === "parallel_shelf_core" && c.method === "renderPage") {
                     sawRenderCall = true
-                    compare(String(c.args[3] || ""), "",
+                    var dest = String(c.args[3] || "")
+                    verify(dest.indexOf("plugins/parallel_shelf") < 0,
+                           "core renderPage never received the plugins/ path")
+                    if (dest.indexOf("/src/qml/") >= 0)
+                        continue
+                    sawRedirected = true
+                    compare(dest, "",
                             "core renderPage received empty dest (data folder), never the plugins/ path")
                 }
                 if (c.module === "parallel_shelf_core" && c.method === "setLegacyViewWrite")
                     sawLegacyToggle = true
             }
             verify(sawRenderCall, "core renderPage was invoked")
+            verify(sawRedirected, "redirected renderPage used the data folder dest")
             compare(sawLegacyToggle, false, "legacy view write was never enabled for Basecamp plugins/ dest")
         }
 

@@ -3611,12 +3611,15 @@ Item {
         }
     }
 
-    // A shelf card is shown only when this install has a usable local file to
-    // draw its cover from (dest, hold, or the shared source). Missing or empty
-    // files keep the card hidden; there is no fetch or retry for it here.
-    function hasCoverFile(work) {
+    // A shelf card is shown only when it has something to draw a cover from:
+    // a catalog cover CID, an inline cover, or a usable local file (dest, hold,
+    // or the shared source). There is no fetch or retry for hidden cards here.
+    function hasPreview(work) {
+        if (!work) return false
+        if (Catalog.cleanText(work.cover, 200) || Catalog.cleanInlineCover(work.coverPng))
+            return true
         var _ = coverFileRev
-        var cid = Catalog.cleanText(work && work.cid, 200)
+        var cid = Catalog.cleanText(work.cid, 200)
         return !!(cid && coverFileOk[cid])
     }
 

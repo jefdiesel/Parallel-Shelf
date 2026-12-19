@@ -29,6 +29,7 @@ Item {
     property string query: ""
     property var shown: []
     property var shownMine: []
+    property var coverShown: ({})
     property var shownOthers: []
     property string notice: ""
 
@@ -733,12 +734,37 @@ Item {
         return urls.length ? urls[0] : ""
     }
 
+    // A card stays invisible until its cover picture has arrived. Cards still
+    // waiting go last, so they read as empty shelf space instead of gaps.
+    function noteCoverReady(cid) {
+        cid = Catalog.cleanText(cid, 200)
+        if (!cid || root.coverShown[cid]) return
+        var next = {}
+        var k
+        for (k in root.coverShown) next[k] = true
+        next[cid] = true
+        root.coverShown = next
+        Qt.callLater(root.refresh)
+    }
+
+    function coverReadyFirst(list) {
+        var ready = []
+        var waiting = []
+        var i
+        for (i = 0; i < list.length; i++) {
+            var cid = Catalog.cleanText(list[i] && list[i].cid, 200)
+            if (cid && root.coverShown[cid]) ready.push(list[i])
+            else waiting.push(list[i])
+        }
+        return ready.concat(waiting)
+    }
+
     function refresh() {
         var listedWorks = Catalog.filterWithdrawn(library.works, library.savedWithdrawn)
-        // Covers come from local files: a book with no usable file stays off both shelves.
+        // A book with nothing to draw a cover from stays off both shelves.
         if (typeof library.checkCoverFiles === "function") {
             library.checkCoverFiles(listedWorks)
-            listedWorks = listedWorks.filter(function (w) { return library.hasCoverFile(w) })
+            listedWorks = listedWorks.filter(function (w) { return library.hasPreview(w) })
         }
         var visibleWorks = library.displayWorks(listedWorks)
         var ownMine = []
@@ -786,8 +812,8 @@ Item {
             if (cardCid && mineCids[cardCid]) nextMine.push(card)
             else nextOthers.push(card)
         }
-        nextMine = Catalog.byAddTime(nextMine)
-        nextOthers = Catalog.byAddTime(nextOthers)
+        nextMine = root.coverReadyFirst(Catalog.byAddTime(nextMine))
+        nextOthers = root.coverReadyFirst(Catalog.byAddTime(nextOthers))
         var nextShown = nextMine.concat(nextOthers)
         var mineChanged = !root.sameWorkList(shownMine, nextMine)
         var othersChanged = !root.sameWorkList(shownOthers, nextOthers)

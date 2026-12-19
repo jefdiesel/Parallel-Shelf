@@ -183,6 +183,8 @@ Item {
             interactive: true
             flickableDirection: Flickable.VerticalFlick
             boundsBehavior: Flickable.StopAtBounds
+            // Hidden cards must still be built so their covers load off-screen.
+            cacheBuffer: 100000
             highlight: Item {}
             highlightFollowsCurrentItem: false
 
@@ -190,6 +192,10 @@ Item {
                 id: card
                 width: grid.cellWidth
                 height: grid.cellHeight
+                readonly property bool coverShown: coverArt.status === Image.Ready
+                    || !!(bay.app && bay.app.coverShown && bay.app.coverShown[cardCid])
+                opacity: coverShown ? 1 : 0
+                enabled: coverShown
 
                 required property var modelData
                 required property int index
@@ -483,6 +489,8 @@ Item {
                                 if (status === Image.Ready) {
                                     coverRetry.stop()
                                     console.log("parallel-shelf: cover ready " + name)
+                                    if (bay.app && typeof bay.app.noteCoverReady === "function")
+                                        bay.app.noteCoverReady(card.cardCid)
                                     return
                                 }
                                 if (coverArt.useSandboxImages) return

@@ -2,7 +2,7 @@
 
 A public library in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). People add books; other people can open them.
 
-You need **Logos Basecamp 0.4.1 or newer**. This tree is **0.3.8** locally (the app and Parallel Shelf Core metadata). Core code is unchanged.
+You need **Logos Basecamp 0.4.1 or newer**. This tree is **0.3.9** locally (the app and Parallel Shelf Core metadata). Core code is unchanged.
 
 There are two shelves:
 
@@ -38,9 +38,13 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 
 **LEZ.** Books stored as LEZ files open in Parallel Shelf. You do not need the LNS Browser for that.
 
+## 0.3.9
+
+A card stays hidden until its cover picture has arrived, from its book file, the catalog cover or an inline cover. A card with no cover source at all is never built. Cards still waiting sit at the end of the shelf, so the shelf has no gaps.
+
 ## 0.3.8
 
-Covers come from each book's own file again, as in 0.3.6, a few renders at a time. A card whose book file is missing or empty is not shown. Loading no longer freezes Basecamp: signatures and signature checks are remembered (and saved across restarts), publishers already known are not re-checked, and Store history is applied a little at a time. Retract, Keep, Open = Keep and the Store address work as in 0.3.7.
+Covers come from each book's own file again, as in 0.3.6, a few renders at a time. Loading no longer freezes Basecamp: signatures and signature checks are remembered (and saved across restarts), publishers already known are not re-checked, and Store history is applied a little at a time. Retract, Keep, Open = Keep and the Store address work as in 0.3.7.
 
 ## 0.3.7
 

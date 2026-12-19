@@ -1838,6 +1838,7 @@ Item {
             has(ana, 1)
             has(ben, 1)
             var honestId = ana.shelf.library.works[0].id
+            var honestCid = ana.shelf.library.works[0].cid
 
             var forged = {
                 kind: "parallel-shelf", version: 1, works: [
@@ -1853,9 +1854,20 @@ Item {
             network.send(null, Catalog.TOPIC, Catalog.catalogPointer(cid))
             network.send(null, Catalog.TOPIC, "not a pointer at all")
             network.send(null, "/some/other/topic", Catalog.catalogPointer("zDvIgnored"))
-            tryVerify(function () { return ben.shelf.library.works.length === 3 }, 5000)
+            // A reused id with another CID is a different book: it gets its own id
+            // (order-independent, so it can't push the honest book out by arriving
+            // first) and never touches the honest card.
+            tryVerify(function () { return ben.shelf.library.works.length === 4 }, 5000)
             verify(titles(ben).indexOf("Honest Book") >= 0, "Honest Book was not replaced")
-            verify(titles(ben).indexOf("Replaced") < 0, "Forged replacement was ignored")
+            var i
+            for (i = 0; i < ben.shelf.library.works.length; i++) {
+                var w = ben.shelf.library.works[i]
+                if (w.id === honestId) {
+                    compare(w.title, "Honest Book", "the honest id still holds the honest book")
+                    compare(w.cid, honestCid, "the honest card keeps its CID")
+                }
+                if (w.title === "Replaced") verify(w.id !== honestId, "the forged entry got its own id")
+            }
             verify(titles(ben).indexOf("A program") < 0, "Unsupported .sh file was dropped")
         }
 
@@ -2557,8 +2569,12 @@ Item {
             var coverUrl = String(cover.source)
             var src0 = ana.basecamp.sandboxImages.sourceForCount
             verify(src0 >= 1, "cover asked SandboxImages for a URL")
-            compare(ana.basecamp.sandboxImages.releaseCount, 0)
-            compare(ana.basecamp.sandboxImages.activeCount(), 1)
+            // The cover thumbnail encoder borrows a second url while it shrinks the
+            // cover for the catalog, and gives it back when done.
+            tryVerify(function () { return ana.basecamp.sandboxImages.activeCount() === 1 }, 6000,
+                      "only the cover's url stays active once the thumbnail is encoded")
+            verify(ana.basecamp.sandboxImages.releasedUrls.indexOf(coverUrl) < 0, "the cover's url is kept")
+            src0 = ana.basecamp.sandboxImages.sourceForCount
 
             // Open page 0: reuses cached sandbox URL already held by the cover.
             var dataCallsBeforeOpen = dataUrlCalls(ana, work.cid, 0, 0)

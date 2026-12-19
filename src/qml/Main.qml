@@ -950,18 +950,43 @@ Item {
         var words = { starting: "starting", running: "running", down: "not running" }
         var prefix = root.narrow ? "" : "Logos "
         var del = prefix + "Delivery: " + words[library.deliveryState]
-        if (library.deliveryNetwork)
-            del += " · " + library.deliveryNetwork
-        if (library.deliveryConnection)
-            del += " · " + library.deliveryConnection
-        else if (library.historyWaitingConnected)
-            del += " · waiting"
+        // Only words a reader understands. The network id and any raw
+        // status token (an enum name, or an error such as "nosuchmethod")
+        // belong in the Dashboard log, not in the always-on status line.
+        if (library.deliveryConnection) {
+            var conn = root.connectionWords(library.deliveryConnection)
+            if (conn) del += " · " + conn
+        } else if (library.historyWaitingConnected) {
+            del += " · waiting for peers"
+        }
         return prefix + "Storage: " + words[library.storageState] + " · " + del
+    }
+
+    function connectionWords(state) {
+        // "Connected" adds nothing to "running"; unknown values are dropped.
+        if (state === "PartiallyConnected") return "few peers"
+        if (state === "Disconnected") return "no peers"
+        return ""
     }
 
     function mineEmptyLine() {
         if (root.query) return "Nothing of yours matches that search."
-        return "Nothing here yet. Use Add to the shelf to share a book."
+        if (library.storageState === "down")
+            return "Logos Storage is not running, so you cannot add a book yet. Check it is installed in Basecamp, then Retry."
+        if (library.storageState === "starting") return "Starting Logos Storage…"
+        return "Books you share stand here. Everyone with Parallel Shelf can open them."
+    }
+
+    /// Your Shelf's own way forward while it is empty and Storage is up.
+    function mineEmptyAction() {
+        if (root.query || root.shownMine.length > 0) return ""
+        return library.storageState === "running" ? "Add a book" : ""
+    }
+
+    function openAdd() {
+        upload.note = ""
+        upload.incomingNote = ""
+        root.adding = true
     }
 
     function othersEmptyLine() {
@@ -1523,6 +1548,12 @@ Item {
                 return url
             }
         }
+        sandboxRelease: function (url) {
+            var api = root.sandboxImagesApi()
+            if (api && typeof api.release === "function") {
+                try { api.release(url) } catch (e) {}
+            }
+        }
 
         onWorksChanged: root.refresh()
         onCoverFileRevChanged: root.refresh()
@@ -1785,7 +1816,7 @@ Item {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: root.narrow ? 10 : 16
             width: root.narrow
-                   ? Math.max(0, parent.width - 36 - 72)
+                   ? Math.max(0, parent.width - 36)
                    : Math.min(implicitWidth, Math.max(0, parent.width - 36 - countText.implicitWidth - 84))
             elide: Text.ElideRight
             color: "#f5fbff"
@@ -1800,9 +1831,12 @@ Item {
             id: dashboardToggle
             objectName: "shelf.dashboardToggle"
             z: 8
-            anchors.left: statusText.right
-            anchors.leftMargin: 10
-            anchors.bottom: statusText.bottom
+            // Narrow: the status line fills the width, so Dashboard and
+            // Retry move up to the book-count line instead of running off
+            // the right edge.
+            anchors.left: root.narrow ? parent.left : statusText.right
+            anchors.leftMargin: root.narrow ? 18 : 10
+            anchors.bottom: root.narrow ? countText.bottom : statusText.bottom
             color: "#d0e4f0"
             font.pixelSize: 12
             font.family: "Avenir Next"
@@ -1812,7 +1846,7 @@ Item {
             text: "Dashboard"
             MouseArea {
                 anchors.fill: parent
-                anchors.margins: -6
+                anchors.margins: -12
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
                     if (Date.now() < root.dashClickReadyAt)
@@ -1828,8 +1862,8 @@ Item {
             z: 8
             visible: library.storageState === "down" || library.deliveryState === "down" || library.reconnectNeeded
             anchors.left: dashboardToggle.right
-            anchors.leftMargin: 10
-            anchors.bottom: statusText.bottom
+            anchors.leftMargin: root.narrow ? 16 : 10
+            anchors.bottom: dashboardToggle.bottom
             color: "#d0e4f0"
             font.pixelSize: 12
             font.family: "Avenir Next"
@@ -1839,7 +1873,7 @@ Item {
             text: "Retry"
             MouseArea {
                 anchors.fill: parent
-                anchors.margins: -6
+                anchors.margins: -12
                 cursorShape: Qt.PointingHandCursor
                 onClicked: root.retryShelf()
             }
@@ -1870,8 +1904,12 @@ Item {
             works: root.shownMine
             heading: "Your Shelf"
             emptyLine: root.mineEmptyLine()
-            canRetry: (library.storageState === "down" || library.deliveryState === "down" || library.reconnectNeeded) && root.shownMine.length === 0
+            // Your Shelf is local: only Storage being down is a reason to
+            // retry here. Delivery trouble belongs to the Parallel side.
+            canRetry: library.storageState === "down" && root.shownMine.length === 0
             onRetryRequested: root.retryShelf()
+            actionText: root.mineEmptyAction()
+            onActionRequested: root.openAdd()
             // Plain geometry, no anchors: switching anchors on and off at
             // runtime left stale sizes when the window crossed 700 px.
             x: 18
@@ -2010,11 +2048,7 @@ Item {
             pal: root.roomPal
             primary: true
             text: "Add to the shelf"
-            onClicked: {
-                upload.note = ""
-                upload.incomingNote = ""
-                root.adding = true
-            }
+            onClicked: root.openAdd()
         }
 
         Row {

@@ -238,6 +238,7 @@ Item {
     property string fileSession: ""
     property var files: null                 // FileBytes.qml: FolderListModel sizes, core readPiece
     property var sandboxSourceFor: null      // Main: data URL -> sandbox image:// url
+    property var sandboxRelease: null        // Main: free a url from sandboxSourceFor
     property string fileDisk: ""
     property string fileSource: ""
     property string filePending: ""
@@ -3518,17 +3519,33 @@ Item {
     function cidAlreadyListed(cid) {
         cid = Catalog.cleanText(cid, 200)
         if (!cid) return false
-        if (Catalog.cidOnShelf(works, cid)) return true
-        if (Catalog.cidOnShelf(hiddenCardList(), cid)) return true
-        return false
+        // Only a book you already share counts. Hidden cards are books you
+        // stopped sharing: sharing one again is allowed (putCard takes it off
+        // the withdrawn list). A kept copy or a stranger's card with the same
+        // CID becomes yours when you share it.
+        var own = []
+        var i
+        for (i = 0; i < works.length; i++)
+            if (works[i] && isMine(works[i])) own.push(works[i])
+        return Catalog.cidOnShelf(own, cid)
     }
 
+    // Your Shelf only. Parallel Shelf titles come from strangers: checking
+    // them would let anyone stop a book from being added by listing its
+    // title (or naming it as an author) first.
     function titleAlreadyListed(title, author) {
+        return Catalog.nameOnShelf(ownWorks(), title, author)
+    }
+
+    function ownWorks() {
+        var out = []
         var shown = displayWorks(works)
-        var hidden = hiddenCardList()
-        if (Catalog.nameOnShelf(shown, title, author)) return true
-        if (Catalog.nameOnShelf(hidden, title, author)) return true
-        return false
+        var i
+        for (i = 0; i < shown.length; i++) {
+            if (shown[i] && (isMine(shown[i]) || shown[i].kept === true))
+                out.push(shown[i])
+        }
+        return out
     }
 
     function persistUniqueKept() {
@@ -6390,7 +6407,7 @@ Item {
         else if (!path) problem = "Choose a file."
         else if (path.charAt(0) !== "/") problem = "Use the full path to the file, starting with /."
         else if (!Catalog.kindOf(filename)) problem = Catalog.SUPPORTED_FILES
-        else if (works.length >= Catalog.WORKS_MAX) problem = "The shelf is full."
+        else if (ownWorks().length >= Catalog.WORKS_MAX) problem = "Your Shelf is full."
         else if (chainCid && cidAlreadyListed(chainCid)) problem = Catalog.ALREADY_ON_SHELF
         else if (titleAlreadyListed(title, author)) problem = Catalog.ALREADY_ON_SHELF
         else if (storageState === "starting") problem = "Logos Storage is still starting. Try again in a moment."
@@ -7451,14 +7468,26 @@ Item {
                 Qt.callLater(encodeOnce)
         }
 
+        // A sandbox url the shrinker asked for is freed once the job no longer
+        // shows it; otherwise every shared cover leaks one SandboxImages entry.
+        function releaseMapped(job) {
+            if (!job || !job.usedSandbox || !job.mapped)
+                return
+            job.usedSandbox = false
+            if (typeof lib.sandboxRelease === "function") {
+                try { lib.sandboxRelease(job.mapped) } catch (e) {}
+            }
+        }
+
         function failJob() {
             if (thumbJob && thumbJob.usedSandbox && thumbJob.url
                     && coverShrinkSrc.source !== thumbJob.url) {
-                thumbJob.usedSandbox = false
+                releaseMapped(thumbJob)
                 coverShrinkSrc.source = thumbJob.url
                 return
             }
             var cb = thumbJob && thumbJob.done
+            releaseMapped(thumbJob)
             thumbJob = null
             thumbAwaitPaint = false
             if (typeof cb === "function")
@@ -7499,6 +7528,7 @@ Item {
                 bytes = Catalog.rasterFromDataUrl(url)
             }
             var cb = thumbJob.done
+            releaseMapped(thumbJob)
             thumbJob = null
             if (typeof cb === "function")
                 cb(bytes && bytes.length <= Catalog.COVER_PNG_MAX ? url : "")

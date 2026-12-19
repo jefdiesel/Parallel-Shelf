@@ -557,7 +557,16 @@ inline QString parallelShelfDecodeHtmlEntities(const QString &input)
     const int n = input.size();
     while (i < n) {
         if (input.at(i) == QLatin1Char('&')) {
-            const int semi = input.indexOf(QLatin1Char(';'), i + 1);
+            // Look for ';' only within the longest entity we decode. Searching
+            // to the end of the input made a run of '&' quadratic (a 16 MB
+            // chapter of '&' took hours).
+            int semi = -1;
+            for (int k = i + 1; k < n && k - i <= 16; ++k) {
+                if (input.at(k) == QLatin1Char(';')) {
+                    semi = k;
+                    break;
+                }
+            }
             if (semi > i + 1 && semi - i <= 16) {
                 const QString name = input.mid(i + 1, semi - i - 1);
                 const QString decoded = parallelShelfDecodeHtmlEntity(name);
@@ -607,6 +616,12 @@ inline QHash<QString, QString> parallelShelfParseTagAttrs(const QString &attrTex
         while (i < n && !attrText.at(i).isSpace() && attrText.at(i) != QLatin1Char('=')
                && attrText.at(i) != QLatin1Char('/') && attrText.at(i) != QLatin1Char('>'))
             ++i;
+        if (i == nameStart && attrText.at(i) != QLatin1Char('=')) {
+            // A stray '/' or '>' between attributes: skip it, or this loop
+            // never advances.
+            ++i;
+            continue;
+        }
         const QString name = attrText.mid(nameStart, i - nameStart).toLower();
         while (i < n && attrText.at(i).isSpace())
             ++i;

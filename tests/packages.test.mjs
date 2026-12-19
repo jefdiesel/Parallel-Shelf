@@ -638,6 +638,12 @@ test("release QML matches the live overlay: one logos.dev Store addr, abort caps
   assert.match(bookcase, /function beginDestCover/)
   assert.match(bookcase, /function useCatalogCover/)
   assert.match(bookcase, /lib\.coverInFlightMax/)
+  assert.match(library, /function rememberLoadedCover/)
+  assert.match(library, /function loadedCoverUrl/)
+  assert.match(library, /function forgetLoadedCover/)
+  assert.match(library, /cidListKey\(works\) !== cidListKey\(next\)/)
+  assert.match(bookcase, /function coverStillOnThisShelf/)
+  assert.match(bookcase, /loadedCoverUrl\(scid\)/)
 })
 
 test("writeBase64All sends big pieces (45 KB pieces took ~2 min for lan-03)", () => {

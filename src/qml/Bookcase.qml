@@ -367,12 +367,37 @@ Item {
                             property int coverTries: 0
                             property int maxCoverTries: 250  // 120 ms a try = 30 s
                             source: coverSrc
+                            function coverStillOnThisShelf(cid) {
+                                cid = Catalog.cleanText(cid, 200)
+                                if (!cid) return false
+                                var list = bay.works || []
+                                var i
+                                for (i = 0; i < list.length; i++) {
+                                    if (Catalog.cleanText(list[i] && list[i].cid, 200) === cid)
+                                        return true
+                                }
+                                return false
+                            }
                             function releaseCoverSandbox() {
                                 var prev = coverArt.coverSandboxUrl
+                                var scid = card.modelData
+                                    ? Catalog.cleanText(card.modelData.cid, 200)
+                                    : Catalog.cleanText(coverArt.armedCid, 200)
                                 coverArt.coverSandboxUrl = ""
                                 coverArt.armedCid = ""
                                 if (prev && coverArt.coverSrc === prev)
                                     coverArt.coverSrc = ""
+                                // Retract remounts the GridView. A cover that is
+                                // still on this shelf stays in coverMem; do not
+                                // api.release it.
+                                if (prev && coverStillOnThisShelf(scid)
+                                        && bay.library
+                                        && typeof bay.library.loadedCoverUrl === "function"
+                                        && bay.library.loadedCoverUrl(scid) === prev)
+                                    return
+                                if (scid && bay.library && typeof bay.library.forgetLoadedCover === "function"
+                                        && !coverStillOnThisShelf(scid))
+                                    bay.library.forgetLoadedCover(scid)
                                 if (prev && bay.app && typeof bay.app.releaseSandboxImageUrl === "function")
                                     bay.app.releaseSandboxImageUrl(prev)
                             }
@@ -385,6 +410,17 @@ Item {
                                         && coverArt.status === Image.Ready
                                         && coverArt.coverSandboxUrl) {
                                     coverWait = false
+                                    return
+                                }
+                                var keptUrl = (scid && bay.library
+                                        && typeof bay.library.loadedCoverUrl === "function")
+                                    ? bay.library.loadedCoverUrl(scid) : ""
+                                if (keptUrl) {
+                                    coverRetry.stop()
+                                    coverWait = false
+                                    coverArt.armedCid = scid
+                                    coverArt.coverSandboxUrl = keptUrl
+                                    coverArt.coverSrc = keptUrl
                                     return
                                 }
                                 coverRetry.stop()
@@ -410,6 +446,8 @@ Item {
                                             coverArt.armedCid = scid
                                             coverArt.coverSandboxUrl = gotUrl
                                             coverArt.coverSrc = gotUrl
+                                            if (bay.library && typeof bay.library.rememberLoadedCover === "function")
+                                                bay.library.rememberLoadedCover(scid, gotUrl, card.modelData)
                                             if (prev && prev !== gotUrl && bay.app
                                                     && typeof bay.app.releaseSandboxImageUrl === "function")
                                                 bay.app.releaseSandboxImageUrl(prev)

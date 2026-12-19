@@ -182,6 +182,9 @@ Item {
     readonly property int coverInFlightMax: 2
     property var pendingCoverReady: []
     property int historyApplyMax: 6
+    // cid → { url, cover, coverPng }. Survives a works= remount so a
+    // loaded dest/catalog cover is not dropped when Stop sharing one book.
+    property var coverMem: ({})
     readonly property bool hasOwnWorks: {
         var list = lib.works || []
         var owned = lib.shelfOwned || {}
@@ -644,14 +647,74 @@ Item {
         pendingRetractsJson = JSON.stringify(keep)
     }
 
+    function cidListKey(list) {
+        var i
+        var out = []
+        for (i = 0; i < (list || []).length; i++)
+            out.push(Catalog.cleanText(list[i] && list[i].cid, 200))
+        return out.join("\n")
+    }
+
+    function rememberLoadedCover(cid, url, work) {
+        cid = Catalog.cleanText(cid, 200)
+        if (!cid) return
+        var next = {}
+        var k
+        for (k in coverMem) next[k] = coverMem[k]
+        var cur = next[cid] ? next[cid] : {}
+        var mem = {}
+        var mk
+        for (mk in cur) mem[mk] = cur[mk]
+        url = String(url || "")
+        if (url) mem.url = url
+        var cover = Catalog.cleanText(work && work.cover, 200)
+        var png = Catalog.cleanInlineCover(work && work.coverPng)
+        if (cover) mem.cover = cover
+        if (png) mem.coverPng = png
+        next[cid] = mem
+        coverMem = next
+        var list = works || []
+        var i
+        for (i = 0; i < list.length; i++) {
+            var w = list[i]
+            if (Catalog.cleanText(w && w.cid, 200) !== cid) continue
+            if (mem.cover && !Catalog.cleanText(w.cover, 200))
+                w.cover = mem.cover
+            if (mem.coverPng && !Catalog.cleanInlineCover(w.coverPng))
+                w.coverPng = mem.coverPng
+        }
+    }
+
+    function loadedCoverUrl(cid) {
+        cid = Catalog.cleanText(cid, 200)
+        var hit = cid ? coverMem[cid] : null
+        return hit && hit.url ? String(hit.url) : ""
+    }
+
+    function forgetLoadedCover(cid) {
+        cid = Catalog.cleanText(cid, 200)
+        if (!cid || !coverMem[cid]) return
+        var next = {}
+        var k
+        for (k in coverMem) {
+            if (k !== cid) next[k] = coverMem[k]
+        }
+        coverMem = next
+    }
+
     function takeVerifiedRetract(event) {
         var ev = Catalog.readRetract(event)
         if (!ev) return
         if (Catalog.isRetractedCid(retractedJson, ev.cid))
             return
         retractedJson = Catalog.addRetracted(retractedJson, ev)
+        forgetLoadedCover(ev.cid)
         var keep = keepCidSet()
-        works = Catalog.filterRetracted(works, retractedJson, keep)
+        var next = Catalog.filterRetracted(works, retractedJson, keep)
+        // Do not remount every card when this CID is already gone
+        // (Stop sharing already dropped it).
+        if (cidListKey(works) !== cidListKey(next))
+            works = next
         persistSignState()
         // A Keep copy still seeds. Re-announce so other 0.3.7 apps can
         // find the card again; the original poster cannot wipe keepers.
@@ -3100,6 +3163,7 @@ Item {
                 else if (curCover)
                     readyCovers.push(curCover)
             }
+            rememberLoadedCover(cid, loadedCoverUrl(cid), cur)
         }
         for (i = 0; i < readyCovers.length; i++)
             noteCoverReady(readyCovers[i])
@@ -7159,6 +7223,7 @@ Item {
             rememberHiddenCard(work)
             saved.kept = Catalog.removeKept(saved.kept, cid)
             keptRev++
+            forgetLoadedCover(cid)
             works = kept
             persistShelf()
 

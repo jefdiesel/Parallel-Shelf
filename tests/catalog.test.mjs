@@ -1870,6 +1870,8 @@ test("signed announce and retract: verify, forge ignored, 0.3.6 still parses", (
   const hidden = c.filterRetracted([river, tide], retracted, {})
   assert.equal(hidden.length, 1)
   assert.equal(hidden[0].cid, tide.cid)
+  const relisted = c.uniqueCards(c.merge(hidden, [river]))
+  assert.equal(relisted.length, 2)
 
   const withRetract = c.catalogPointer("zDvAfterStop", [tide], {}, {
     identity: owned,

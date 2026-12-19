@@ -179,6 +179,11 @@ Item {
         }
         return false
     }
+    readonly property bool hasKeptWorks: {
+        var _ = lib.keptRev
+        return Catalog.readKept(saved.kept).length > 0
+    }
+    readonly property bool hasAnnounceWorks: hasOwnWorks || hasKeptWorks
 
     property var queue: []
     property var job: null
@@ -531,7 +536,7 @@ Item {
 
     function afterIdentityReady() {
         var n = claimOwnedFromShelf()
-        if (deliveryState === "running" && (n > 0 || hasOwnWorks))
+        if (deliveryState === "running" && (n > 0 || hasAnnounceWorks))
             reannounceOwn()
     }
 
@@ -631,6 +636,10 @@ Item {
         var keep = keepCidSet()
         works = Catalog.filterRetracted(works, retractedJson, keep)
         persistSignState()
+        // A Keep copy still seeds. Re-announce so other 0.3.7 apps can
+        // find the card again; the original poster cannot wipe keepers.
+        if (Catalog.isKeptCid(saved.kept, ev.cid) && deliveryState === "running")
+            reannounceOwn()
     }
 
     function applyRetracts(events) {
@@ -728,7 +737,7 @@ Item {
         id: periodicAnnounce
         interval: Math.max(100, lib.periodicAnnounceMs)
         repeat: true
-        running: lib.deliveryState === "running" && lib.hasOwnWorks
+        running: lib.deliveryState === "running" && lib.hasAnnounceWorks
         onTriggered: lib.reannounceOwn()
     }
     Timer { id: catalogChunkWatch; interval: lib.catalogChunkTimeoutMs; repeat: false; onTriggered: lib.catalogChunkTimedOut() }
@@ -1489,6 +1498,8 @@ Item {
             })
         }
         keptRev++
+        if (deliveryState === "running")
+            reannounceOwn()
     }
 
     function removeKept(work, done) {
@@ -2455,7 +2466,7 @@ Item {
         lastDeliveryError = line
         log(line)
         if (hash && lastAnnounceHash && hash === lastAnnounceHash
-                && (lastAnnounceCid || hasOwnWorks)) {
+                && (lastAnnounceCid || hasAnnounceWorks)) {
             if (lastAnnounceCid) unannounced = lastAnnounceCid
             announcePending = true
             scheduleAnnounceRetry()
@@ -2496,7 +2507,7 @@ Item {
             connectedGiveUp.restart()
             startStoreWhenReady()
             if (unannounced) announce(true)
-            else if (hasOwnWorks) reannounceOwn()
+            else if (hasAnnounceWorks) reannounceOwn()
         })
     }
 
@@ -2672,7 +2683,7 @@ Item {
     }
 
     function reannounceOwn() {
-        if (deliveryState !== "running" || !hasOwnWorks) return
+        if (deliveryState !== "running" || !hasAnnounceWorks) return
         if (!unannounced) {
             var cid = lastAnnounceCid || Catalog.cleanText(saved.catalog, 200)
             if (cid) unannounced = cid
@@ -2684,7 +2695,7 @@ Item {
     function announce(resetBackoff) {
         if (deliveryState !== "running") return
         var cid = unannounced || (announcePending ? (lastAnnounceCid || Catalog.cleanText(saved.catalog, 200)) : "")
-        if (!cid && !(announcePending && hasOwnWorks)) return
+        if (!cid && !(announcePending && hasAnnounceWorks)) return
         if (resetBackoff) {
             announceBackoffStep = 0
             announceRetry.stop()
@@ -2853,7 +2864,10 @@ Item {
         if (Catalog.cleanText(cid, 200) === Catalog.CLEAN_CATALOG_CID)
             return
         listed = Catalog.filterWithdrawn(listed, saved.withdrawn)
-        listed = Catalog.filterRetracted(listed, retractedJson, keepCidSet())
+        // Do not drop incoming cards that a keeper still lists. A signed
+        // retract hides the original poster's listing; a later catalog that
+        // still includes the CID (Keep/seeder) puts it back so others can
+        // pick it up. The original poster cannot wipe keepers.
         // Empty listed is a no-op. Do not pin saved.catalog to an empty
         // launch CID or later Share catalogs are harder to become current.
         if (!listed.length)
@@ -2876,8 +2890,8 @@ Item {
             readKeptList()
         ), saved.withdrawn)
         var before = works.length
-        works = stampLocals(Catalog.uniqueCards(Catalog.filterRetracted(Catalog.filterWithdrawn(
-            Catalog.merge(Catalog.merge(seed, works), listed), saved.withdrawn), retractedJson, keepCidSet())))
+        works = stampLocals(Catalog.uniqueCards(Catalog.filterWithdrawn(
+            Catalog.merge(Catalog.merge(seed, works), listed), saved.withdrawn)))
         persistUniqueKept()
         restoreDests()
         var names = []

@@ -137,6 +137,7 @@ Item {
             verify(stopBody !== null)
             verify(stopBody.text.indexOf("Stop sharing “Signed River”?") === 0)
             verify(stopBody.text.indexOf("Keep keep their copy") >= 0)
+            verify(stopBody.text.indexOf("still serve it") >= 0)
             verify(stopBody.text.indexOf("Copies already in Storage are not deleted") >= 0)
             waitForRendering(stopDlg.confirmButton)
             mouseClick(stopDlg.confirmButton)
@@ -191,19 +192,23 @@ Item {
         function test_keep_copy_stays_after_signed_retract() {
             var ana = install()
             var ben = install()
+            var carol = install()
             running(ana)
             running(ben)
+            running(carol)
 
             var path = file("Documents/keep-copy.txt", "Keep this after retract.")
             share(ana, "Keep After Retract", "Ana", path)
             var cid = ana.shelf.library.works[0].cid
             tryVerify(function () { return ben.shelf.shownOthers.length === 1 }, 5000)
+            tryVerify(function () { return carol.shelf.shownOthers.length === 1 }, 5000)
 
             ben.shelf.open(ben.shelf.shownOthers[0])
             tryVerify(function () { return ben.shelf.shownMine.length === 1 }, 4000,
                       "Ben kept the book on Your Shelf")
             compare(ben.shelf.shownMine[0].kept, true)
             compare(ben.shelf.shownOthers.length, 0)
+            compare(Catalog.identityOwns(ben.shelf.library.publisher, cid), false)
             ben.shelf.closeReader()
 
             ana.shelf.openStopSharing(ana.shelf.shownMine[0])
@@ -216,7 +221,10 @@ Item {
             tryVerify(function () { return ana.shelf.shownMine.length === 0 }, 3000)
             compare(ben.shelf.shownMine.length, 1, "Keep copy stays on Your Shelf")
             compare(ben.shelf.shownMine[0].cid, cid)
-            compare(ben.shelf.shownOthers.length, 0, "listing is not on Parallel Shelf")
+            compare(ben.shelf.shownOthers.length, 0, "keeper sees it on Your Shelf, not Parallel")
+            tryVerify(function () { return carol.shelf.shownOthers.length === 1 }, 5000,
+                      "others can still find it on Parallel Shelf while a Keep seeder exists")
+            compare(carol.shelf.shownOthers[0].cid, cid)
         }
 
         function test_retroactive_claim_signs_mine_not_keep() {

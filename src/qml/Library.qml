@@ -176,6 +176,9 @@ Item {
     property int announceMinMs: 8000
     property int lastAnnounceAt: 0
     property var coverSourceBound: ({})
+    property var coverFileOk: ({})
+    property var coverFileChecked: ({})
+    property int coverFileRev: 0
     property int announceCoverTurn: 0
     readonly property bool hasOwnWorks: {
         var list = lib.works || []
@@ -776,6 +779,12 @@ Item {
         interval: 1500
         repeat: false
         onTriggered: lib.reannounceOwn()
+    }
+    Timer {
+        id: coverFileRevSoon
+        interval: 250
+        repeat: false
+        onTriggered: lib.coverFileRev++
     }
     Timer {
         id: storeRetrySoon
@@ -1655,6 +1664,7 @@ Item {
         var next = Catalog.safeSource(path)
         if (next) map[cid] = next
         saved.holds = JSON.stringify(map)
+        recheckCoverFile(cid)
     }
 
     function forgetHoldSetting(cid) {
@@ -3330,6 +3340,7 @@ Item {
         persistDests()
         if (Catalog.isTransientDest(path))
             stabilizeDest(work, path)
+        recheckCoverFile(cid)
     }
 
     function stabilizeDest(work, path) {
@@ -3448,6 +3459,65 @@ Item {
             takeJson(dir + "/parallel-shelf-sources.json")
             takeJson(dir + "/parallel-shelf-holds.json")
         }
+    }
+
+    // A shelf card is shown only when this install has a usable local file to
+    // draw its cover from (dest, hold, or the shared source). Missing or empty
+    // files keep the card hidden; there is no fetch or retry for it here.
+    function hasCoverFile(work) {
+        var _ = coverFileRev
+        var cid = Catalog.cleanText(work && work.cid, 200)
+        return !!(cid && coverFileOk[cid])
+    }
+
+    function checkCoverFiles(list) {
+        var i
+        for (i = 0; i < (list || []).length; i++)
+            checkCoverFile(list[i])
+    }
+
+    function recheckCoverFile(cid) {
+        cid = Catalog.cleanText(cid, 200)
+        if (!cid || coverFileOk[cid] || !coverFileChecked[cid]) return
+        delete coverFileChecked[cid]
+        checkCoverFile(workByCid(cid))
+    }
+
+    function checkCoverFile(work) {
+        var cid = Catalog.cleanText(work && work.cid, 200)
+        if (!cid || coverFileOk[cid] || coverFileChecked[cid]) return
+        coverFileChecked[cid] = true
+        var paths = [destKnownPath(work), cardHold(work)]
+        if (isMine(work))
+            paths.push(cardSource(work))
+        var seen = {}
+        var todo = []
+        var i
+        for (i = 0; i < paths.length; i++) {
+            var p = Catalog.safeSource(paths[i])
+            if (p && p.charAt(0) === "/" && !seen[p]) {
+                seen[p] = true
+                todo.push(p)
+            }
+        }
+        function tryNext() {
+            if (!todo.length || !files || typeof files.probe !== "function") return
+            var path = todo.shift()
+            files.probe(path, function (n) {
+                if (!destFileReady(work, n)) {
+                    tryNext()
+                    return
+                }
+                var next = {}
+                var k
+                for (k in coverFileOk) next[k] = coverFileOk[k]
+                next[cid] = true
+                coverFileOk = next
+                if (!coverFileRevSoon.running)
+                    coverFileRevSoon.start()
+            })
+        }
+        tryNext()
     }
 
     // Core renders a cover only from a hold or a remembered source. A Parallel

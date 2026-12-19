@@ -734,7 +734,13 @@ Item {
     }
 
     function refresh() {
-        var visibleWorks = library.displayWorks(Catalog.filterWithdrawn(library.works, library.savedWithdrawn))
+        var listedWorks = Catalog.filterWithdrawn(library.works, library.savedWithdrawn)
+        // Covers come from local files: a book with no usable file stays off both shelves.
+        if (typeof library.checkCoverFiles === "function") {
+            library.checkCoverFiles(listedWorks)
+            listedWorks = listedWorks.filter(function (w) { return library.hasCoverFile(w) })
+        }
+        var visibleWorks = library.displayWorks(listedWorks)
         var ownMine = []
         var keptMine = []
         var others = []
@@ -1493,6 +1499,7 @@ Item {
         }
 
         onWorksChanged: root.refresh()
+        onCoverFileRevChanged: root.refresh()
 
         onCatalogCoverReady: function (coverCid) {
             coverCid = Catalog.cleanText(coverCid, 200)

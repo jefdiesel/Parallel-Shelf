@@ -23,7 +23,11 @@ Item {
     // revealBatch of them are appended, revealStaggerMs apart so each fade
     // starts just after the previous one.
     property int revealBatch: 3
-    property int revealStaggerMs: 120
+    property int revealStaggerMs: 70
+    // Covers decode at card size (2x for Retina), off the GUI thread in the
+    // preload. Preload and card must request the same size so the card gets
+    // the decoded pixmap from the cache instead of decoding again.
+    readonly property size coverDecodeSize: Qt.size(276, 392)
     property int warmAhead: 9
     property int warmGiveUpMs: 30000
 
@@ -46,30 +50,35 @@ Item {
         return w && w.cid ? String(w.cid) : ""
     }
 
-    function workByCid(cid) {
-        cid = String(cid || "")
-        if (!cid) return null
-        var list = bay.works || []
-        var i
-        for (i = 0; i < list.length; i++) {
-            if (list[i] && String(list[i].cid || "") === cid)
-                return list[i]
-        }
-        return null
-    }
+    // Rebuilt once per works change (in syncWorkModel, before the model is
+    // touched) so card bindings and reveal steps do not rescan the list.
+    property var workIndex: ({ byCid: {}, order: [] })
 
-    function cidOrder() {
+    function buildWorkIndex() {
         var list = bay.works || []
-        var out = []
+        var map = {}
+        var order = []
         var i
         for (i = 0; i < list.length; i++) {
             var cid = bay.workCidAt(list, i)
-            if (cid) out.push(cid)
+            if (!cid || map[cid]) continue
+            map[cid] = list[i]
+            order.push(cid)
         }
-        return out
+        bay.workIndex = { byCid: map, order: order }
+    }
+
+    function workByCid(cid) {
+        cid = String(cid || "")
+        return cid ? (bay.workIndex.byCid[cid] || null) : null
+    }
+
+    function cidOrder() {
+        return bay.workIndex.order
     }
 
     function syncWorkModel() {
+        bay.buildWorkIndex()
         var order = bay.cidOrder()
         var live = {}
         var i
@@ -255,8 +264,12 @@ Item {
                     width: 1
                     height: 1
                     visible: false
-                    asynchronous: false
-                    cache: false
+                    fillMode: Image.PreserveAspectCrop
+                    sourceSize: bay.coverDecodeSize
+                    asynchronous: !!warm.sandboxUrl
+                    // Legacy page-*.png is rewritten in place and retried by
+                    // name, so only sandbox URLs (immutable) use the cache.
+                    cache: !!warm.sandboxUrl
                     source: warm.src
                     onStatusChanged: {
                         if (status === Image.Ready) {
@@ -693,8 +706,12 @@ Item {
                             objectName: "cardCoverImage"
                             anchors.fill: parent
                             fillMode: Image.PreserveAspectCrop
+                            sourceSize: bay.coverDecodeSize
+                            // Synchronous on purpose: the preload already put
+                            // this pixmap in the cache, so the card is Ready in
+                            // the same frame and never shows an empty face.
                             asynchronous: false
-                            cache: false
+                            cache: coverArt.useSandboxImages
                             visible: status === Image.Ready || (everReady && coverSrc !== "")
                             readonly property bool useSandboxImages: !!(bay.app && bay.app.sandboxImagesActive)
                             property string coverRel: {
@@ -872,13 +889,10 @@ Item {
                             onUseSandboxImagesChanged: armCover()
                             onStatusChanged: {
                                 var name = String(coverSrc || (coverArt.useSandboxImages ? "" : coverRel) || "")
-                                console.log("parallel-shelf: Image.source=" + name
-                                            + " status=" + status
-                                            + " dest=" + (bay.app && !coverArt.useSandboxImages ? bay.app.pathFor(name) : ""))
                                 if (status === Image.Ready) {
                                     coverArt.everReady = true
                                     coverRetry.stop()
-                                    console.log("parallel-shelf: cover ready " + name)
+                                    console.log("parallel-shelf: cover ready " + card.cardCid)
                                     bay.noteCardReady(card.cardCid)
                                     if (bay.app && typeof bay.app.noteCoverReady === "function")
                                         bay.app.noteCoverReady(card.cardCid)

@@ -747,11 +747,8 @@ Item {
     function noteCoverReady(cid) {
         cid = Catalog.cleanText(cid, 200)
         if (!cid || root.coverShown[cid]) return
-        var next = {}
-        var k
-        for (k in root.coverShown) next[k] = true
-        next[cid] = true
-        root.coverShown = next
+        // Read imperatively only (paintAllCovers); no binding needs a notify.
+        root.coverShown[cid] = true
     }
 
     // Display order is frozen at first append. coverReadyFirst used to

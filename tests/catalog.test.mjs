@@ -1883,3 +1883,47 @@ test("signed announce and retract: verify, forge ignored, 0.3.6 still parses", (
   assert.equal(oldBundled.works[0].cid, tide.cid)
 })
 
+test("retroactive owned merge and claimWorks prove publisher after drop", () => {
+  const ident = c.identityFromSeed(c.cryptoMakeSeed("ana-seed-retro"))
+  const disk = c.ownPublished(ident, river.cid, 1)
+  const memory = c.ownPublished(ident, tide.cid, 1)
+  const merged = c.mergeOwnedIdentities(disk, memory)
+  assert.equal(c.identityOwns(merged, river.cid), true)
+  assert.equal(c.identityOwns(merged, tide.cid), true)
+  const parsed = c.readIdentity(c.identityDocument(merged))
+  assert.equal(c.identityOwns(parsed, river.cid), true)
+  assert.equal(c.identityOwns(parsed, tide.cid), true)
+
+  const other = c.identityFromSeed(c.cryptoMakeSeed("ben-seed-retro"))
+  const mixed = c.mergeOwnedIdentities(disk, other)
+  assert.equal(mixed.pub, disk.pub)
+  assert.equal(c.identityOwns(mixed, river.cid), true)
+  assert.equal(c.identityOwns(mixed, tide.cid), false)
+
+  const owned = c.ownPublished(ident, river.cid, 1)
+  const retract = c.retractEvent(owned, river.cid, 2, 1000)
+  const msg = c.catalogPointer("zDvAfterStop", [tide], {}, {
+    identity: owned,
+    ownedCids: { [river.cid]: true },
+    retracts: [retract],
+    claimWorks: [{ cid: river.cid, id: river.id, addedAt: river.addedAt }],
+  })
+  const ann = c.readAnnouncement(msg)
+  assert.equal(ann.retracts[0].cid, river.cid)
+  const pubs = c.verifiedPublishers(ann)
+  assert.equal(pubs[river.cid], owned.pub)
+  assert.equal(c.acceptRetract(ann.retracts[0], JSON.stringify(pubs)).ok, true)
+  const old = oldReadAnnouncement(msg)
+  assert.equal(old.works.length, 1)
+  assert.equal(old.works[0].cid, tide.cid)
+  assert.equal(old.retracts, undefined)
+
+  const unsigned = c.catalogPointer("zDvNoClaim", [tide], {}, {
+    identity: other,
+    ownedCids: {},
+    claimWorks: [{ cid: river.cid, id: river.id, addedAt: river.addedAt }],
+  })
+  const unsignedPubs = c.verifiedPublishers(c.readAnnouncement(unsigned))
+  assert.equal(unsignedPubs[river.cid], undefined)
+})
+

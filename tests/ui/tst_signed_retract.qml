@@ -218,5 +218,32 @@ Item {
             compare(ben.shelf.shownMine[0].cid, cid)
             compare(ben.shelf.shownOthers.length, 0, "listing is not on Parallel Shelf")
         }
+
+        function test_retroactive_claim_signs_mine_not_keep() {
+            var ana = install()
+            var ben = install()
+            running(ana)
+            running(ben)
+
+            var path = file("Documents/retro-sign.txt", "Ana's already listed book.")
+            share(ana, "Already Listed", "Ana", path)
+            var cid = ana.shelf.library.works[0].cid
+            compare(Catalog.identityOwns(ana.shelf.library.publisher, cid), true)
+
+            var ident = ana.shelf.library.publisher
+            ident.owned = {}
+            ana.shelf.library.publisher = ident
+            compare(Catalog.identityOwns(ana.shelf.library.publisher, cid), false)
+            compare(ana.shelf.library.claimOwnedFromShelf(), 1)
+            compare(Catalog.identityOwns(ana.shelf.library.publisher, cid), true)
+
+            tryVerify(function () { return ben.shelf.shownOthers.length === 1 }, 5000)
+            ben.shelf.open(ben.shelf.shownOthers[0])
+            tryVerify(function () { return ben.shelf.shownMine.length === 1 }, 4000,
+                      "Ben kept the book on Your Shelf")
+            compare(ben.shelf.shownMine[0].kept, true)
+            compare(ben.shelf.library.claimOwnedFromShelf(), 0)
+            compare(Catalog.identityOwns(ben.shelf.library.publisher, cid), false)
+        }
     }
 }

@@ -307,6 +307,8 @@ Item {
     property string retractedJson: "[]"
     property string pendingRetractsJson: "[]"
     property var myRetracts: []
+    property var retractClaims: []
+    property bool publisherLoadDone: false
 
     readonly property string catalogTopic: Catalog.topicFor(saved.topicOverride)
     readonly property alias savedOverrides: saved.overrides
@@ -410,6 +412,8 @@ Item {
     function ensurePublisherSync() {
         if (publisher && publisher.pub && publisher.seed)
             return publisher
+        if (!publisherLoadDone)
+            return null
         var id = Catalog.newIdentity(String(Date.now()) + "|" + Math.random()
             + "|" + destFolder() + "|" + String(works.length))
         if (!id) return null
@@ -444,17 +448,33 @@ Item {
     }
 
     function loadPublisherFromDisk() {
-        if (isSettingsTestOrg()) return
-        if (publisher && publisher.seed) return
-        var path = identityPath()
-        if (!path || !files || typeof files.readAll !== "function")
+        if (isSettingsTestOrg()) {
+            publisherLoadDone = true
             return
+        }
+        if (publisher && publisher.seed) {
+            publisherLoadDone = true
+            afterIdentityReady()
+            return
+        }
+        var path = identityPath()
+        if (!path || !files || typeof files.readAll !== "function") {
+            publisherLoadDone = true
+            afterIdentityReady()
+            return
+        }
         files.readAll(path, 0, function () {}, function (bytes) {
             var ident = Catalog.readIdentity(bytes)
-            if (ident)
-                publisher = ident
-            else if (!publisher)
+            if (ident) {
+                if (publisher && publisher.seed && publisher.pub === ident.pub)
+                    publisher = Catalog.mergeOwnedIdentities(ident, publisher)
+                else if (!(publisher && publisher.seed))
+                    publisher = ident
+            }
+            publisherLoadDone = true
+            if (!publisher)
                 ensurePublisherSync()
+            afterIdentityReady()
         })
         var statePath = signStatePath()
         if (!statePath) return
@@ -466,7 +486,53 @@ Item {
                 retractedJson = state.retracted
             if (state.pending && state.pending !== "[]")
                 pendingRetractsJson = state.pending
+            flushPendingRetracts()
         })
+    }
+
+    function originallyPublishedHere(work) {
+        if (!work) return false
+        var cid = Catalog.cleanText(work.cid, 200)
+        if (!cid) return false
+        if (work.kept) return false
+        if (Catalog.isKeptCid(saved.kept, cid)) return false
+        return isMine(work)
+    }
+
+    function claimOwnedFromShelf() {
+        if (!(publisher && publisher.pub && publisher.seed))
+            return 0
+        var claimed = 0
+        var seen = {}
+        function consider(work) {
+            if (!originallyPublishedHere(work)) return
+            var cid = Catalog.cleanText(work.cid, 200)
+            if (!cid || seen[cid]) return
+            seen[cid] = true
+            if (!Catalog.identityOwns(publisher, cid)) {
+                publisher = Catalog.ownPublished(publisher, cid, 1)
+                claimed++
+            }
+            publishersJson = Catalog.rememberPublisher(publishersJson, cid, publisher.pub)
+        }
+        var i
+        var list = works || []
+        for (i = 0; i < list.length; i++)
+            consider(list[i])
+        var listed = Catalog.readCatalog(saved.shelf, true) || []
+        for (i = 0; i < listed.length; i++)
+            consider(listed[i])
+        if (claimed) {
+            persistPublisher()
+            persistSignState()
+        }
+        return claimed
+    }
+
+    function afterIdentityReady() {
+        var n = claimOwnedFromShelf()
+        if (deliveryState === "running" && (n > 0 || hasOwnWorks))
+            reannounceOwn()
     }
 
     function markOwned(cid, seq) {
@@ -496,21 +562,34 @@ Item {
     }
 
     function signOpts() {
-        var ident = ensurePublisherSync()
+        var ident = publisher
+        if (!(ident && ident.pub && ident.seed)) {
+            if (!publisherLoadDone) return null
+            ident = ensurePublisherSync()
+        }
         if (!ident) return null
         var owned = {}
+        var added = false
         var list = works || []
         var i
         for (i = 0; i < list.length; i++) {
             var w = list[i]
             var cid = Catalog.cleanText(w && w.cid, 200)
-            if (cid && isMine(w)) {
+            if (cid && originallyPublishedHere(w)) {
                 owned[cid] = true
-                if (!Catalog.identityOwns(publisher, cid))
+                if (!Catalog.identityOwns(publisher, cid)) {
                     publisher = Catalog.ownPublished(publisher, cid, 1)
+                    added = true
+                }
             }
         }
-        return { identity: publisher, ownedCids: owned, retracts: myRetracts }
+        if (added) persistPublisher()
+        return {
+            identity: publisher,
+            ownedCids: owned,
+            retracts: myRetracts,
+            claimWorks: retractClaims
+        }
     }
 
     function rememberVerifiedPublishers(ann) {
@@ -567,10 +646,29 @@ Item {
         }
     }
 
-    function sendSignedRetract(cid, done) {
+    function sendSignedRetract(cid, work, done) {
         cid = Catalog.cleanText(cid, 200)
-        var ident = ensurePublisherSync()
-        if (!ident || !cid || !Catalog.identityOwns(ident, cid)) {
+        if (typeof work === "function") {
+            done = work
+            work = null
+        }
+        var ident = publisher
+        if (!(ident && ident.pub && ident.seed)) {
+            if (!publisherLoadDone) {
+                if (typeof done === "function") done(false)
+                return
+            }
+            ident = ensurePublisherSync()
+        }
+        if (!ident || !cid) {
+            if (typeof done === "function") done(false)
+            return
+        }
+        if (!Catalog.identityOwns(ident, cid) && originallyPublishedHere(work)) {
+            markOwned(cid, 1)
+            ident = publisher
+        }
+        if (!Catalog.identityOwns(ident, cid)) {
             if (typeof done === "function") done(false)
             return
         }
@@ -588,8 +686,19 @@ Item {
         }
         nextMine.push(event)
         myRetracts = nextMine
+        var claimId = Catalog.safeId(work && work.id)
+        if (claimId) {
+            var nextClaims = []
+            for (i = 0; i < retractClaims.length; i++) {
+                if (retractClaims[i] && retractClaims[i].cid !== cid)
+                    nextClaims.push(retractClaims[i])
+            }
+            nextClaims.push({ cid: cid, id: claimId, addedAt: work.addedAt })
+            retractClaims = nextClaims
+        }
         takeVerifiedRetract(event)
         publishersJson = Catalog.rememberPublisher(publishersJson, cid, ident.pub)
+        persistSignState()
         if (deliveryState !== "running") {
             if (typeof done === "function") done(false)
             return
@@ -1609,6 +1718,8 @@ Item {
             }
             persistUniqueKept()
             restoreDests()
+            if (publisher && publisher.seed)
+                claimOwnedFromShelf()
             return
         }
         var listed = Catalog.filterWithdrawn(onlyMine(Catalog.readCatalog(saved.shelf, true) || []), saved.withdrawn)
@@ -1621,6 +1732,8 @@ Item {
             persistShelf()
         }
         restoreDests()
+        if (publisher && publisher.seed)
+            claimOwnedFromShelf()
     }
 
     function destPdfReady(n) {
@@ -6634,6 +6747,8 @@ Item {
             if (gen !== stopShareGen) return
             // Step 3: remove from shelf & local settings, persist, re-announce.
             // Step 4: add CID to local withdrawn list (capped at 500).
+            if (originallyPublishedHere(work) && !Catalog.identityOwns(publisher, cid))
+                markOwned(cid, 1)
             var canRetract = Catalog.identityOwns(publisher, cid)
             dropCachedBytes(cid)
             var k
@@ -6689,7 +6804,7 @@ Item {
                 publishCatalog(true)
             }
             if (canRetract)
-                sendSignedRetract(cid, afterRetract)
+                sendSignedRetract(cid, work, afterRetract)
             else
                 afterRetract()
         }

@@ -441,6 +441,22 @@ function ownPublished(identity, cid, seq) {
     }
 }
 
+function mergeOwnedIdentities(a, b) {
+    var left = readIdentity(a)
+    var right = readIdentity(b)
+    if (!left) return right
+    if (!right) return left
+    if (left.pub !== right.pub || left.seed !== right.seed) return left
+    var cid
+    var next = left
+    for (cid in right.owned) {
+        var seq = ownedSeq(right, cid)
+        if (!identityOwns(next, cid) || seq > ownedSeq(next, cid))
+            next = ownPublished(next, cid, seq)
+    }
+    return next
+}
+
 function ownedSeq(identity, cid) {
     var ident = readIdentity(identity)
     cid = cleanText(cid, 200)
@@ -520,7 +536,13 @@ function readAuthored(raw) {
         var sig = cleanText(item.sig, 128)
         var seq = Math.max(1, Math.floor(Number(item.seq) || 1))
         if (!cid || !sig) continue
-        out.push({ cid: cid, seq: seq, sig: sig })
+        var row = { cid: cid, seq: seq, sig: sig }
+        var id = safeId(item.id)
+        if (id) {
+            row.id = id
+            row.addedAt = stampAddedAt(item.addedAt)
+        }
+        out.push(row)
     }
     return out
 }
@@ -540,17 +562,20 @@ function verifiedPublishers(ann) {
     var pub = cleanText(ann.pub, 88)
     if (!pub) return map
     var authored = readAuthored(ann.authored)
-    if (!authored.length || !ann.works) return map
+    if (!authored.length) return map
     var byCid = {}
     var i
-    for (i = 0; i < ann.works.length; i++) {
-        var w = ann.works[i]
+    var listed = ann.works || []
+    for (i = 0; i < listed.length; i++) {
+        var w = listed[i]
         var cid = cleanText(w && w.cid, 200)
         if (cid) byCid[cid] = w
     }
     for (i = 0; i < authored.length; i++) {
         var a = authored[i]
         var work = byCid[a.cid]
+        if (!work && a.id)
+            work = { cid: a.cid, id: a.id, addedAt: a.addedAt }
         if (work && verifyWorkAuthored(pub, work, a))
             map[a.cid] = pub
     }
@@ -1546,20 +1571,51 @@ function ownedCidSet(identity, extra) {
     return set
 }
 
-function attachSignatures(obj, identity, ownedExtra, retracts) {
+function authoredEntry(ident, work) {
+    var identOk = readIdentity(ident)
+    var wcid = cleanText(work && work.cid, 200)
+    var id = safeId(work && work.id)
+    if (!identOk || !wcid || !id) return null
+    var seq = ownedSeq(identOk, wcid) || 1
+    var sig = cryptoSign(identOk.seed, workSignText(identOk.pub, wcid, id, work.addedAt, seq))
+    if (!sig) return null
+    return {
+        cid: wcid,
+        seq: seq,
+        sig: sig,
+        id: id,
+        addedAt: stampAddedAt(work.addedAt)
+    }
+}
+
+function attachSignatures(obj, identity, ownedExtra, retracts, claimWorks) {
     var ident = readIdentity(identity)
     if (!ident || !obj) return obj
     var owned = ownedCidSet(ident, ownedExtra)
     var authored = []
+    var seen = {}
     var works = obj.works || []
     var i
     for (i = 0; i < works.length; i++) {
         var w = works[i]
         var wcid = cleanText(w && w.cid, 200)
-        if (!wcid || !owned[wcid]) continue
-        var seq = ownedSeq(ident, wcid) || 1
-        var sig = cryptoSign(ident.seed, workSignText(ident.pub, wcid, w.id, w.addedAt, seq))
-        if (sig) authored.push({ cid: wcid, seq: seq, sig: sig })
+        if (!wcid || !owned[wcid] || seen[wcid]) continue
+        var signed = authoredEntry(ident, w)
+        if (signed) {
+            authored.push(signed)
+            seen[wcid] = true
+        }
+    }
+    var extra = claimWorks || []
+    for (i = 0; i < extra.length; i++) {
+        var claim = extra[i]
+        var claimCid = cleanText(claim && claim.cid, 200)
+        if (!claimCid || !owned[claimCid] || seen[claimCid]) continue
+        var claimSigned = authoredEntry(ident, claim)
+        if (claimSigned) {
+            authored.push(claimSigned)
+            seen[claimCid] = true
+        }
     }
     obj.pub = ident.pub
     if (authored.length) obj.authored = authored
@@ -1580,8 +1636,8 @@ function attachSignatures(obj, identity, ownedExtra, retracts) {
     return obj
 }
 
-function signedPointerText(obj, identity, ownedExtra, retracts, maxBytes) {
-    obj = attachSignatures(obj, identity, ownedExtra, retracts)
+function signedPointerText(obj, identity, ownedExtra, retracts, maxBytes, claimWorks) {
+    obj = attachSignatures(obj, identity, ownedExtra, retracts, claimWorks)
     var text = escapeAscii(JSON.stringify(obj))
     var cap = maxBytes || DELIVERY_BYTES_MAX
     while (text.length > cap) {
@@ -1597,7 +1653,7 @@ function signedPointerText(obj, identity, ownedExtra, retracts, maxBytes) {
             break
         }
         delete obj.sig
-        obj = attachSignatures(obj, identity, ownedExtra, obj.retracts)
+        obj = attachSignatures(obj, identity, ownedExtra, obj.retracts, claimWorks)
         text = escapeAscii(JSON.stringify(obj))
     }
     return text
@@ -1608,7 +1664,8 @@ function catalogPointer(cid, works, priority, signOpts) {
     if (!works || !works.length) {
         var empty = { kind: "shelf", cid: cid }
         if (signOpts && signOpts.identity)
-            return signedPointerText(empty, signOpts.identity, signOpts.ownedCids, signOpts.retracts)
+            return signedPointerText(empty, signOpts.identity, signOpts.ownedCids, signOpts.retracts,
+                0, signOpts.claimWorks)
         return JSON.stringify(empty)
     }
     var ownSet = cidSetOf(priority && priority.ownCids)
@@ -1673,7 +1730,8 @@ function catalogPointer(cid, works, priority, signOpts) {
     }
     var pointer = { kind: "shelf", cid: cid, works: picked }
     if (signOpts && signOpts.identity)
-        return signedPointerText(pointer, signOpts.identity, signOpts.ownedCids, signOpts.retracts)
+        return signedPointerText(pointer, signOpts.identity, signOpts.ownedCids, signOpts.retracts,
+            0, signOpts.claimWorks)
     return escapeAscii(JSON.stringify(pointer))
 }
 

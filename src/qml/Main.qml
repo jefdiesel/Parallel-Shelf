@@ -734,8 +734,10 @@ Item {
         return urls.length ? urls[0] : ""
     }
 
-    // A card stays invisible until its cover picture has arrived. Cards still
-    // waiting go last, so they read as empty shelf space instead of gaps.
+    // A card stays invisible until its cover picture has arrived. Do not
+    // rebuild the shelf model here: that remounts every card and the covers
+    // that already loaded flash off. The delegate already binds opacity to
+    // coverShown / Image.Ready.
     function noteCoverReady(cid) {
         cid = Catalog.cleanText(cid, 200)
         if (!cid || root.coverShown[cid]) return
@@ -744,19 +746,12 @@ Item {
         for (k in root.coverShown) next[k] = true
         next[cid] = true
         root.coverShown = next
-        Qt.callLater(root.refresh)
     }
 
+    // Keep add-time order. Moving newly-ready cards in front of waiting ones
+    // used to rebuild the GridView every time a cover arrived.
     function coverReadyFirst(list) {
-        var ready = []
-        var waiting = []
-        var i
-        for (i = 0; i < list.length; i++) {
-            var cid = Catalog.cleanText(list[i] && list[i].cid, 200)
-            if (cid && root.coverShown[cid]) ready.push(list[i])
-            else waiting.push(list[i])
-        }
-        return ready.concat(waiting)
+        return list || []
     }
 
     function refresh() {

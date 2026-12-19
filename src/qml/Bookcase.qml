@@ -19,6 +19,34 @@ Item {
     property int post: 18
     property int rail: 16
 
+    // GridView remounts every delegate when `works` is a fresh JS array.
+    // Keep a ListModel of cids and only append/remove the tail that changed,
+    // so a new catalog card does not tear down covers that already loaded.
+    ListModel { id: workModel }
+
+    function workCidAt(list, i) {
+        var w = list && list[i]
+        return w && w.cid ? String(w.cid) : ""
+    }
+
+    function syncWorkModel() {
+        var list = bay.works || []
+        var i = 0
+        var n = Math.min(workModel.count, list.length)
+        while (i < n) {
+            if (String(workModel.get(i).cid || "") !== bay.workCidAt(list, i))
+                break
+            i++
+        }
+        while (workModel.count > i)
+            workModel.remove(workModel.count - 1)
+        for (; i < list.length; i++)
+            workModel.append({ cid: bay.workCidAt(list, i) })
+    }
+
+    onWorksChanged: bay.syncWorkModel()
+    Component.onCompleted: bay.syncWorkModel()
+
     Image {
         anchors.fill: parent
         source: "wood-wall.png"
@@ -182,7 +210,7 @@ Item {
             cellWidth: Math.max(168, Math.floor(width / Math.max(1, Math.floor(width / 188))))
             cellHeight: 268
             clip: false
-            model: bay.works
+            model: workModel
             interactive: true
             flickableDirection: Flickable.VerticalFlick
             boundsBehavior: Flickable.StopAtBounds
@@ -193,16 +221,20 @@ Item {
 
             delegate: Item {
                 id: card
+                required property int index
+                required property string cid
                 width: grid.cellWidth
                 height: grid.cellHeight
+                readonly property var modelData: (bay.works && index >= 0 && index < bay.works.length)
+                    ? bay.works[index] : null
+                readonly property string cardCid: cid || (card.modelData ? String(card.modelData.cid || "") : "")
                 readonly property bool coverShown: coverArt.status === Image.Ready
                     || !!(bay.app && bay.app.coverShown && bay.app.coverShown[cardCid])
                 opacity: coverShown ? 1 : 0
                 enabled: coverShown
-
-                required property var modelData
-                required property int index
-                readonly property string cardCid: card.modelData ? String(card.modelData.cid || "") : ""
+                Behavior on opacity {
+                    NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                }
                 readonly property bool openReady: {
                     if (!bay.library || !card.modelData)
                         return false

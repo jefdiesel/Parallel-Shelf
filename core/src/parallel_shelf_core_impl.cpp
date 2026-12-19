@@ -2,6 +2,7 @@
 #include "epub.h"
 #include "file_meta.h"
 #include "file_read.h"
+#include "free_books.h"
 #include "incoming.h"
 #include "lez_file.h"
 #include "page_render.h"
@@ -425,5 +426,66 @@ std::string ParallelShelfCoreImpl::fetchLezToDir(const std::string& cid,
         &err);
     if (res.isEmpty())
         return reply(false, QJsonValue(), err.isEmpty() ? QStringLiteral("Could not fetch from LEZ.") : err);
+    return reply(true, QJsonValue(res), QString());
+}
+
+std::string ParallelShelfCoreImpl::freeCatalogStatus()
+{
+    return reply(true, QJsonValue(parallelShelfFreeCatalogStatus()), QString());
+}
+
+std::string ParallelShelfCoreImpl::freeCatalogUpdate(const std::string& force)
+{
+    QString err;
+    const QJsonObject res = parallelShelfFreeCatalogUpdate(QString::fromStdString(force), &err);
+    if (res.isEmpty())
+        return reply(false, QJsonValue(), err.isEmpty() ? QStringLiteral("Could not update the free book list.") : err);
+    return reply(true, QJsonValue(res), QString());
+}
+
+std::string ParallelShelfCoreImpl::freeCatalogSearch(const std::string& query, const std::string& limit)
+{
+    bool ok = false;
+    QString err;
+    const QJsonArray res = parallelShelfFreeCatalogSearch(
+        QString::fromStdString(query),
+        QString::fromStdString(limit),
+        &ok,
+        &err);
+    if (!ok)
+        return reply(false, QJsonValue(), err.isEmpty() ? QStringLiteral("Could not search the free book list.") : err);
+    return reply(true, QJsonValue(res), QString());
+}
+
+std::string ParallelShelfCoreImpl::fetchGutenbergToDir(const std::string& id)
+{
+    QString err;
+    const QJsonObject res = parallelShelfFetchGutenbergToDir(QString::fromStdString(id), &err);
+    if (res.isEmpty())
+        return reply(false, QJsonValue(), err.isEmpty() ? QStringLiteral("Could not download this book from Project Gutenberg.") : err);
+    return reply(true, QJsonValue(res), QString());
+}
+
+std::string ParallelShelfCoreImpl::openAccessByDoi(const std::string& doi)
+{
+    QString err;
+    const QJsonObject res = parallelShelfOpenAccessByDoi(QString::fromStdString(doi), &err);
+    if (res.isEmpty())
+        return reply(false, QJsonValue(), err.isEmpty() ? QStringLiteral("Could not look up that DOI.") : err);
+    return reply(true, QJsonValue(res), QString());
+}
+
+std::string ParallelShelfCoreImpl::fetchPdfUrlToDir(const std::string& url, const std::string& title)
+{
+    QString err;
+    QJsonObject errValue;
+    const QJsonObject res = parallelShelfFetchPdfUrlToDir(
+        QString::fromStdString(url),
+        QString::fromStdString(title),
+        &err,
+        &errValue);
+    if (res.isEmpty())
+        return reply(false, errValue.isEmpty() ? QJsonValue() : QJsonValue(errValue),
+                     err.isEmpty() ? QStringLiteral("Could not download the PDF.") : err);
     return reply(true, QJsonValue(res), QString());
 }

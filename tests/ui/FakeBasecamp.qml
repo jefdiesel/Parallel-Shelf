@@ -967,6 +967,8 @@ Item {
                 return failed("no peer address given")
             }
             network.storeQueryPeers = (network.storeQueryPeers || []).concat([peer])
+            if (network.storeDialFail && peer.indexOf(network.storeDialFail) >= 0)
+                return failed("PEER_DIAL_FAILURE")
             return ok(JSON.stringify({ messages: storedMessages(JSON.parse(args[0])) }))
         }
         network.mistake("delivery_module has no method " + method)

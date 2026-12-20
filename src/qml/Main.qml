@@ -1634,6 +1634,20 @@ Item {
             upload.note = why
         }
 
+        onFreeBookReady: function (stagedPath, size, title, author, sourceLabel) {
+            if (upload.picker && upload.picker.picking) upload.picker.close()
+            upload.applyChainFile(stagedPath, size, "", "", sourceLabel)
+            var cleanTitle = Catalog.cleanText(title, Catalog.TITLE_MAX)
+            var cleanAuthor = Catalog.cleanText(author, Catalog.AUTHOR_MAX)
+            upload._fillingMeta = true
+            if (cleanTitle) upload.titleInput.text = cleanTitle
+            if (cleanAuthor) upload.authorInput.text = cleanAuthor
+            upload._fillingMeta = false
+            upload.titleAuto = false
+            upload.authorAuto = false
+            upload.autoFilled = false
+        }
+
         onIncomingItemReady: function (source, title) {
             if (root.adding) {
                 library.deferIncoming(source, title)
@@ -2179,6 +2193,7 @@ Item {
         pal: root.pal
         listFolder: function (path, done) { library.listFolder(path, done) }
         files: disk
+        library: library
         homeDir: library.homeDir
         busy: library.sharing
         progress: library.shareProgress

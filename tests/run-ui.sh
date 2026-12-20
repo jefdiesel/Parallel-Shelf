@@ -161,6 +161,13 @@ g++ -std=c++17 -fPIC -o "$work/lez_file" \
   $qt_core_network_flags $zstd_flags
 "$work/lez_file"
 
+# shellcheck disable=SC2086
+g++ -std=c++17 -fPIC -o "$work/free_books" \
+  -I"$repo/core/src" \
+  "$here/free_books.cpp" \
+  $qt_core_network_flags -lz
+"$work/free_books"
+
 export QML2_IMPORT_PATH="$repo/src/qml:$repo/tests${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
 export QML_IMPORT_PATH="$QML2_IMPORT_PATH"
 export QT_QML_IMPORT_PATH="$QML2_IMPORT_PATH"

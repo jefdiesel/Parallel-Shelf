@@ -45,6 +45,13 @@ public:
     std::string fetchLezToDir(const std::string& cid,
                               const std::string& expectedSha256,
                               int64_t maxBytes);
+    // Free public-domain books (Project Gutenberg) and open-access papers (OpenAlex).
+    std::string freeCatalogStatus();
+    std::string freeCatalogUpdate(const std::string& force);
+    std::string freeCatalogSearch(const std::string& query, const std::string& limit);
+    std::string fetchGutenbergToDir(const std::string& id);
+    std::string openAccessByDoi(const std::string& doi);
+    std::string fetchPdfUrlToDir(const std::string& url, const std::string& title);
 
 protected:
     void onContextReady() override;

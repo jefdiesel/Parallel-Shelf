@@ -3393,3 +3393,189 @@ function createIncomingPoller(opts) {
         peekDeferred: function () { return deferred }
     }
 }
+
+// ---- Free books (Project Gutenberg + OpenAlex) ----------------------------
+
+var FREE_CATALOG_UPDATING = "Getting the free book list from Project Gutenberg (about 6 MB, first time only)…"
+var FREE_BOOKS_EMPTY = "No free book matches that."
+var FREE_BOOKS_CREDIT = "Books from Project Gutenberg, public domain in the USA. Check the law where you live."
+var FREE_DOI_NO_COPY = "No free copy of this paper was found."
+var FREE_DOI_CREDIT = "Papers found through OpenAlex. Only free, legal copies are listed."
+var FREE_BOOK_BYTES_MAX = 314572800 // 300 MiB
+
+function normalizeDoiInput(raw) {
+    if (typeof raw !== "string") return ""
+    var s = raw.replace(/^\s+|\s+$/g, "")
+    var low = s.toLowerCase()
+    if (low.indexOf("https://doi.org/") === 0) s = s.substring(16)
+    else if (low.indexOf("http://doi.org/") === 0) s = s.substring(15)
+    else if (low.indexOf("https://dx.doi.org/") === 0) s = s.substring(19)
+    else if (low.indexOf("http://dx.doi.org/") === 0) s = s.substring(18)
+    else if (low.indexOf("doi:") === 0) s = s.substring(4)
+    s = s.replace(/^\s+|\s+$/g, "").toLowerCase()
+    if (!s || s.length > 300) return ""
+    if (!/^10\.\d{4,9}\/\S+$/.test(s)) return ""
+    return s
+}
+
+function showLanguageTag(lang) {
+    var s = cleanText(lang, 24)
+    if (!s) return ""
+    if (s.toLowerCase() === "en") return ""
+    return s
+}
+
+function readFreeCatalogStatus(result) {
+    if (!result || !result.ok) {
+        return {
+            ok: false,
+            have: false,
+            rows: 0,
+            fetchedAt: 0,
+            error: (result && result.error) ? String(result.error) : "Could not check the free book list."
+        }
+    }
+    var val = unwrapJson(result.value)
+    if (!val || typeof val !== "object") {
+        return { ok: true, have: false, rows: 0, fetchedAt: 0, error: "" }
+    }
+    var rows = Number(val.rows)
+    var fetchedAt = Number(val.fetchedAt)
+    return {
+        ok: true,
+        have: val.have === true,
+        rows: (isFinite(rows) && rows > 0) ? Math.floor(rows) : 0,
+        fetchedAt: (isFinite(fetchedAt) && fetchedAt > 0) ? Math.floor(fetchedAt) : 0,
+        error: ""
+    }
+}
+
+function readFreeCatalogUpdate(result) {
+    if (!result || !result.ok) {
+        var err = result && result.error ? String(result.error) : ""
+        if (isNoAnswerError(err))
+            return { ok: false, rows: 0, fetchedAt: 0, error: "Project Gutenberg did not answer in time. Try again." }
+        return { ok: false, rows: 0, fetchedAt: 0, error: err || "Could not get the free book list from Project Gutenberg." }
+    }
+    var val = unwrapJson(result.value)
+    if (!val || typeof val !== "object") {
+        return { ok: false, rows: 0, fetchedAt: 0, error: "Could not read the free book list." }
+    }
+    var rows = Number(val.rows)
+    var fetchedAt = Number(val.fetchedAt)
+    return {
+        ok: true,
+        rows: (isFinite(rows) && rows > 0) ? Math.floor(rows) : 0,
+        fetchedAt: (isFinite(fetchedAt) && fetchedAt > 0) ? Math.floor(fetchedAt) : 0,
+        error: ""
+    }
+}
+
+function readFreeCatalogSearch(result) {
+    if (!result || !result.ok) {
+        var err = result && result.error ? String(result.error) : ""
+        return { ok: false, rows: [], error: err || "Could not search the free book list." }
+    }
+    var val = unwrapJson(result.value)
+    if (!Array.isArray(val)) {
+        return { ok: false, rows: [], error: "Could not read search results." }
+    }
+    var out = []
+    var i
+    for (i = 0; i < val.length; i++) {
+        var item = val[i]
+        if (!item || typeof item !== "object") continue
+        var idNum = Number(item.id)
+        if (!isFinite(idNum) || idNum < 1) continue
+        var title = cleanText(item.title, 200)
+        if (!title) continue
+        out.push({
+            id: Math.floor(idNum),
+            title: title,
+            authors: cleanText(item.authors, 200),
+            language: cleanText(item.language, 24),
+            issued: cleanText(item.issued, 32)
+        })
+    }
+    return { ok: true, rows: out, error: "" }
+}
+
+function readOpenAccessDoi(result) {
+    if (!result || !result.ok) {
+        var err = result && result.error ? String(result.error) : ""
+        if (isNoAnswerError(err))
+            return { ok: false, paper: null, error: "OpenAlex did not answer in time. Try again." }
+        return { ok: false, paper: null, error: err || "Could not look up that DOI." }
+    }
+    var val = unwrapJson(result.value)
+    if (!val || typeof val !== "object") {
+        return { ok: false, paper: null, error: "Could not read the answer from OpenAlex." }
+    }
+    var urls = []
+    var seen = {}
+    var rawUrls = Array.isArray(val.pdfUrls) ? val.pdfUrls : []
+    var i
+    for (i = 0; i < rawUrls.length; i++) {
+        var u = String(rawUrls[i] || "").replace(/^\s+|\s+$/g, "")
+        if (u.indexOf("https://") === 0 && !seen[u]) {
+            seen[u] = true
+            urls.push(u)
+        }
+    }
+    var landing = String(val.landingUrl || "").replace(/^\s+|\s+$/g, "")
+    if (landing.indexOf("https://") !== 0) landing = ""
+    var yearNum = Number(val.year)
+    return {
+        ok: true,
+        paper: {
+            doi: cleanText(val.doi, 300),
+            title: cleanText(val.title, 240),
+            authors: cleanText(val.authors, 240),
+            year: (isFinite(yearNum) && yearNum > 0) ? Math.floor(yearNum) : 0,
+            isOa: val.isOa === true,
+            pdfUrls: urls,
+            landingUrl: landing
+        },
+        error: ""
+    }
+}
+
+function readFreeBookFile(result, defaultSource) {
+    var fallbackSource = defaultSource || "Project Gutenberg"
+    if (!result || !result.ok) {
+        var err = result && result.error ? String(result.error) : ""
+        var errVal = result ? unwrapJson(result.value) : null
+        var errLanding = (errVal && typeof errVal === "object" && typeof errVal.landingUrl === "string")
+            ? errVal.landingUrl.replace(/^\s+|\s+$/g, "") : ""
+        if (errLanding.indexOf("https://") !== 0) errLanding = ""
+        if (isNoAnswerError(err)) {
+            return { ok: false, error: "The download timed out. Try again.", landingUrl: errLanding }
+        }
+        return { ok: false, error: err || "Could not download the file.", landingUrl: errLanding }
+    }
+    var val = unwrapJson(result.value)
+    if (!val || typeof val !== "object") {
+        return { ok: false, error: "Could not read the downloaded file.", landingUrl: "" }
+    }
+    if (val.error && !val.path) {
+        return { ok: false, error: String(val.error), landingUrl: "" }
+    }
+    var sha = String(val.sha256 || "").replace(/^\s+|\s+$/g, "").toLowerCase()
+    var path = typeof val.path === "string" ? val.path : ""
+    var size = Number(val.size !== undefined ? val.size : val.bytes)
+    if (!path || path.charAt(0) !== "/" || path.indexOf("/../") >= 0
+            || !isSha256Hex(sha) || !(size > 0) || size > FREE_BOOK_BYTES_MAX) {
+        return { ok: false, error: "Could not save the downloaded file.", landingUrl: "" }
+    }
+    return {
+        ok: true,
+        path: path,
+        size: size,
+        sha256: sha,
+        contentType: String(val.contentType || val.content_type || "").replace(/^\s+|\s+$/g, ""),
+        filename: String(val.filename || "").replace(/^\s+|\s+$/g, ""),
+        source: String(val.source || fallbackSource).replace(/^\s+|\s+$/g, ""),
+        error: "",
+        landingUrl: ""
+    }
+}

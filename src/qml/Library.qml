@@ -3044,14 +3044,21 @@ Item {
         var inlineN = 0
         var listed = Catalog.readAnnouncement(payload)
         var i
+        var ownN = 0
+        var otherN = 0
+        var yours = keepCidSet()
         if (listed && listed.works) {
             for (i = 0; i < listed.works.length; i++) {
-                if (listed.works[i] && listed.works[i].coverPng)
-                    inlineN++
+                var w = listed.works[i]
+                if (!w) continue
+                if (w.coverPng) inlineN++
+                var listedCid = Catalog.cleanText(w.cid, 200)
+                if (listedCid && yours[listedCid]) ownN++
+                else otherN++
             }
         }
-        stampLog("Shared the shelf list"
-            + (inlineN ? (" with covers for " + inlineN + " book" + (inlineN === 1 ? "" : "s")) : "")
+        stampLog("Shared the shelf list: " + ownN + " of yours, " + otherN + " from others"
+            + (inlineN ? (" (covers for " + inlineN + ")") : "")
             + ".")
         call("delivery_module", "send", [lib.catalogTopic, payload], function (sent) {
             if (gen !== announceGen) return
@@ -3239,6 +3246,7 @@ Item {
         if (Catalog.cleanText(cid, 200) === Catalog.CLEAN_CATALOG_CID)
             return
         listed = Catalog.filterWithdrawn(listed, saved.withdrawn)
+        listed = Catalog.filterRetracted(listed, retractedJson, keepCidSet())
         // Empty listed is a no-op. Do not pin saved.catalog to an empty
         // launch CID or later Share catalogs are harder to become current.
         if (!listed.length)
@@ -3261,8 +3269,10 @@ Item {
             readKeptList()
         ), saved.withdrawn)
         var before = works.length
-        var nextShelf = stampLocals(Catalog.uniqueCards(Catalog.filterWithdrawn(
-            Catalog.merge(Catalog.merge(seed, works), listed), saved.withdrawn)))
+        var nextShelf = stampLocals(Catalog.uniqueCards(Catalog.filterRetracted(
+            Catalog.filterWithdrawn(
+                Catalog.merge(Catalog.merge(seed, works), listed), saved.withdrawn),
+            retractedJson, keepCidSet())))
         // Store history repeats the same catalog many times. Reassigning an
         // identical shelf remounts every card and reloads every cover.
         if (shelfKey(nextShelf) === shelfKey(works))

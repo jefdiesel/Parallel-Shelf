@@ -388,28 +388,44 @@ Item {
             return
         }
         var reg = root.ensureSandboxRegistry()
-        if (inlinePng) {
+        function resolveInline(images) {
+            if (!inlinePng || !images) return null
             var inlineKey = "coverpng:" + inlinePng.substring(0, 48)
             var inlineHit = SandboxImg.lookupCachedSandboxImage(reg, inlineKey)
-            if (inlineHit) {
-                root.retainSandboxImageUrl(inlineHit)
-                if (typeof onDone === "function")
-                    onDone({ ok: true, source: inlineHit, code: "ok", reason: "" })
-                return
-            }
+            if (inlineHit)
+                return { ok: true, source: inlineHit, code: "ok", reason: "" }
             var dataUrl = Catalog.inlineCoverDataUrl(inlinePng)
             var inlineRes = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) {
-                return api.sourceFor(u)
+                return images.sourceFor(u)
             })
             if (inlineRes.ok && inlineRes.source) {
                 SandboxImg.registerSandboxImage(reg, inlineKey, inlineRes.source)
-                root.retainSandboxImageUrl(inlineRes.source)
+                return { ok: true, source: inlineRes.source, code: "ok", reason: "" }
+            }
+            return null
+        }
+        // Inline thumbnails must not skip fetchCatalogCover when work.cover
+        // is set. Use them only when there is no CID, or after that fetch fails.
+        if (!coverCid) {
+            var onlyInline = resolveInline(api)
+            if (onlyInline && onlyInline.source) {
+                root.retainSandboxImageUrl(onlyInline.source)
                 if (typeof onDone === "function")
-                    onDone({ ok: true, source: inlineRes.source, code: "ok", reason: "" })
+                    onDone(onlyInline)
                 return
             }
+            if (typeof onDone === "function")
+                onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+            return
         }
-        if (!coverCid || !library || typeof library.fetchCatalogCover !== "function") {
+        if (!library || typeof library.fetchCatalogCover !== "function") {
+            var noFetch = resolveInline(api)
+            if (noFetch && noFetch.source) {
+                root.retainSandboxImageUrl(noFetch.source)
+                if (typeof onDone === "function")
+                    onDone(noFetch)
+                return
+            }
             if (typeof onDone === "function")
                 onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
             return
@@ -453,8 +469,15 @@ Item {
 
         library.fetchCatalogCover(coverCid, function (path) {
             var liveApi = root.sandboxImagesApi()
+            function failOrInline() {
+                var fallback = resolveInline(liveApi || api)
+                if (fallback)
+                    deliver(fallback)
+                else
+                    deliver({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+            }
             if (!liveApi || !path) {
-                deliver({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+                failOrInline()
                 return
             }
             var hit = SandboxImg.lookupCachedSandboxImage(reg, key)
@@ -463,7 +486,7 @@ Item {
                 return
             }
             if (!disk || typeof disk.readAll !== "function") {
-                deliver({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+                failOrInline()
                 return
             }
             disk.readAll(path, 0, function () {}, function (bytes) {
@@ -473,7 +496,7 @@ Item {
                 else if (Catalog.isJpeg(bytes))
                     dataUrl = "data:image/jpeg;base64," + Catalog.b64encode(bytes)
                 if (!dataUrl) {
-                    deliver({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+                    failOrInline()
                     return
                 }
                 var res = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) {
@@ -481,7 +504,10 @@ Item {
                 })
                 if (res.ok && res.source)
                     SandboxImg.registerSandboxImage(reg, key, res.source)
-                deliver(res)
+                if (res.ok && res.source)
+                    deliver(res)
+                else
+                    failOrInline()
             })
         })
     }
@@ -1032,7 +1058,7 @@ Item {
     }
 
     function bookCountLine() {
-        var count = library.works.length
+        var count = (root.shownMine || []).length + (root.shownOthers || []).length
         return count + (count === 1 ? " book" : " books")
     }
 

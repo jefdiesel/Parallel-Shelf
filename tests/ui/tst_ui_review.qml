@@ -150,6 +150,69 @@ Item {
             verify(stop.mapToItem(texts, 0, 0).y >= texts.height, "buttons sit under the title, not over it")
         }
 
+        function downloadedCover(person, coverCid) {
+            var calls = person.basecamp.calls
+            var i
+            for (i = 0; i < calls.length; i++) {
+                if (calls[i].module === "storage_module" && calls[i].method === "downloadToUrl"
+                        && String(calls[i].args[0]) === coverCid)
+                    return true
+            }
+            return false
+        }
+
+        function destRasterCalls(person) {
+            var n = 0
+            var i
+            for (i = 0; i < person.basecamp.calls.length; i++) {
+                if (person.basecamp.calls[i].module === "parallel_shelf_core"
+                        && (person.basecamp.calls[i].method === "renderPage"
+                            || person.basecamp.calls[i].method === "renderPageDataUrl"))
+                    n++
+            }
+            return n
+        }
+
+        function test_catalog_cover_fetches_cid_even_with_inline() {
+            var a = install({ sandboxImagesEnabled: true })
+            running(a)
+            // Screen tests use HOME under /tmp, which destRoot refuses. Point
+            // covers at a real data dir so fetchCatalogCover can download.
+            a.shelf.library.files.coreDataDir = "/home/ubuntu/ps-cover-data"
+            verify(String(a.shelf.library.destRoot()).indexOf("/home/ubuntu/ps-cover-data") === 0)
+            verify(a.shelf.hasSandboxImagesApi())
+            var pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+            var png = Qt.atob(pngB64)
+            var coverCid = "zDvCoverFetchCid0123456789abcdefghijklmnop"
+            var bookCid = "zDvBookNoDestCid0123456789abcdefghijklmnop"
+            var nextFiles = {}
+            var k
+            for (k in network.files) nextFiles[k] = network.files[k]
+            nextFiles[coverCid] = png
+            network.files = nextFiles
+            var work = {
+                id: "pride-cover-test",
+                title: "Pride and Prejudice",
+                author: "Jane Austen",
+                filename: "pride.pdf",
+                kind: "book",
+                cid: bookCid,
+                cover: coverCid,
+                coverPng: pngB64,
+                addedAt: 1,
+                size: 100
+            }
+            compare(a.shelf.library.destLooksReady(work), false)
+            a.shelf.requestCatalogCover(work, function () {})
+            tryVerify(function () { return downloadedCover(a, coverCid) }, 8000,
+                      "cover CID is fetched from Storage even when coverPng is present")
+            var others = a.shelf.findNamed(a.shelf, "rightCase")
+            verify(others)
+            others.requestCoverUrl(work, function () {})
+            wait(200)
+            compare(destRasterCalls(a), 0)
+        }
+
         function test_add_folds_path_and_lns_until_asked() {
             var a = install()
             running(a)

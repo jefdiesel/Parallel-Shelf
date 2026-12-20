@@ -2009,6 +2009,23 @@ test("signed announce and retract: verify, forge ignored, 0.3.6 still parses", (
   assert.equal(oldBundled.works[0].cid, tide.cid)
 })
 
+test("a later catalog list does not revive a retracted CID unless it is kept", () => {
+  const ident = c.identityFromSeed(c.cryptoMakeSeed("ana-seed-relist"))
+  const retract = c.retractEvent(ident, river.cid, 2, 1000)
+  const retracted = c.addRetracted("[]", retract)
+  const after = c.filterRetracted([river, tide], retracted, {})
+  assert.equal(after.length, 1)
+  assert.equal(after[0].cid, tide.cid)
+  const incoming = [river, tide]
+  const relisted = c.filterRetracted(c.uniqueCards(c.merge(after, incoming)), retracted, {})
+  assert.equal(relisted.length, 1)
+  assert.equal(relisted[0].cid, tide.cid)
+  const keptStay = c.filterRetracted(c.uniqueCards(c.merge(after, incoming)), retracted, {
+    [river.cid]: true,
+  })
+  assert.equal(keptStay.length, 2)
+})
+
 test("retroactive owned merge and claimWorks prove publisher after drop", () => {
   const ident = c.identityFromSeed(c.cryptoMakeSeed("ana-seed-retro"))
   const disk = c.ownPublished(ident, river.cid, 1)

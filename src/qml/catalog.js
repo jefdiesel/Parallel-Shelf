@@ -937,6 +937,89 @@ function inlineCoverDataUrl(raw) {
     return ""
 }
 
+// Cache key for an inline cover picture. It must cover the whole picture: the
+// first bytes of a PNG or JPEG are only its header and size, so every PDF page
+// rendered at the same width looked like one picture and showed one cover.
+// FNV-1a over all of it, plus its length.
+function inlineCoverKey(raw) {
+    var b64 = cleanInlineCover(raw)
+    if (!b64)
+        return ""
+    var h = 0x811c9dc5
+    var i
+    for (i = 0; i < b64.length; i++) {
+        h ^= b64.charCodeAt(i)
+        h = (h * 0x01000193) >>> 0
+    }
+    return "coverpng:" + b64.length + ":" + h.toString(16)
+}
+
+// "png 120x180 4321 bytes" for a log line; the size comes from the header only.
+function inlineCoverInfo(raw) {
+    var b64 = cleanInlineCover(raw)
+    if (!b64) return "none"
+    var digits = b64.replace(/[^A-Za-z0-9+/]/g, "")
+    var head = b64decode(digits.substring(0, 32))
+    var n = Math.floor(digits.length * 3 / 4)
+    function u32(i) {
+        return ((head.charCodeAt(i) << 24) >>> 0) + (head.charCodeAt(i + 1) << 16)
+            + (head.charCodeAt(i + 2) << 8) + head.charCodeAt(i + 3)
+    }
+    if (isPng(head) && head.length >= 24)
+        return "png " + u32(16) + "x" + u32(20) + " " + n + " bytes"
+    if (isJpeg(head))
+        return "jpeg " + n + " bytes"
+    return "unknown " + n + " bytes"
+}
+
+// True for a small JPEG thumbnail that is (nearly) one flat colour: a
+// blank page compresses to well under 0.05 bytes a pixel, while any real
+// cover at thumbnail size needs several times that.
+function inlineCoverLooksBlank(raw) {
+    if (!raw) return false
+    var key = typeof raw === "string" ? raw : String(raw)
+    var hit = _blankMemo[key]
+    if (hit !== undefined) return hit
+    var out = !!inlineCoverLooksBlankUncached(key)
+    _memoRoom()
+    _blankMemo[key] = out
+    return out
+}
+
+function inlineCoverLooksBlankUncached(raw) {
+    var b64 = cleanInlineCover(raw)
+    if (!b64 || b64.length > 12000) return false
+    var bytes = b64decode(b64.replace(/[^A-Za-z0-9+/]/g, ""))
+    if (!isJpeg(bytes)) return false
+    var i = 2
+    while (i + 9 < bytes.length) {
+        if (bytes.charCodeAt(i) !== 0xFF) { i++; continue }
+        var m = bytes.charCodeAt(i + 1)
+        if (m === 0xD8 || m === 0x01 || (m >= 0xD0 && m <= 0xD7) || m === 0xFF) { i += (m === 0xFF ? 1 : 2); continue }
+        var len = (bytes.charCodeAt(i + 2) << 8) | bytes.charCodeAt(i + 3)
+        if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) {
+            var h = (bytes.charCodeAt(i + 5) << 8) | bytes.charCodeAt(i + 6)
+            var w = (bytes.charCodeAt(i + 7) << 8) | bytes.charCodeAt(i + 8)
+            if (!(w > 32 && h > 32)) return false
+            return bytes.length / (w * h) < 0.05
+        }
+        i += 2 + len
+    }
+    return false
+}
+
+// Same list with EPUB books moved after everything else, order kept.
+function epubsLast(list) {
+    var head = []
+    var tail = []
+    for (var i = 0; i < (list || []).length; i++) {
+        var w = list[i]
+        if (w && extensionOf(w.filename) === "epub") tail.push(w)
+        else head.push(w)
+    }
+    return head.concat(tail)
+}
+
 function coverDestName(coverCid) {
     var key = holdName(coverCid)
     if (!key) return ""
@@ -1284,14 +1367,49 @@ function uniqueTitle(list) {
 // that is an own card's author: the shared card stays and the stranger's
 // is folded under it. A kept card does not fold stranger titles. A
 // stranger's card never hides another card, whatever addedAt it claims.
-function uniqueCards(list) {
+// Same file uploaded twice has two CIDs. Same name and same byte size is
+// the same book: keep the copy this install holds, else the newest upload
+// (an old upload nobody seeds any more is the usual leftover).
+function fileKey(w) {
+    var name = cleanText(w && w.filename, 300).toLowerCase()
+    var size = Math.floor(Number(w && w.size) || 0)
+    return name && size > 0 ? name + "|" + size : ""
+}
+
+function dropSameFile(list, isHeld) {
+    var held = typeof isHeld === "function" ? isHeld : isHeldCard
+    var best = {}
+    var i
+    for (i = 0; i < (list || []).length; i++) {
+        var w = list[i]
+        var key = fileKey(w)
+        if (!key) continue
+        var cur = best[key]
+        if (!cur) { best[key] = w; continue }
+        var wh = held(w)
+        var ch = held(cur)
+        if (wh !== ch) { if (wh) best[key] = w; continue }
+        if (stampAddedAt(w.addedAt) > stampAddedAt(cur.addedAt)) best[key] = w
+    }
+    var out = []
+    for (i = 0; i < (list || []).length; i++) {
+        var x = list[i]
+        var k = fileKey(x)
+        if (k && best[k] !== x) continue
+        out.push(x)
+    }
+    return out
+}
+
+function uniqueCards(list, isHeld) {
+    var own = typeof isHeld === "function" ? isHeld : isOwnCard
     var ordered = byAddTime(uniqueCid(list))
     var titles = {}
     var authors = {}
     var i
     for (i = 0; i < ordered.length; i++) {
         var o = ordered[i]
-        if (!isOwnCard(o)) continue
+        if (!own(o)) continue
         var ot = titleKey(o.title)
         var oa = authorKey(o.author)
         if (ot) titles[ot] = true
@@ -1301,7 +1419,7 @@ function uniqueCards(list) {
     for (i = 0; i < ordered.length; i++) {
         var w = ordered[i]
         if (!w) continue
-        if (!isOwnCard(w)) {
+        if (!own(w)) {
             var t = titleKey(w.title)
             var a = authorKey(w.author)
             if (t && (titles[t] || authors[t]))
@@ -1419,24 +1537,32 @@ function revealBatch(order, revealed, ready, skip, max, force) {
 // CIDs whose cover should be loading off the grid: the next `ahead`
 // unrevealed ones in slot order, plus revealed cards whose own picture
 // has not arrived yet (their preload keeps the cached URL alive).
-function warmCids(order, revealed, cardReady, skip, ahead) {
+// maxWaiting caps the revealed-but-unpainted ones (big shelves: only the
+// first few keep a preload; cards further down load when they scroll in).
+function warmCids(order, revealed, cardReady, skip, ahead, maxWaiting) {
     revealed = revealed || {}
     cardReady = cardReady || {}
     skip = skip || {}
     ahead = Math.max(1, Number(ahead) || 9)
+    var capWaiting = Number(maxWaiting) > 0 ? Number(maxWaiting) : Infinity
     var out = []
     var queued = 0
+    var waiting = 0
     var i
     for (i = 0; i < (order || []).length; i++) {
         var cid = String(order[i] || "")
         if (!cid) continue
         if (revealed[cid]) {
-            if (!cardReady[cid]) out.push(cid)
+            if (!cardReady[cid] && waiting < capWaiting) {
+                out.push(cid)
+                waiting++
+            }
             continue
         }
         if (skip[cid] || queued >= ahead) continue
         out.push(cid)
         queued++
+        if (queued >= ahead && waiting >= capWaiting) break
     }
     return out
 }
@@ -1749,7 +1875,32 @@ function publicWork(w) {
     return item
 }
 
+// Thumbnail checks run per book on every shelf rebuild; with thousands of
+// books, re-checking the same text each time cost ~0.7 s per rebuild.
+// Answers are pure, so they are remembered per thumbnail text.
+var _inlineMemo = {}
+var _blankMemo = {}
+var _memoCount = 0
+function _memoRoom() {
+    if (++_memoCount > 20000) {
+        _inlineMemo = {}
+        _blankMemo = {}
+        _memoCount = 0
+    }
+}
+
 function cleanInlineCover(raw) {
+    if (!raw) return ""
+    var key = typeof raw === "string" ? raw : String(raw)
+    var hit = _inlineMemo[key]
+    if (hit !== undefined) return hit
+    var out = cleanInlineCoverUncached(key)
+    _memoRoom()
+    _inlineMemo[key] = out
+    return out
+}
+
+function cleanInlineCoverUncached(raw) {
     var s = String(raw || "").replace(/\s+/g, "")
     if (s.indexOf("data:image/png;base64,") === 0)
         s = s.substring("data:image/png;base64,".length)
@@ -3008,9 +3159,25 @@ function removeKept(raw, cid) {
     return JSON.stringify(out)
 }
 
+// isKeptCid runs per book on every shelf rebuild; reading the kept list
+// (parse + clean + dedupe) each time was the bulk of a rebuild on a big
+// shelf. The set of kept CIDs is remembered per saved text.
+var _keptSetText = null
+var _keptSet = null
 function isKeptCid(rawOrList, cid) {
     var key = cleanText(cid, 200)
     if (!key) return false
+    if (typeof rawOrList === "string" || rawOrList === undefined || rawOrList === null) {
+        var text = String(rawOrList || "")
+        if (text !== _keptSetText) {
+            var kept = readKept(text)
+            var set = {}
+            for (var n = 0; n < kept.length; n++) set[kept[n].cid] = true
+            _keptSet = set
+            _keptSetText = text
+        }
+        return !!_keptSet[key]
+    }
     var list = readKept(rawOrList)
     var i
     for (i = 0; i < list.length; i++) {

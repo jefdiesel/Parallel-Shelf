@@ -126,6 +126,11 @@ Item {
     property var coverJobs: []
     property int coverJobsActive: 0
     readonly property int coverJobsMax: 2
+    property int pdfJobsActive: 0
+    property real shelfOpenedAt: 0
+    property bool epubRecheckArmed: false
+    property int epubHoldMinMs: 1500
+    property int epubHoldMaxMs: 15000
     property int coverJobTimeoutMs: 35000
     readonly property bool sandboxImagesActive: {
         var _h = root.sandboxImagesHost
@@ -265,6 +270,11 @@ Item {
         }
 
         disk.renderPageDataUrl(cid, n, w, function (dataUrl, err) {
+            // Page 1 at card size is this book's cover: keep it on disk so the
+            // card never needs this render again (restart, Remove, no Storage).
+            if (dataUrl && n === 0 && w <= 800 && dataUrl.length <= 2000000 && library
+                    && typeof library.rememberDrawnCover === "function")
+                library.rememberDrawnCover(cid, dataUrl)
             var liveApi = root.sandboxImagesApi()
             if (!liveApi) {
                 deliver({ ok: false, source: "", code: "error", reason: "Could not draw this page." })
@@ -291,6 +301,96 @@ Item {
                 SandboxImg.registerSandboxImage(reg, key, res.source)
             deliver(res)
         })
+    }
+
+    // A cover saved by library.rememberDrawnCover, read straight from disk.
+    function requestDrawnCover(work, onDone) {
+        var cid = Catalog.cleanText(work && work.cid, 200)
+        var api = root.sandboxImagesApi()
+        function fail() {
+            if (typeof onDone === "function")
+                onDone({ ok: false, source: "", code: "error", reason: "no drawn cover" })
+        }
+        if (!cid || !api || !library || typeof library.hasDrawnCover !== "function"
+                || !library.hasDrawnCover(cid) || !disk || typeof disk.readAll !== "function") {
+            fail()
+            return
+        }
+        var reg = root.ensureSandboxRegistry()
+        var key = "drawn:" + cid
+        var cached = SandboxImg.lookupCachedSandboxImage(reg, key)
+        if (cached) {
+            root.retainSandboxImageUrl(cached)
+            if (typeof onDone === "function")
+                onDone({ ok: true, source: cached, code: "ok", reason: "" })
+            return
+        }
+        var path = library.drawnCoverPath(cid)
+        if (!path) {
+            fail()
+            return
+        }
+        // One read per file however many cards ask: each read is many core calls.
+        var flight = SandboxImg.safeMapGet(root.sandboxImageInFlight, key)
+        if (flight) {
+            flight.push(onDone)
+            return
+        }
+        var askers = [onDone]
+        SandboxImg.safeMapSet(root.sandboxImageInFlight, key, askers)
+        onDone = function (res) {
+            SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
+            for (var q = 0; q < askers.length; q++) {
+                var cb = askers[q]
+                if (typeof cb !== "function") continue
+                if (q > 0 && res && res.ok && res.source) root.retainSandboxImageUrl(res.source)
+                try { cb(res) } catch (e) {}
+            }
+        }
+        function readIt(n) {
+        disk.readAll(path, n, function () {}, function (bytes) {
+            var liveApi = root.sandboxImagesApi()
+            if (!liveApi || !(Catalog.isPng(bytes) || Catalog.isJpeg(bytes))) {
+                // A failed read is often core still starting, not a missing
+                // file: keep the record and let the card use its other routes.
+                fail()
+                return
+            }
+            var hit = SandboxImg.lookupCachedSandboxImage(reg, key)
+            if (hit) {
+                root.retainSandboxImageUrl(hit)
+                if (typeof onDone === "function")
+                    onDone({ ok: true, source: hit, code: "ok", reason: "" })
+                return
+            }
+            var mime = Catalog.isJpeg(bytes) ? "image/jpeg" : "image/png"
+            var res = SandboxImg.resolveSandboxDataUrl("data:" + mime + ";base64," + Catalog.b64encode(bytes),
+                function (u) { return liveApi.sourceFor(u) })
+            if (res.ok && res.source) {
+                SandboxImg.registerSandboxImage(reg, key, res.source)
+                root.retainSandboxImageUrl(res.source)
+                if (typeof onDone === "function")
+                    onDone({ ok: true, source: res.source, code: "ok", reason: "" })
+                return
+            }
+            fail()
+        })
+        }
+        // Old saves were full-size page renders; past 1.5 MB a page render
+        // is cheaper than reading the file through core.
+        if (typeof disk.probe === "function") {
+            disk.probe(path, function (n) {
+                if (!(n > 0) || n > 1500 * 1024) {
+                    if (n > 1500 * 1024 && typeof library.forgetDrawnCover === "function")
+                        library.forgetDrawnCover(cid)
+                    onDone({ ok: false, source: "", code: "error", reason: "drawn cover too large" })
+                    return
+                }
+                readIt(n)
+            })
+        } else {
+            readIt(0)
+        }
     }
 
     function requestShelfCover(work, kind, onDone) {
@@ -322,10 +422,54 @@ Item {
         root.pumpShelfCovers()
     }
 
+    // PDF covers first. An EPUB cover is dug out of the book file by core,
+    // which is slow and blocks core for everything else, so EPUBs wait until
+    // no PDF cover is rendering or downloading (at most epubHoldMaxMs after
+    // the shelf opens).
+    // Last-resort cover source for a card on screen (see Library).
+    function fetchCoverSource(work) {
+        if (library && typeof library.prefetchEpubCover === "function")
+            library.prefetchEpubCover(work)
+    }
+
+    function pdfCoversBusy() {
+        var now = Date.now()
+        if (!root.shelfOpenedAt) root.shelfOpenedAt = now
+        if (now - root.shelfOpenedAt >= root.epubHoldMaxMs) return false
+        if (now - root.shelfOpenedAt < root.epubHoldMinMs) return true
+        if (root.pdfJobsActive > 0) return true
+        var jobs = root.coverJobs || []
+        for (var i = 0; i < jobs.length; i++) {
+            if (jobs[i].kind === "pdf") return true
+        }
+        if (library && library.coverFetches) {
+            for (var k in library.coverFetches) return true
+        }
+        return false
+    }
+
     function pumpShelfCovers() {
         while (root.coverJobsActive < root.coverJobsMax && (root.coverJobs || []).length) {
             var jobs = root.coverJobs.slice()
-            var job = jobs.shift()
+            var pick = -1
+            var i
+            for (i = 0; i < jobs.length; i++) {
+                if (jobs[i].kind === "pdf") { pick = i; break }
+            }
+            if (pick < 0) {
+                if (root.pdfCoversBusy()) {
+                    if (library && typeof library.afterMs === "function" && !root.epubRecheckArmed) {
+                        root.epubRecheckArmed = true
+                        library.afterMs(500, function () {
+                            root.epubRecheckArmed = false
+                            root.pumpShelfCovers()
+                        })
+                    }
+                    return
+                }
+                pick = 0
+            }
+            var job = jobs.splice(pick, 1)[0]
             root.coverJobs = jobs
             root.runShelfCover(job)
         }
@@ -333,11 +477,13 @@ Item {
 
     function runShelfCover(job) {
         root.coverJobsActive++
+        if (job.kind === "pdf") root.pdfJobsActive++
         var settled = false
         function settle(res) {
             if (settled) return
             settled = true
             root.coverJobsActive = Math.max(0, root.coverJobsActive - 1)
+            if (job.kind === "pdf") root.pdfJobsActive = Math.max(0, root.pdfJobsActive - 1)
             var i
             for (i = 0; i < job.waiters.length; i++) {
                 try {
@@ -384,6 +530,9 @@ Item {
     function requestCatalogCover(work, onDone) {
         var coverCid = Catalog.cleanText(work && work.cover, 200)
         var inlinePng = Catalog.cleanInlineCover(work && work.coverPng)
+        // Some sharers attach an all-white thumbnail. A title card reads
+        // better than a white page.
+        if (inlinePng && Catalog.inlineCoverLooksBlank(inlinePng)) inlinePng = ""
         var api = root.sandboxImagesApi()
         if ((!coverCid && !inlinePng) || !api) {
             if (typeof onDone === "function")
@@ -393,7 +542,7 @@ Item {
         var reg = root.ensureSandboxRegistry()
         function resolveInline(images) {
             if (!inlinePng || !images) return null
-            var inlineKey = "coverpng:" + inlinePng.substring(0, 48)
+            var inlineKey = Catalog.inlineCoverKey(inlinePng)
             var inlineHit = SandboxImg.lookupCachedSandboxImage(reg, inlineKey)
             if (inlineHit)
                 return { ok: true, source: inlineHit, code: "ok", reason: "" }
@@ -401,6 +550,9 @@ Item {
             var inlineRes = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) {
                 return images.sourceFor(u)
             })
+            console.log("parallel-shelf: inline cover \"" + Catalog.cleanText(work && work.title, 60)
+                + "\" " + Catalog.inlineCoverInfo(inlinePng)
+                + " -> " + (inlineRes.ok ? "ok" : ("failed " + (inlineRes.reason || inlineRes.code || ""))))
             if (inlineRes.ok && inlineRes.source) {
                 SandboxImg.registerSandboxImage(reg, inlineKey, inlineRes.source)
                 return { ok: true, source: inlineRes.source, code: "ok", reason: "" }
@@ -561,7 +713,30 @@ Item {
             }
         }
 
-        disk.epubInfo(cid, function (info, err) {
+        // A book removed from Your Shelf loses its hold record, so core no
+        // longer finds the EPUB by CID even though the downloaded copy is
+        // still here. Point core at that copy once, then ask again.
+        function relinkDownloaded(then) {
+            var work = library && typeof library.workByCid === "function" ? library.workByCid(cid) : null
+            var path = work && typeof library.destKnownPath === "function" ? String(library.destKnownPath(work) || "") : ""
+            if (!path || path.charAt(0) !== "/" || typeof disk.caller !== "function") {
+                then(false)
+                return
+            }
+            disk.caller("parallel_shelf_core", "writeHold", [cid, path], function (r) {
+                then(!!(r && r.ok))
+            }, 15000)
+        }
+        var relinked = false
+        function onInfo(info, err) {
+            if (!(info && info.coverDataUrl) && !relinked) {
+                relinked = true
+                relinkDownloaded(function (ok) {
+                    if (ok) disk.epubInfo(cid, onInfo)
+                    else onInfo(info, err)
+                })
+                return
+            }
             var liveApi = root.sandboxImagesApi()
             if (!liveApi) {
                 deliver({ ok: false, source: "", code: "error", reason: "cover unavailable" })
@@ -585,10 +760,16 @@ Item {
             var res = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) {
                 return liveApi.sourceFor(u)
             })
-            if (res.ok && res.source)
+            if (res.ok && res.source) {
                 SandboxImg.registerSandboxImage(reg, key, res.source)
+                // Keep it on disk: once the book leaves Your Shelf its card
+                // on Parallel Shelf still has this cover.
+                if (library && typeof library.rememberDrawnCover === "function")
+                    library.rememberDrawnCover(cid, dataUrl)
+            }
             deliver(res)
-        })
+        }
+        disk.epubInfo(cid, onInfo)
     }
 
     Component.onCompleted: {
@@ -758,9 +939,10 @@ Item {
         if (coverCid)
             add(SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry, "cover:" + coverCid))
         var inlinePng = Catalog.cleanInlineCover(work.coverPng)
+        if (inlinePng && Catalog.inlineCoverLooksBlank(inlinePng)) inlinePng = ""
         if (inlinePng)
             add(SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry,
-                "coverpng:" + inlinePng.substring(0, 48)))
+                Catalog.inlineCoverKey(inlinePng)))
         return urls
     }
 
@@ -786,8 +968,69 @@ Item {
         return list || []
     }
 
+    // Lists arrive from many people, covers land, files get checked: each
+    // used to rebuild both shelves on the spot. Changes now gather for a
+    // moment and the shelves rebuild once. The first build is immediate.
+    property int refreshCount: 0
+    Timer {
+        id: refreshSoon
+        interval: 150
+        onTriggered: root.refreshNow()
+    }
+
     function refresh() {
+        if (root.refreshCount === 0) {
+            root.refreshNow()
+            return
+        }
+        if (!refreshSoon.running) refreshSoon.start()
+    }
+
+    function refreshNow() {
+        root.refreshCount++
+        var t0 = Date.now()
+        root.refreshBody()
+        var took = Date.now() - t0
+        if (took >= 100)
+            console.log("parallel-shelf: shelf rebuild " + took + "ms for "
+                + (library.works || []).length + " books")
+    }
+
+    property var bigTestWorks: []
+
+    // Made-up Parallel books for the local scale test (see saved.bigShelfTest).
+    // Two in three borrow a real book's thumbnail; the rest have no cover, so
+    // the file checks for cover-less books are exercised too.
+    function bigShelfTestWorks(real) {
+        var n = typeof library.bigShelfTestCount === "function" ? library.bigShelfTestCount() : 0
+        if (!(n > 0)) return []
+        if (root.bigTestWorks.length === n) return root.bigTestWorks
+        var thumbs = []
+        for (var r = 0; r < (real || []).length; r++) {
+            var inl = Catalog.cleanInlineCover(real[r].coverPng)
+            if (inl && !Catalog.inlineCoverLooksBlank(inl)) thumbs.push(real[r].coverPng)
+        }
+        var out = []
+        for (var i = 0; i < n; i++) {
+            out.push({
+                cid: "zBigShelfTest" + String(100000 + i),
+                title: "Scale test book " + (i + 1),
+                author: "Test author " + (i % 97),
+                filename: "scale-test-" + i + ".pdf",
+                size: 100000 + i,
+                addedAt: 1790000000000 + i,
+                publisher: "scale-test",
+                coverPng: (i % 3 !== 2 && thumbs.length) ? thumbs[i % thumbs.length] : ""
+            })
+        }
+        root.bigTestWorks = out
+        console.log("parallel-shelf: scale test with " + n + " made-up books")
+        return out
+    }
+
+    function refreshBody() {
         var listedWorks = Catalog.filterWithdrawn(library.works, library.savedWithdrawn)
+        listedWorks = listedWorks.concat(root.bigShelfTestWorks(listedWorks))
         // A book with nothing to draw a cover from stays off both shelves.
         if (typeof library.checkCoverFiles === "function") {
             library.checkCoverFiles(listedWorks)
@@ -830,7 +1073,13 @@ Item {
         for (i = 0; i < mine.length; i++)
             if (mine[i] && mine[i].cid) mineCids[String(mine[i].cid)] = true
         others = others.filter(function (o) { return !(o && o.cid && mineCids[String(o.cid)]) })
-        var combined = Catalog.uniqueCards(mine.concat(others))
+        // Cards on Your Shelf count as held here (own or kept), so a Parallel
+        // copy of the same book (same title, or same file under an old CID)
+        // stays off Parallel Shelf.
+        function heldHere(w) {
+            return !!(w && w.cid && mineCids[String(w.cid)])
+        }
+        var combined = Catalog.uniqueCards(Catalog.dropSameFile(mine.concat(others), heldHere), heldHere)
         var nextMine = []
         var nextOthers = []
         for (i = 0; i < combined.length; i++) {
@@ -839,8 +1088,10 @@ Item {
             if (cardCid && mineCids[cardCid]) nextMine.push(card)
             else nextOthers.push(card)
         }
-        nextMine = Catalog.freezeWorkList(shownMine, nextMine)
-        nextOthers = Catalog.freezeWorkList(shownOthers, nextOthers)
+        // EPUBs stand after the PDFs (each group keeps its order): their
+        // covers come last, so the first rows fill in quickly.
+        nextMine = Catalog.freezeWorkList(shownMine, Catalog.epubsLast(nextMine))
+        nextOthers = Catalog.freezeWorkList(shownOthers, Catalog.epubsLast(nextOthers))
         var nextShown = nextMine.concat(nextOthers)
         var mineChanged = !root.sameWorkList(shownMine, nextMine)
         var othersChanged = !root.sameWorkList(shownOthers, nextOthers)
@@ -1026,7 +1277,7 @@ Item {
 
     function othersEmptyLine() {
         if (root.query) return "Nothing from others matches that search."
-        if (library.deliveryState === "starting") return "Looking for books from others…"
+        if (library.deliveryState === "starting" || root.othersSyncing()) return "Looking for books from others…"
         if (library.deliveryState === "down") return "Logos Delivery is not running, so books from others cannot load."
         if (library.reconnectNeeded) return "Could not load books from others."
         return "No books from others yet."
@@ -1047,6 +1298,21 @@ Item {
             library.reconnectNow(true)
     }
 
+    // Lists keep arriving for a while after the first Store answer; the
+    // bay stays "looking" through that instead of flashing "no books".
+    property bool othersWarmup: true
+    Timer {
+        running: library && (library.historyAnswered || library.reconnectNeeded) && root.othersWarmup
+        interval: 12000
+        onTriggered: root.othersWarmup = false
+    }
+    Timer {
+        // Never spin forever.
+        running: root.othersWarmup
+        interval: 45000
+        onTriggered: root.othersWarmup = false
+    }
+
     function othersSyncing() {
         if (!library)
             return false
@@ -1054,6 +1320,8 @@ Item {
             return true
         if (library.deliveryState === "down")
             return false
+        if (root.othersWarmup && !library.reconnectNeeded && (root.shownOthers || []).length === 0)
+            return true
         var j = library.job
         if (j && j.kind === "catalog")
             return true
@@ -1954,6 +2222,7 @@ Item {
             works: root.shownMine
             revealBatch: root.shelfRevealBatch
             heading: "Your Shelf"
+            loadingLine: "Loading your books…"
             emptyLine: root.mineEmptyLine()
             // Your Shelf is local: only Storage being down is a reason to
             // retry here. Delivery trouble belongs to the Parallel side.
@@ -1979,6 +2248,7 @@ Item {
             works: root.shownOthers
             revealBatch: root.shelfRevealBatch
             heading: "Parallel Shelf"
+            loadingLine: "Looking for books from others…"
             emptyLine: root.othersEmptyLine()
             syncing: root.othersSyncing()
             canRetry: library.storageState === "down" || library.deliveryState === "down" || library.reconnectNeeded
@@ -2100,7 +2370,7 @@ Item {
             y: root.narrow ? heading.y + heading.height + 8 : 16
             pal: root.roomPal
             primary: true
-            text: "Add to Shelf (Local PDF)"
+            text: "Add to Shelf (Local PDF or LNS name)"
             onClicked: root.openAdd()
         }
 
@@ -2112,6 +2382,7 @@ Item {
             x: add.x
             y: add.y + add.height
             pal: root.roomPal
+            primary: true
             text: "Gutenberg Shelf (Online search)"
             onClicked: root.openGutenberg()
         }
@@ -2429,7 +2700,12 @@ Item {
         if (on) {
             root.rebuildDashboard()
             if (!root.dashboardOpen && library && typeof library.stampLog === "function") {
-                var y = root.dashYours ? root.dashYours.length : 0
+                var hiddenN = 0
+                var hr
+                for (hr = 0; hr < (root.dashYours || []).length; hr++) {
+                    if (root.dashYours[hr] && root.dashYours[hr].state === "hidden here") hiddenN++
+                }
+                var y = (root.dashYours ? root.dashYours.length : 0) - hiddenN
                 var p = root.dashOthers ? root.dashOthers.length : 0
                 var keptN = 0
                 var r
@@ -2439,6 +2715,7 @@ Item {
                 }
                 library.stampLog("Opened Dashboard: " + y + " of yours"
                                  + (keptN ? (" (" + keptN + " kept)") : "")
+                                 + (hiddenN ? (", " + hiddenN + " hidden here") : "")
                                  + ", " + p + " on Parallel Shelf.")
             }
             root.dashboardOpen = true
@@ -2483,6 +2760,8 @@ Item {
             yours: root.dashYours
             others: root.dashOthers
             logText: library.syncLogText
+            logRows: library.syncLogRows
+            logCopyText: library.syncLogRows.length ? library.syncLogCopyText() : ""
             onCloseRequested: root.setDashboardOpen(false)
             onOpenRequested: function (w) {
                 root.setDashboardOpen(false)

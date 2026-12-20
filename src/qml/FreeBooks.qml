@@ -364,25 +364,32 @@ Item {
                 }
             }
 
-            Text {
-                id: bookStatusText
-                objectName: "shelf.free.bookStatus"
+            Item {
+                id: bookStatusBox
                 anchors.top: bookSearchRow.bottom
-                anchors.topMargin: 6
+                anchors.topMargin: box.bookStatus.length > 0 ? 6 : 0
                 anchors.left: parent.left
                 anchors.right: parent.right
-                wrapMode: Text.WordWrap
-                textFormat: Text.PlainText
-                color: box.pal ? box.pal.tealDeep : "#4f686f"
-                font.pixelSize: 12
-                text: box.bookStatus
-                height: text.length > 0 ? implicitHeight : 0
+                height: box.bookStatus.length > 0 ? bookStatusText.implicitHeight : 0
+
+                Text {
+                    id: bookStatusText
+                    objectName: "shelf.free.bookStatus"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    visible: text.length > 0
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
+                    color: box.pal ? box.pal.tealDeep : "#4f686f"
+                    font.pixelSize: 12
+                    text: box.bookStatus
+                }
             }
 
             ListView {
                 id: bookList
                 objectName: "shelf.free.bookList"
-                anchors.top: bookStatusText.bottom
+                anchors.top: bookStatusBox.bottom
                 anchors.topMargin: 6
                 anchors.bottom: bookCreditText.top
                 anchors.bottomMargin: 8
@@ -532,24 +539,31 @@ Item {
                 }
             }
 
-            Text {
-                id: doiStatusText
-                objectName: "shelf.free.doiStatus"
+            Item {
+                id: doiStatusBox
                 anchors.top: doiSearchRow.bottom
-                anchors.topMargin: 6
+                anchors.topMargin: box.doiStatus.length > 0 ? 6 : 0
                 anchors.left: parent.left
                 anchors.right: parent.right
-                wrapMode: Text.WordWrap
-                textFormat: Text.PlainText
-                color: box.pal ? box.pal.tealDeep : "#4f686f"
-                font.pixelSize: 12
-                text: box.doiStatus
-                height: text.length > 0 ? implicitHeight : 0
+                height: box.doiStatus.length > 0 ? doiStatusText.implicitHeight : 0
+
+                Text {
+                    id: doiStatusText
+                    objectName: "shelf.free.doiStatus"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    visible: text.length > 0
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
+                    color: box.pal ? box.pal.tealDeep : "#4f686f"
+                    font.pixelSize: 12
+                    text: box.doiStatus
+                }
             }
 
             Flickable {
                 id: doiBodyFlick
-                anchors.top: doiStatusText.bottom
+                anchors.top: doiStatusBox.bottom
                 anchors.topMargin: 8
                 anchors.bottom: doiCreditText.top
                 anchors.bottomMargin: 8

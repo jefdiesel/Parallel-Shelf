@@ -64,9 +64,11 @@ Item {
         }
 
         function openFreeBooks(person) {
-            waitForRendering(person.shelf.addButton)
-            mouseClick(person.shelf.addButton)
-            tryVerify(function () { return person.shelf.uploadPanel.visible }, 3000, "Add panel opens")
+            if (!person.shelf.uploadPanel.visible) {
+                waitForRendering(person.shelf.addButton)
+                mouseClick(person.shelf.addButton)
+                tryVerify(function () { return person.shelf.uploadPanel.visible }, 3000, "Add panel opens")
+            }
             waitForRendering(person.shelf.uploadPanel.freeBooksButton)
             mouseClick(person.shelf.uploadPanel.freeBooksButton)
             tryVerify(function () {

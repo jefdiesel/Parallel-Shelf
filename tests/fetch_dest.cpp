@@ -1,6 +1,7 @@
 #include "file_read.h"
 
 #include <QByteArray>
+#include <QDir>
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
@@ -39,6 +40,60 @@ static int proveNeverEmpty(const char *label)
     return 0;
 }
 
+
+// A download the core staged itself (<work dir>/parallel-shelf-stage-*/file) is shared in place
+// (no second copy) and can be discarded; nothing else can be discarded.
+static bool writeFile(const QString &path, const QByteArray &bytes)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+    return f.write(bytes) == bytes.size();
+}
+
+static int proveStagedDownloads()
+{
+    QString dir = parallelShelfWorkDir();
+    if (dir.isEmpty() || dir.at(0) != QLatin1Char('/') || parallelShelfIsGlobalTmp(dir)
+            || dir.contains(QLatin1String("/Downloads/")) || !parallelShelfAllowMkdir(dir))
+        dir = parallelShelfCacheDir();
+    if (dir.isEmpty() || dir.at(0) != QLatin1Char('/')) {
+        std::printf("STAGED no work dir\n");
+        return 1;
+    }
+    const QString tag = QString::number(QCoreApplication::applicationPid());
+    const QString stageDir = QDir(dir).filePath(QStringLiteral("parallel-shelf-stage-test-") + tag);
+    const QString staged = QDir(stageDir).filePath(QStringLiteral("Book - pg1.epub"));
+    const QString loose = QDir(dir).filePath(QStringLiteral("parallel-shelf-loose-test-") + tag + QStringLiteral(".epub"));
+    const QString other = QDir(dir).filePath(QStringLiteral("not-a-stage-") + tag + QStringLiteral("/x.epub"));
+    const QString linkDir = QDir(dir).filePath(QStringLiteral("parallel-shelf-stage-link-") + tag);
+    const QString link = QDir(linkDir).filePath(QStringLiteral("link.epub"));
+    if (!writeFile(staged, "PK\x03\x04 staged") || !writeFile(loose, "loose") || !writeFile(other, "other"))
+        return 1;
+    QDir().mkpath(linkDir);
+    QFile::link(loose, link);
+
+    const QString inPlace = parallelShelfStageShare(staged);
+    const bool sameFile = QDir::cleanPath(parallelShelfResolvePath(inPlace))
+        == QDir::cleanPath(parallelShelfResolvePath(staged));
+    const bool looseRefused = !parallelShelfDiscardStaged(loose) && QFile::exists(loose);
+    const bool otherRefused = !parallelShelfDiscardStaged(other) && QFile::exists(other);
+    const bool linkRefused = !parallelShelfDiscardStaged(link) && QFile::exists(loose);
+    const bool discarded = parallelShelfDiscardStaged(staged) && !QFile::exists(staged)
+        && !QFileInfo(stageDir).exists();
+    std::printf("STAGED in_place=%d loose_refused=%d other_refused=%d link_refused=%d discarded=%d\n",
+                sameFile ? 1 : 0, looseRefused ? 1 : 0, otherRefused ? 1 : 0,
+                linkRefused ? 1 : 0, discarded ? 1 : 0);
+    QFile::remove(link);
+    QDir().rmdir(linkDir);
+    QFile::remove(loose);
+    QFile::remove(other);
+    QDir().rmdir(QFileInfo(other).absolutePath());
+    QFile::remove(staged);
+    QDir().rmdir(stageDir);
+    return (sameFile && looseRefused && otherRefused && linkRefused && discarded) ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -47,6 +102,8 @@ int main(int argc, char **argv)
     app.setOrganizationName(QStringLiteral("parallel-shelf"));
     app.setApplicationName(QStringLiteral("parallel-shelf"));
     if (proveNeverEmpty("named") != 0)
+        return 1;
+    if (proveStagedDownloads() != 0)
         return 1;
     const QByteArray oldHome = qgetenv("HOME");
     qputenv("HOME", "/tmp");

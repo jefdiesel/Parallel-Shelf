@@ -1079,6 +1079,46 @@ inline bool parallelShelfPackEpubFolder(const QString &srcDir, const QString &de
 // Muster sealFile: 64 KiB read of src into the work dir, then uploadUrl that
 // dest. Never write dest under ~/Downloads or global /tmp: Storage cannot
 // QFile-open those.
+// True for a regular file directly inside <dir>/parallel-shelf-stage-*/, i.e. a download the core
+// staged itself. <dir> is the core's work (or cache) folder; both sides are compared resolved.
+inline bool parallelShelfIsOwnStagedDownload(const QString &resolvedFile, const QString &dir)
+{
+    if (resolvedFile.isEmpty() || dir.isEmpty() || resolvedFile.at(0) != QLatin1Char('/'))
+        return false;
+    const QFileInfo fi(resolvedFile);
+    if (!fi.exists() || !fi.isFile() || fi.isSymLink())
+        return false;
+    const QFileInfo stageDir(fi.absolutePath());
+    if (!stageDir.fileName().startsWith(QLatin1String("parallel-shelf-stage-")) || stageDir.isSymLink())
+        return false;
+    const QString parent = QDir::cleanPath(parallelShelfResolvePath(stageDir.absolutePath()));
+    const QString want = QDir::cleanPath(parallelShelfResolvePath(dir));
+    return !parent.isEmpty() && parent == want;
+}
+
+// Deletes a download the core staged itself (and its folder once empty). Refuses anything else.
+inline bool parallelShelfDiscardStaged(const QString &raw)
+{
+    const QString src = parallelShelfResolvePath(raw);
+    if (src.isEmpty() || src.at(0) != QLatin1Char('/'))
+        return false;
+    bool own = false;
+    for (const QString &dir : { parallelShelfWorkDir(), parallelShelfCacheDir() }) {
+        if (!dir.isEmpty() && dir.at(0) == QLatin1Char('/') && !parallelShelfIsGlobalTmp(dir)
+                && parallelShelfIsOwnStagedDownload(src, dir)) {
+            own = true;
+            break;
+        }
+    }
+    if (!own || !parallelShelfAllowDiskWrite(src))
+        return false;
+    const QString folder = QFileInfo(src).absolutePath();
+    if (!QFile::remove(src))
+        return false;
+    QDir().rmdir(folder); // only succeeds when empty
+    return true;
+}
+
 inline QString parallelShelfStageShare(const QString &raw)
 {
     const bool epubFolder = !parallelShelfAllowDiskRead(raw) && parallelShelfAllowEpubFolderRead(raw);
@@ -1094,6 +1134,11 @@ inline QString parallelShelfStageShare(const QString &raw)
     if (dir.isEmpty() || dir.at(0) != QLatin1Char('/') || parallelShelfIsGlobalTmp(dir)
             || dir.contains(QLatin1String("/Downloads/")) || !parallelShelfAllowMkdir(dir))
         return QString();
+    // A file Parallel Shelf downloaded itself (Add from LEZ, Project Gutenberg, OpenAlex) already sits
+    // in <dir>/parallel-shelf-stage-<ms>-<n>/, where nothing else changes it: share it in place
+    // instead of keeping a second copy of the same bytes.
+    if (!epubFolder && parallelShelfIsOwnStagedDownload(src, dir))
+        return src;
     QString name = QFileInfo(src).fileName();
     name.replace(QLatin1Char('/'), QLatin1Char('_'));
     if (name.isEmpty())

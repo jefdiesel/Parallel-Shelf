@@ -2214,6 +2214,7 @@ Item {
         onCancel: {
             if (library.sharing) library.cancelShare()
             if (library.fetchingChain) library.cancelChainFetch()
+            library.discardFetchedForAdd()
             root.adding = false
             // Never keep a picked file around for the next Add.
             upload.reset()

@@ -244,6 +244,8 @@ Item {
     property var sandboxRelease: null        // Main: free a url from sandboxSourceFor
     property string fileDisk: ""
     property string fileSource: ""
+    // A download made for the Add form (LEZ / Gutenberg / OpenAlex); deleted on Cancel, kept once shared.
+    property string fetchedForAdd: ""
     property string filePending: ""
     property int fileAt: 0
     property int fileLen: 0
@@ -6255,6 +6257,8 @@ Item {
                 fetchingChain = false
                 chainFetchStatus = ""
                 chainFetchProgress = 1
+                discardFetchedForAdd()
+                fetchedForAdd = verifiedPath
                 chainFetchReady(verifiedPath, byteLen, lezCid, lnsName || "", source || "LEZ")
             })
         })
@@ -6349,6 +6353,16 @@ Item {
         }, 45000)
     }
 
+    // Cancel (or a newer download) drops the previous one. Once shared, the file is the book's source.
+    function discardFetchedForAdd() {
+        var p = fetchedForAdd
+        fetchedForAdd = ""
+        if (!p) return // the core deletes only its own staged downloads
+        call("parallel_shelf_core", "discardStaged", [p], function (r) {
+            log("discard staged download: " + (r && r.ok ? "removed" : "kept") + " " + Catalog.fileNameOf(p))
+        }, 15000)
+    }
+
     function failFreeBookFetch(why, landingUrl) {
         var msg = String(why || "Could not download that book.")
         failAddFetch(msg)
@@ -6403,6 +6417,8 @@ Item {
                 fetchingChain = false
                 chainFetchStatus = ""
                 chainFetchProgress = 1
+                discardFetchedForAdd()
+                fetchedForAdd = verifiedPath
                 freeBookReady(verifiedPath, f.size, cleanTitle, cleanAuthors, f.source || defaultSource)
             })
         }
@@ -7314,6 +7330,7 @@ Item {
         if (forThisShare) {
             var title = draft ? draft.title : ""
             endShare()
+            fetchedForAdd = ""
             shared(title, deliveryState === "running")
         }
         if (catalogStale) {
@@ -7349,6 +7366,7 @@ Item {
             } else {
                 var title = draft ? draft.title : ""
                 endShare()
+                fetchedForAdd = ""
                 shared(title, false)
             }
         } else if (retryForShare) {

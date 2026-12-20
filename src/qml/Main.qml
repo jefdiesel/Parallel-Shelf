@@ -1058,7 +1058,7 @@ Item {
     }
 
     function bookCountLine() {
-        var count = library.works.length
+        var count = (root.shownMine || []).length + (root.shownOthers || []).length
         return count + (count === 1 ? " book" : " books")
     }
 

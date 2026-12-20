@@ -129,11 +129,24 @@ Item {
         }
     }
 
+    function revealReady() {
+        var ready = {}
+        var k
+        for (k in bay.warmReady) {
+            if (bay.warmReady[k]) ready[k] = true
+        }
+        // A cover that never arrives still gets a grid slot (plain face).
+        for (k in bay.warmFailed) {
+            if (bay.warmFailed[k]) ready[k] = true
+        }
+        return ready
+    }
+
     function revealNow() {
         if (bay.staggerQueue.length || staggerTimer.running)
             return
-        var batch = Catalog.revealBatch(bay.cidOrder(), bay.revealed, bay.warmReady,
-                                        bay.warmFailed, bay.revealBatch, true)
+        var batch = Catalog.revealBatch(bay.cidOrder(), bay.revealed, bay.revealReady(),
+                                        {}, bay.revealBatch, true)
         if (!batch.length)
             return
         var i
@@ -549,15 +562,22 @@ Item {
                 opacity: fadedIn ? 1 : 0
                 enabled: fadedIn
                 function fadeInLater() {
-                    if (card.fadedIn || !card.coverShown) return
+                    if (card.fadedIn) return
+                    if (!card.coverShown) return
                     Qt.callLater(function () {
-                        if (card && card.coverShown) card.fadedIn = true
+                        if (card) card.fadedIn = true
                     })
                 }
                 onCoverShownChanged: if (card.built) card.fadeInLater()
                 Component.onCompleted: {
                     card.built = true
                     card.fadeInLater()
+                }
+                // Do not stay at opacity 0 forever when no cover paints.
+                Timer {
+                    interval: 2500
+                    running: card.built && !card.fadedIn
+                    onTriggered: if (card && !card.fadedIn) card.fadedIn = true
                 }
                 Behavior on opacity {
                     NumberAnimation { duration: 600; easing.type: Easing.OutCubic }

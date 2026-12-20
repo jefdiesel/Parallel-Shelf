@@ -40,7 +40,7 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 
 ## 0.3.12
 
-Parallel books without a local dest skip dest raster and fetch `work.cover` from Storage. An inline `coverPng` thumbnail does not skip that fetch. Free-books listing from Jeff ships in this version.
+Parallel books without a local dest skip dest raster and fetch `work.cover` from Storage. An inline `coverPng` thumbnail does not skip that fetch. The bottom count matches the grids, retracted books stay dropped when Store re-lists them, and a card with no cover still appears after a short wait. Free-books listing from Jeff ships in this version.
 
 ## 0.3.11
 

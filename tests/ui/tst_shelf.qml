@@ -1777,6 +1777,74 @@ Item {
             compare(String(late.shelf.library.cachedStoreAddr).indexOf("delivery-01.do-ams3.logos.dev") >= 0, true)
         }
 
+        function test_store_asks_another_logos_dev_peer_when_ams_cannot_dial() {
+            var ana = install()
+            running(ana)
+            share(ana, "Early Book", "Ana", file("early.txt", "early"))
+            tryVerify(function () { return network.history.length === 1 }, 5000, "the catalog is announced")
+
+            forget()
+            network.storeQueryPeers = []
+            network.storeDialFail = "delivery-01.do-ams3.logos.dev"
+            var late = install()
+            running(late)
+            tryVerify(function () {
+                var peers = network.storeQueryPeers || []
+                var i
+                for (i = 0; i < peers.length; i++) {
+                    if (String(peers[i]).indexOf("delivery-01.do-ams3") < 0
+                            && String(peers[i]).indexOf("logos.dev") >= 0)
+                        return true
+                }
+                return false
+            }, 5000, "asked another logos.dev Store after AMS dial fail")
+            has(late, 1)
+            compare(titles(late), ["Early Book"])
+            var peers = network.storeQueryPeers || []
+            verify(peers.length >= 2, "AMS fail then another Store")
+            var i
+            var seen = ({})
+            var sawAms = false
+            var sawOther = false
+            for (i = 0; i < peers.length; i++) {
+                verify(String(peers[i]).length > 0, "storeQuery never sends empty peer")
+                verify(String(peers[i]).indexOf("logos.dev") >= 0, "storeQuery uses a logos.dev Store")
+                seen[peers[i]] = true
+                if (String(peers[i]).indexOf("delivery-01.do-ams3") >= 0)
+                    sawAms = true
+                else
+                    sawOther = true
+            }
+            verify(sawAms, "tried the pinned AMS Store first")
+            verify(sawOther, "fell back to another logos.dev Store")
+            verify(Object.keys(seen).length >= 2, "did not keep asking only AMS")
+            compare(String(late.shelf.library.cachedStoreAddr).indexOf("delivery-01.do-ams3.logos.dev") >= 0, false)
+            compare(String(late.shelf.library.cachedStoreAddr).indexOf("logos.dev") >= 0, true)
+        }
+
+        function test_empty_parallel_shows_retry_when_every_store_fails_to_dial() {
+            forget()
+            network.storeQueryPeers = []
+            network.storeDialFail = "logos.dev"
+            var late = install()
+            running(late)
+            tryVerify(function () {
+                return late.shelf.library.reconnectNeeded
+            }, 8000, "Store dial fail asks for Retry")
+            compare(late.shelf.library.works.length, 0)
+            var others = late.shelf.findNamed(late.shelf, "rightCase")
+            var pill = late.shelf.findNamed(others, "shelfRetryButton")
+            verify(pill && pill.visible, "Retry is on empty Parallel Shelf")
+            var mine = late.shelf.findNamed(late.shelf, "leftCase")
+            compare(mine.canRetry, false)
+            var add = late.shelf.findNamed(mine, "shelfActionButton")
+            verify(add && add.visible, "Your Shelf still offers Add a book")
+            mouseClick(pill)
+            tryVerify(function () {
+                return (network.storeQueryPeers || []).length > 6
+            }, 5000, "Retry asks Store again")
+        }
+
         function test_the_shelf_survives_a_restart_from_local_memory() {
             var ana = install()
             running(ana)

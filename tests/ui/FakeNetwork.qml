@@ -11,6 +11,8 @@ QtObject {
     property var subscribers: []    // FakeBasecamp objects listening on a topic
     property int historyReads: 0
     property var storeQueryPeers: []
+    // Multiaddr substring that storeQuery must refuse with PEER_DIAL_FAILURE.
+    property string storeDialFail: ""
 
     // Calls the app made that the real modules would not accept.
     property var mistakes: []

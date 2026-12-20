@@ -73,6 +73,27 @@ Item {
             verify(a.shelf.adding, "the action opens Add to the shelf")
         }
 
+        function test_parallel_empty_shows_retry_when_store_cannot_load() {
+            var a = install()
+            running(a)
+            tryVerify(function () {
+                return a.shelf.library.historyStoreStarted && !a.shelf.library.historyStoreBusy
+            }, 5000, "first Store answer")
+            a.shelf.library.reconnectNeeded = true
+            wait(50)
+            var mine = a.shelf.findNamed(a.shelf, "leftCase")
+            var others = a.shelf.findNamed(a.shelf, "rightCase")
+            compare(mine.canRetry, false)
+            compare(others.canRetry, true)
+            var pill = a.shelf.findNamed(others, "shelfRetryButton")
+            verify(pill && pill.visible, "Retry is on empty Parallel Shelf")
+            var add = a.shelf.findNamed(mine, "shelfActionButton")
+            verify(add && add.visible, "Your Shelf still offers Add a book")
+            var status = a.shelf.findNamed(a.shelf, "shelf.retry")
+            verify(status && status.visible)
+            compare(a.shelf.othersEmptyLine(), "Could not load books from others.")
+        }
+
         function test_your_shelf_says_when_storage_is_down() {
             var a = install({ storageInstalled: false })
             tryVerify(function () { return a.shelf.library.storageState === "down" }, 8000)

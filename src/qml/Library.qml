@@ -139,8 +139,8 @@ Item {
     property bool deliveryProbeBusy: false
     property int deliveryStartGen: 0
     property int storePeer: 0
-    // delivery-01.do-ams3.logos.dev — the Store addr that answered
-    // this Mac before the empty-peer overlay (749 ms, 50 messages).
+    // Prefer delivery-01.do-ams3.logos.dev. If it cannot be dialed, try
+    // the other logos.dev Store nodes. Never send an empty peer.
     property string cachedStoreAddr: "/dns4/delivery-01.do-ams3.logos.dev.status.im/tcp/30303/p2p/16Uiu2HAmQabBHENv6kgCHAT8Cic517WQqE6RRtrmKVRCDVfazVNj"
     property var failedStoreAddrs: ({})
     property bool storeQueryPending: false
@@ -1237,8 +1237,12 @@ Item {
     function doReconnect(manual) {
         reconnectTimer.stop()
         historyFallback.stop()
-        if (manual)
+        storeRetrySoon.stop()
+        if (manual) {
             historyBackoffStep = 0
+            failedStoreAddrs = ({})
+            cachedStoreAddr = storePeers[0]
+        }
         stampLog(manual ? "Retry." : "Reconnecting.")
         historyStoreBusy = false
         historyStoreStarted = false
@@ -2435,6 +2439,17 @@ Item {
         return storePeers
     }
 
+    function unusedStoreAddr() {
+        var addrs = knownStoreAddrs()
+        var i
+        for (i = 0; i < addrs.length; i++) {
+            var p = String(addrs[i] || "")
+            if (p && !failedStoreAddrs[p])
+                return p
+        }
+        return ""
+    }
+
     function markStoreFail(addr) {
         addr = String(addr || "")
         if (!addr) {
@@ -2448,13 +2463,15 @@ Item {
             next[k] = failedStoreAddrs[k]
         next[addr] = true
         failedStoreAddrs = next
-        if (cachedStoreAddr === addr || !cachedStoreAddr)
-            cachedStoreAddr = storePeerForQuery() || storePeers[0]
+        cachedStoreAddr = unusedStoreAddr() || storePeers[0]
     }
 
     function storePeerForQuery() {
-        // Never empty. Never walk 6 fleet ids. Pin the logos.dev
-        // Store that filled Parallel on this Mac (delivery-01.do-ams3).
+        // Never empty. One Store for the catalog history, not per book.
+        // Prefer a logos.dev addr that has not failed to dial.
+        var pick = unusedStoreAddr()
+        if (pick)
+            return pick
         var a = String(cachedStoreAddr || "")
         if (a)
             return a
@@ -2833,8 +2850,21 @@ Item {
             var messages = page && page.messages ? page.messages : []
             if (!answer || !answer.ok) {
                 stampLog("Store did not answer (" + ms + " ms). " + clipLog(err, 160))
-                cachedStoreAddr = storePeers[0]
-                stampLog("Store did not answer. Will retry the same logos.dev Store.")
+                reconnectNeeded = true
+                if (isPeerDialFail(err) || isPeerAddrParseFail(err)) {
+                    markStoreFail(peer)
+                    if (unusedStoreAddr()) {
+                        stampLog("That Store could not be reached. Asking another logos.dev Store.")
+                        storeQueryPending = false
+                        afterMs(400, function () { lib.readHistory() })
+                        return
+                    }
+                    stampLog("Every logos.dev Store failed to dial. Will retry.")
+                    failedStoreAddrs = ({})
+                    cachedStoreAddr = storePeers[0]
+                    scheduleStoreRetry()
+                    return
+                }
                 if (storeQueryPending) {
                     storeQueryPending = false
                     afterMs(400, function () { lib.readHistory() })

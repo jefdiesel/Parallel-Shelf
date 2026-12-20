@@ -186,3 +186,26 @@ test("safe map helpers resist prototype keys", () => {
   s.safeMapDelete(m, "__proto__")
   assert.equal(s.safeMapGet(m, "__proto__"), undefined)
 })
+
+// Basecamp 0.4.2 ships Qt 6.9.2, whose QML engine crashed after many `delete obj[key]` on the
+// long-lived cover tables. Keep them Maps (no delete on objects); plain objects still work.
+test("cover tables are Maps, and old plain-object tables still work", () => {
+  const m = s.createSafeMap()
+  assert.equal(Object.prototype.toString.call(m), "[object Map]")
+  const reg = s.createSandboxImageRegistry()
+  for (const t of [reg.refs, reg.byKey, reg.keyByUrl])
+    assert.equal(Object.prototype.toString.call(t), "[object Map]")
+  for (let i = 0; i < 5000; i++) {
+    s.safeMapSet(m, "k" + i, i)
+    if (i >= 10) s.safeMapDelete(m, "k" + (i - 10))
+  }
+  assert.equal(m.size, 10)
+  assert.deepEqual(Array.from(s.safeMapKeys(m)), ["k4990", "k4991", "k4992", "k4993", "k4994", "k4995", "k4996", "k4997", "k4998", "k4999"])
+  const old = Object.create(null)
+  s.safeMapSet(old, "a", 1)
+  assert.equal(s.safeMapGet(old, "a"), 1)
+  assert.deepEqual(Array.from(s.safeMapKeys(old)), ["a"])
+  s.safeMapDelete(old, "a")
+  assert.equal(s.safeMapGet(old, "a"), undefined)
+  assert.deepEqual(Array.from(s.safeMapKeys(null)), [])
+})

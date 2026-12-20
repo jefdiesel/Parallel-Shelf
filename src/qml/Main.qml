@@ -37,6 +37,8 @@ Item {
     property string notice: ""
 
     property bool adding: false
+    // The Add form was opened by Gutenberg Shelf: closing the search without a book closes it too.
+    property bool addingFromSearch: false
     // Below this width the two bookcases stack and the header wraps.
     readonly property bool narrow: width < 700
     property var saving: null
@@ -77,6 +79,7 @@ Item {
     readonly property var player: null
     property alias library: library
     property alias addButton: add
+    property alias gutenbergButton: gutenberg
     property alias uploadPanel: upload
     property alias savePicker: saveBrowse
     property alias readerPanel: reader
@@ -1010,7 +1013,15 @@ Item {
     function openAdd() {
         upload.note = ""
         upload.incomingNote = ""
+        root.addingFromSearch = false
         root.adding = true
+    }
+
+    function openGutenberg() {
+        if (root.adding && (library.sharing || library.fetchingChain)) return
+        root.openAdd()
+        root.addingFromSearch = true
+        upload.openFreeBooks()
     }
 
     function othersEmptyLine() {
@@ -1661,6 +1672,7 @@ Item {
         }
 
         onFreeBookReady: function (stagedPath, size, title, author, sourceLabel) {
+            root.addingFromSearch = false
             if (upload.picker && upload.picker.picking) upload.picker.close()
             upload.applyChainFile(stagedPath, size, "", "", sourceLabel)
             var cleanTitle = Catalog.cleanText(title, Catalog.TITLE_MAX)
@@ -2083,12 +2095,25 @@ Item {
             id: add
             objectName: "shelf.add"
             z: 9
-            x: root.narrow ? 18 : parent.width - 18 - width
+            width: Math.max(implicitWidth, gutenberg.implicitWidth)
+            x: parent.width - 18 - width
             y: root.narrow ? heading.y + heading.height + 8 : 16
             pal: root.roomPal
             primary: true
-            text: "Add to the shelf"
+            text: "Add to Shelf (Local PDF)"
             onClicked: root.openAdd()
+        }
+
+        ShelfButton {
+            id: gutenberg
+            objectName: "shelf.gutenberg"
+            z: 9
+            width: add.width
+            x: add.x
+            y: add.y + add.height
+            pal: root.roomPal
+            text: "Gutenberg Shelf (Online search)"
+            onClicked: root.openGutenberg()
         }
 
         Row {
@@ -2145,7 +2170,7 @@ Item {
             objectName: "shelf.notice"
             z: 9
             x: 18
-            y: root.narrow ? add.y + add.height + 6 : heading.y + heading.height + 2
+            y: root.narrow ? gutenberg.y + gutenberg.height + 6 : heading.y + heading.height + 2
             width: root.narrow ? parent.width - 36 : add.x - 18
             wrapMode: Text.WordWrap
             textFormat: Text.PlainText
@@ -2164,7 +2189,8 @@ Item {
             z: 9
             anchors.left: parent.left
             anchors.right: parent.right
-            y: root.narrow ? (noticeText.visible ? noticeText.y + noticeText.height : add.y + add.height) + 10 : 96
+            y: root.narrow ? (noticeText.visible ? noticeText.y + noticeText.height : gutenberg.y + gutenberg.height) + 10
+                           : Math.max(96, gutenberg.y + gutenberg.height + 6)
             anchors.leftMargin: 18
             anchors.rightMargin: 18
             pal: root.roomPal
@@ -2214,6 +2240,15 @@ Item {
 
     UploadPanel {
         id: upload
+        onPickingChanged: {
+            if (picking || !root.addingFromSearch) return
+            root.addingFromSearch = false
+            if (!chosen && !library.sharing && !library.fetchingChain) {
+                library.discardFetchedForAdd()
+                root.adding = false
+                reset()
+            }
+        }
         anchors.centerIn: parent
         visible: root.adding
         pal: root.pal
@@ -2241,6 +2276,7 @@ Item {
             if (library.sharing) library.cancelShare()
             if (library.fetchingChain) library.cancelChainFetch()
             library.discardFetchedForAdd()
+            root.addingFromSearch = false
             root.adding = false
             // Never keep a picked file around for the next Add.
             upload.reset()

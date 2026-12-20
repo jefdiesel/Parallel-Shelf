@@ -180,7 +180,7 @@ Item {
                         color: panel.pal.mute
                         font.pixelSize: 13
                         font.family: panel.uiFont
-                        text: "Nothing of yours yet. Use Add to the shelf to share a book."
+                        text: "Nothing of yours yet. Use Add to Shelf to share a book."
                     }
                 }
 

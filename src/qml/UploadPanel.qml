@@ -43,7 +43,6 @@ Rectangle {
     property alias shareButton: shareBtn
     property alias cancelButton: cancelBtn
     property alias chooseButton: choose
-    property alias freeBooksButton: freeBooksBtn
     property alias pathInput: pathField
     property alias titleInput: titleField
     property alias authorInput: authorField
@@ -462,15 +461,6 @@ Rectangle {
                 text: "Choose file"
                 enabled: !panel.busy && !panel.fetchingChain
                 onClicked: panel.chooseFile()
-            }
-
-            ShelfButton {
-                id: freeBooksBtn
-                objectName: "shelf.add.freeBooks"
-                pal: panel.pal
-                text: "Find a free book"
-                enabled: !panel.busy && !panel.fetchingChain
-                onClicked: panel.openFreeBooks()
             }
         }
 

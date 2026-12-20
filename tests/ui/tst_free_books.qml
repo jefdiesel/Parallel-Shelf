@@ -64,13 +64,8 @@ Item {
         }
 
         function openFreeBooks(person) {
-            if (!person.shelf.uploadPanel.visible) {
-                waitForRendering(person.shelf.addButton)
-                mouseClick(person.shelf.addButton)
-                tryVerify(function () { return person.shelf.uploadPanel.visible }, 3000, "Add panel opens")
-            }
-            waitForRendering(person.shelf.uploadPanel.freeBooksButton)
-            mouseClick(person.shelf.uploadPanel.freeBooksButton)
+            waitForRendering(person.shelf.gutenbergButton)
+            mouseClick(person.shelf.gutenbergButton)
             tryVerify(function () {
                 return person.shelf.uploadPanel.picking
                     && person.shelf.uploadPanel.picker
@@ -337,6 +332,24 @@ Item {
             compare(up.titleInput.text, "")
             compare(up.authorInput.text, "")
             compare(up.chosen, "")
+        }
+
+        function test_gutenberg_shelf_closes_with_its_search() {
+            var ana = install({
+                sandboxImagesEnabled: true,
+                freeCatalogRows: [],
+                freeCatalogUpdateResult: { rows: 0, fetchedAt: 1734600000 }
+            })
+            var fb = openFreeBooks(ana)
+            var up = ana.shelf.uploadPanel
+            verify(ana.shelf.adding, "Gutenberg Shelf opens the search over the Add form")
+            mouseClick(fb.closeButton)
+            compare(up.picking, false)
+            tryVerify(function () { return !ana.shelf.adding }, 3000,
+                      "closing the search without a book closes the Add form too")
+            mouseClick(ana.shelf.addButton)
+            tryVerify(function () { return up.visible }, 3000, "Add to the shelf still opens the form")
+            compare(up.picking, false, "Add to the shelf opens the form, not the search")
         }
 
         function test_cancel_after_get_discards_the_download() {

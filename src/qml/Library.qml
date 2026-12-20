@@ -7054,9 +7054,11 @@ Item {
             return
         }
 
-        function uploadPng(bytes) {
+        // EPUB covers are often JPEG (every Project Gutenberg book ships cover.jpg).
+        function uploadCover(bytes) {
             if (gen !== shareGen || !sharing) return
-            if (!Catalog.isPng(bytes) || bytes.length < 24 || bytes.length > 400000) {
+            var jpeg = Catalog.isJpeg(bytes)
+            if ((!Catalog.isPng(bytes) && !jpeg) || bytes.length < 24 || bytes.length > 400000) {
                 finish("")
                 return
             }
@@ -7066,7 +7068,7 @@ Item {
                 finish("")
                 return
             }
-            var stage = root + "/parallel-shelf-cover-stage-" + key + ".png"
+            var stage = root + "/parallel-shelf-cover-stage-" + key + (jpeg ? ".jpg" : ".png")
             if (isForbiddenWritePath(stage) || Catalog.isGlobalTmp(stage)) {
                 finish("")
                 return
@@ -7092,7 +7094,7 @@ Item {
         if (ext === "pdf" && typeof files.renderPageDataUrl === "function") {
             files.renderPageDataUrl(bookCid, 0, 400, function (dataUrl) {
                 if (gen !== shareGen || !sharing) return
-                uploadPng(Catalog.pngFromDataUrl(dataUrl))
+                uploadCover(Catalog.pngFromDataUrl(dataUrl))
             })
             return
         }
@@ -7100,7 +7102,7 @@ Item {
             files.epubInfo(bookCid, function (info) {
                 if (gen !== shareGen || !sharing) return
                 var dataUrl = (info && info.coverDataUrl) ? String(info.coverDataUrl) : ""
-                uploadPng(Catalog.pngFromDataUrl(dataUrl))
+                uploadCover(Catalog.rasterFromDataUrl(dataUrl))
             })
             return
         }

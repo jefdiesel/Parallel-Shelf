@@ -5,26 +5,50 @@ var SANDBOX_IMAGE_MAX_BYTES = 6 * 1024 * 1024
 var SANDBOX_IMAGE_MAX_DIM = 4096
 var SANDBOX_IMAGE_MAX_PIXELS = 16 * 1024 * 1024
 
+// Lookup tables are Maps, not plain objects. Basecamp 0.4.2 ships Qt 6.9.2, whose QML
+// engine crashed (EXC_BAD_ACCESS in QV4::Object::insertMember) after many `delete obj[key]`
+// on long-lived lookup objects kept in QML var properties: the cover cache does this for
+// every cover on every refresh. Qt 6.12 does not crash; Map avoids the delete path on both.
+// A plain object passed in still works, so callers that hold an older table are safe.
+function isMapLike(map) {
+    return !!map && typeof map.get === "function" && typeof map.set === "function"
+        && typeof map.has === "function"
+}
+
 function createSafeMap() {
-    return Object.create(null)
+    return new Map()
 }
 
 function safeMapGet(map, key) {
     if (!map) return undefined
     var k = String(key)
+    if (isMapLike(map)) return map.has(k) ? map.get(k) : undefined
     return Object.prototype.hasOwnProperty.call(map, k) ? map[k] : undefined
 }
 
 function safeMapSet(map, key, val) {
     if (!map) return
-    map[String(key)] = val
+    var k = String(key)
+    if (isMapLike(map)) { map.set(k, val); return }
+    map[k] = val
 }
 
 function safeMapDelete(map, key) {
     if (!map) return
     var k = String(key)
+    if (isMapLike(map)) { map.delete(k); return }
     if (Object.prototype.hasOwnProperty.call(map, k))
         delete map[k]
+}
+
+function safeMapKeys(map) {
+    if (!map) return []
+    if (isMapLike(map)) {
+        var keys = []
+        map.forEach(function (v, k) { keys.push(k) })
+        return keys
+    }
+    return Object.keys(map)
 }
 
 function hasSandboxImagesApi(api) {
@@ -206,7 +230,7 @@ function releaseSandboxImage(registry, sandboxUrl, releaseFn) {
 
 function releaseAllSandboxImages(registry, releaseFn) {
     if (!registry || !registry.refs) return 0
-    var urls = Object.keys(registry.refs)
+    var urls = safeMapKeys(registry.refs)
     registry.refs = createSafeMap()
     if (registry.byKey) registry.byKey = createSafeMap()
     if (registry.keyByUrl) registry.keyByUrl = createSafeMap()

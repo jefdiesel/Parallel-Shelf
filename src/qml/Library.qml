@@ -1237,8 +1237,12 @@ Item {
     function doReconnect(manual) {
         reconnectTimer.stop()
         historyFallback.stop()
-        if (manual)
+        storeRetrySoon.stop()
+        if (manual) {
             historyBackoffStep = 0
+            failedStoreAddrs = ({})
+            cachedStoreAddr = storePeers[0]
+        }
         stampLog(manual ? "Retry." : "Reconnecting.")
         historyStoreBusy = false
         historyStoreStarted = false
@@ -2846,6 +2850,7 @@ Item {
             var messages = page && page.messages ? page.messages : []
             if (!answer || !answer.ok) {
                 stampLog("Store did not answer (" + ms + " ms). " + clipLog(err, 160))
+                reconnectNeeded = true
                 if (isPeerDialFail(err) || isPeerAddrParseFail(err)) {
                     markStoreFail(peer)
                     if (unusedStoreAddr()) {

@@ -1822,6 +1822,29 @@ Item {
             compare(String(late.shelf.library.cachedStoreAddr).indexOf("logos.dev") >= 0, true)
         }
 
+        function test_empty_parallel_shows_retry_when_every_store_fails_to_dial() {
+            forget()
+            network.storeQueryPeers = []
+            network.storeDialFail = "logos.dev"
+            var late = install()
+            running(late)
+            tryVerify(function () {
+                return late.shelf.library.reconnectNeeded
+            }, 8000, "Store dial fail asks for Retry")
+            compare(late.shelf.library.works.length, 0)
+            var others = late.shelf.findNamed(late.shelf, "rightCase")
+            var pill = late.shelf.findNamed(others, "shelfRetryButton")
+            verify(pill && pill.visible, "Retry is on empty Parallel Shelf")
+            var mine = late.shelf.findNamed(late.shelf, "leftCase")
+            compare(mine.canRetry, false)
+            var add = late.shelf.findNamed(mine, "shelfActionButton")
+            verify(add && add.visible, "Your Shelf still offers Add a book")
+            mouseClick(pill)
+            tryVerify(function () {
+                return (network.storeQueryPeers || []).length > 6
+            }, 5000, "Retry asks Store again")
+        }
+
         function test_the_shelf_survives_a_restart_from_local_memory() {
             var ana = install()
             running(ana)

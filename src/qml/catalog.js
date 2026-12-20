@@ -139,6 +139,13 @@ function safeId(raw) {
     return String(raw === null || raw === undefined ? "" : raw).toLowerCase().replace(/[^a-z0-9-]/g, "").substring(0, 48)
 }
 
+// Last 12 CID characters, for a colliding id only. Dest file names stay
+// <id>.<ext> (0.3.8–0.3.9). Do not fold this into destFileName.
+function cidTag(cid) {
+    var c = String(cid || "").replace(/[^A-Za-z0-9]/g, "")
+    return c.substring(Math.max(0, c.length - 12)).toLowerCase()
+}
+
 // Filename only: <id>.<ext>. The directory is owned by parallel_shelf_core
 // (fetchDest).
 function destFileName(work) {
@@ -1098,7 +1105,13 @@ function takeWork(map, order, work, keepSource) {
     var id = safeId(work.id)
     if (!title || !cid || !kind || !id) return
     var addedAt = stampAddedAt(work.addedAt)
-    var existing = map[id] || map["cid:" + cid]
+    // Same CID is the same file. An id already taken by another CID is a
+    // different work: give it its own id instead of folding it into (or,
+    // when it arrives first, pushing out) the one that holds the id.
+    var existing = map["cid:" + cid]
+    if (!existing && map[id] && map[id].cid !== cid)
+        id = safeId(id.substring(0, 34) + "-" + cidTag(cid))
+    if (!existing && map[id]) existing = map[id]
     if (existing) {
         if (addedAt > 0 && (!existing.addedAt || addedAt < existing.addedAt))
             existing.addedAt = addedAt
@@ -1176,7 +1189,31 @@ function merge(works, extra, keepSource) {
     return byAddTime(next)
 }
 
-// One card per CID. When the same CID appears twice, keep the oldest dated card.
+// A card this install shared. Kept (Open=Keep) is Your Shelf, but it must
+// not fold other people's titles off Parallel Shelf.
+function isOwnCard(w) {
+    return !!(w && w.mine === true)
+}
+
+// A card this install holds: shared, or kept onto Your Shelf. Same CID is
+// the same file, so a held card beats a stranger whatever addedAt they claim.
+function isHeldCard(w) {
+    return !!(w && (w.mine === true || w.kept === true))
+}
+
+// Which of two cards for the same CID to show. Held always wins.
+// Between two strangers the older one wins; a stranger can backdate
+// addedAt, which is why the date never beats a held card.
+function preferCard(prev, w) {
+    var ph = isHeldCard(prev)
+    var wh = isHeldCard(w)
+    if (ph !== wh) return wh ? w : prev
+    var pa = stampAddedAt(prev.addedAt)
+    var wa = stampAddedAt(w.addedAt)
+    return (wa && (!pa || wa < pa)) ? w : prev
+}
+
+// One card per CID: the same CID is the same file, so this hides nothing.
 function uniqueCid(list) {
     var best = {}
     var order = []
@@ -1192,59 +1229,74 @@ function uniqueCid(list) {
             order.push(cid)
             continue
         }
-        var pa = stampAddedAt(prev.addedAt)
-        var wa = stampAddedAt(w.addedAt)
-        if (wa && (!pa || wa < pa))
-            best[cid] = w
+        best[cid] = preferCard(prev, w)
     }
     var next = []
     for (i = 0; i < order.length; i++) next.push(best[order[i]])
     return next
 }
 
-// One card per title (case/space folded). Same title with two CIDs keeps the oldest dated card.
+// One card per title (case/space folded), but only where an own (shared)
+// card is involved: your shared card hides a stranger's card with the same
+// title, never the other way round. Kept is not own here. Two strangers'
+// cards with the same title and different CIDs both stay.
 function uniqueTitle(list) {
-    var best = {}
-    var order = []
+    var own = {}
     var i
-    for (i = 0; i < (list || []).length; i++) {
-        var w = list[i]
-        if (!w) continue
+    var all = list || []
+    for (i = 0; i < all.length; i++) {
+        var w = all[i]
+        if (!w || !isOwnCard(w)) continue
         var key = titleKey(w.title)
-        if (!key) continue
-        var prev = best[key]
-        if (!prev) {
-            best[key] = w
-            order.push(key)
+        if (key && !own[key]) own[key] = w
+    }
+    var next = []
+    var seenOwn = {}
+    for (i = 0; i < all.length; i++) {
+        var x = all[i]
+        if (!x) continue
+        var k = titleKey(x.title)
+        if (!k) continue
+        if (own[k]) {
+            if (seenOwn[k]) continue
+            seenOwn[k] = true
+            next.push(own[k])
             continue
         }
-        var pa = stampAddedAt(prev.addedAt)
-        var wa = stampAddedAt(w.addedAt)
-        if (wa && (!pa || wa < pa))
-            best[key] = w
+        next.push(x)
     }
-    var next = []
-    for (i = 0; i < order.length; i++) next.push(best[order[i]])
     return next
 }
 
+// Cards to show. Same CID: one card (held first). Same title or a title
+// that is an own card's author: the shared card stays and the stranger's
+// is folded under it. A kept card does not fold stranger titles. A
+// stranger's card never hides another card, whatever addedAt it claims.
 function uniqueCards(list) {
     var ordered = byAddTime(uniqueCid(list))
     var titles = {}
     var authors = {}
-    var out = []
     var i
+    for (i = 0; i < ordered.length; i++) {
+        var o = ordered[i]
+        if (!isOwnCard(o)) continue
+        var ot = titleKey(o.title)
+        var oa = authorKey(o.author)
+        if (ot) titles[ot] = true
+        if (oa) authors[oa] = true
+    }
+    var out = []
     for (i = 0; i < ordered.length; i++) {
         var w = ordered[i]
         if (!w) continue
-        var t = titleKey(w.title)
-        var a = authorKey(w.author)
-        if (t && (titles[t] || authors[t]))
-            continue
-        if (a && titles[a])
-            continue
-        if (t) titles[t] = true
-        if (a) authors[a] = true
+        if (!isOwnCard(w)) {
+            var t = titleKey(w.title)
+            var a = authorKey(w.author)
+            if (t && (titles[t] || authors[t]))
+                continue
+            if (a && titles[a])
+                continue
+        }
         out.push(w)
     }
     return out
@@ -1270,6 +1322,111 @@ function byAddTime(list) {
     var next = []
     for (i = 0; i < rows.length; i++) next.push(rows[i].w)
     return next
+}
+
+// A card keeps the slot it first landed in. Catalog history is add-time
+// ordered, so an older CID would otherwise jump in front of cards that
+// already have a cover. Keep existing CIDs in place, drop gone ones, and
+// append newcomers at the end. Never insert, never move.
+function freezeCidOrder(have, want) {
+    have = (have || []).map(function (c) { return String(c || "") }).filter(function (c) { return !!c })
+    want = (want || []).map(function (c) { return String(c || "") }).filter(function (c) { return !!c })
+    var wantSet = {}
+    var seen = {}
+    var out = []
+    var i
+    var cid
+    for (i = 0; i < want.length; i++)
+        wantSet[want[i]] = true
+    for (i = 0; i < have.length; i++) {
+        cid = have[i]
+        if (wantSet[cid] && !seen[cid]) {
+            out.push(cid)
+            seen[cid] = true
+        }
+    }
+    for (i = 0; i < want.length; i++) {
+        cid = want[i]
+        if (cid && !seen[cid]) {
+            out.push(cid)
+            seen[cid] = true
+        }
+    }
+    return out
+}
+
+function freezeWorkList(prev, next) {
+    var have = []
+    var want = []
+    var byCid = {}
+    var i
+    for (i = 0; i < (next || []).length; i++) {
+        var w = next[i]
+        var cid = w && w.cid ? String(w.cid) : ""
+        if (!cid) continue
+        if (!byCid[cid]) byCid[cid] = w
+        want.push(cid)
+    }
+    for (i = 0; i < (prev || []).length; i++) {
+        var p = prev[i]
+        var pcid = p && p.cid ? String(p.cid) : ""
+        if (pcid) have.push(pcid)
+    }
+    var order = freezeCidOrder(have, want)
+    var out = []
+    for (i = 0; i < order.length; i++) {
+        if (byCid[order[i]]) out.push(byCid[order[i]])
+    }
+    return out
+}
+
+// Shelf reveal. A card is built only once its cover has already loaded
+// off the grid, and cards arrive a few at a time so the shelf fills from
+// top to bottom. Returns the next CIDs to append, or [] to wait.
+// Waits for a full batch unless every remaining candidate is ready or
+// `force` is set (a batch has been waiting too long).
+function revealBatch(order, revealed, ready, skip, max, force) {
+    revealed = revealed || {}
+    ready = ready || {}
+    skip = skip || {}
+    max = Math.max(1, Number(max) || 3)
+    var batch = []
+    var remaining = 0
+    var i
+    for (i = 0; i < (order || []).length; i++) {
+        var cid = String(order[i] || "")
+        if (!cid || revealed[cid] || skip[cid]) continue
+        remaining++
+        if (ready[cid] && batch.length < max) batch.push(cid)
+    }
+    if (!batch.length) return []
+    if (batch.length >= max || batch.length === remaining || force) return batch
+    return []
+}
+
+// CIDs whose cover should be loading off the grid: the next `ahead`
+// unrevealed ones in slot order, plus revealed cards whose own picture
+// has not arrived yet (their preload keeps the cached URL alive).
+function warmCids(order, revealed, cardReady, skip, ahead) {
+    revealed = revealed || {}
+    cardReady = cardReady || {}
+    skip = skip || {}
+    ahead = Math.max(1, Number(ahead) || 9)
+    var out = []
+    var queued = 0
+    var i
+    for (i = 0; i < (order || []).length; i++) {
+        var cid = String(order[i] || "")
+        if (!cid) continue
+        if (revealed[cid]) {
+            if (!cardReady[cid]) out.push(cid)
+            continue
+        }
+        if (skip[cid] || queued >= ahead) continue
+        out.push(cid)
+        queued++
+    }
+    return out
 }
 
 // A local Share's uploadFinalize CID is what Storage actually holds.
@@ -1912,7 +2069,9 @@ function readAnnouncement(body) {
     var cid = cleanText(obj.cid, 200)
     var listed = []
     if (Array.isArray(obj.works)) {
-        listed = merge(obj.works, null, false)
+        // A sender packs at most DELIVERY_WORKS_MAX works (catalogPointer);
+        // a longer list did not come from Parallel Shelf.
+        listed = merge(obj.works.slice(0, DELIVERY_WORKS_MAX), null, false)
     }
     var retracts = []
     if (Array.isArray(obj.retracts)) {

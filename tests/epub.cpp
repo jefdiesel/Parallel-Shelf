@@ -6,6 +6,7 @@
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -18,6 +19,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <csignal>
+#include <unistd.h>
 
 static int g_failures = 0;
 
@@ -319,6 +322,41 @@ static void testXhtmlBlocks()
         check(!b.text.contains(QLatin1String("alert")), "script stripped");
         check(!b.text.contains(QLatin1String("color: red")), "style stripped");
     }
+}
+
+// A stray '/' or '>' inside a start tag's attributes must not stall the
+// attribute scanner (it used to spin forever on `<p id="a"/ class="b">`, so a
+// shared EPUB could hang the core on open).
+static void testAttrParserTerminates()
+{
+    alarm(10); // a regression hangs; fail the run instead of CI timing out
+    const QHash<QString, QString> a = parallelShelfParseTagAttrs(QStringLiteral(" id=\"a\"/ class=\"b\""));
+    check(a.value(QStringLiteral("id")) == QLatin1String("a"), "attrs: id before stray '/'");
+    check(a.value(QStringLiteral("class")) == QLatin1String("b"), "attrs: class after stray '/'");
+    const QHash<QString, QString> b = parallelShelfParseTagAttrs(QStringLiteral(" x>y id=\"c\""));
+    check(b.value(QStringLiteral("id")) == QLatin1String("c"), "attrs: id after stray '>'");
+    const QByteArray html = "<html><body><p id=\"a\"/ class=\"b\">Hello</p></body></html>";
+    QHash<QString, int> ids;
+    const QVector<ParallelShelfEpubBlock> blocks = parallelShelfParseXhtmlBlocks(html, &ids);
+    check(blocks.size() == 1 && blocks[0].text == QLatin1String("Hello"), "xhtml with stray '/' in a tag still parses");
+    alarm(0);
+}
+
+// A long run of '&' with no ';' used to make the entity decoder quadratic
+// (400 KiB took ~30 s; a 16 MB chapter, hours), hanging the core on Open.
+static void testEntityDecoderLinear()
+{
+    alarm(20);
+    QElapsedTimer t;
+    t.start();
+    const QByteArray html = "<html><body><p>" + QByteArray(2 * 1024 * 1024, '&') + "</p></body></html>";
+    QHash<QString, int> ids;
+    const QVector<ParallelShelfEpubBlock> blocks = parallelShelfParseXhtmlBlocks(html, &ids);
+    check(blocks.size() == 1, "2 MB of '&' parses into one block");
+    check(t.elapsed() < 5000, "2 MB of '&' parses in under 5 s");
+    check(parallelShelfDecodeHtmlEntities(QStringLiteral("a &amp; b &mdash;c &bogus; &&lt;")) == QStringLiteral("a & b ") + QChar(0x2014) + QStringLiteral("c &bogus; &<"),
+          "entities still decode next to stray '&'");
+    alarm(0);
 }
 
 static void testSyntheticEpub2And3()
@@ -967,8 +1005,16 @@ static void testRealPrideAndPrejudice(const QString &epubPath)
     QFile::remove(hold + QStringLiteral(".cid"));
 }
 
+static void onAlarm(int)
+{
+    static const char msg[] = "EPUB_TEST_FAIL: timed out (parser did not terminate)\n";
+    (void)!write(2, msg, sizeof(msg) - 1);
+    _exit(1);
+}
+
 int main(int argc, char **argv)
 {
+    signal(SIGALRM, onAlarm);
     QCoreApplication app(argc, argv);
     app.setOrganizationName(QStringLiteral("parallel-shelf-tests"));
     app.setApplicationName(QStringLiteral("parallel-shelf-tests"));
@@ -984,6 +1030,8 @@ int main(int argc, char **argv)
 
     testZipLimits();
     testXhtmlBlocks();
+    testAttrParserTerminates();
+    testEntityDecoderLinear();
     testSyntheticEpub2And3();
     testEpubFolderShare();
     testPdfTextPostProcessing();

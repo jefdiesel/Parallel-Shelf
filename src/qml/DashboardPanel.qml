@@ -305,6 +305,10 @@ Item {
             required property int index
             readonly property bool canStop: !!(modelData && modelData.canStop)
             readonly property bool hasWork: !!(modelData && modelData.work && modelData.work.cid)
+            // Narrow: title and author get the full width, the buttons go
+            // on their own line under them instead of squeezing the title
+            // down to "Farewell…".
+            readonly property bool stacked: width < 560
 
             Rectangle {
                 anchors.left: parent.left
@@ -321,14 +325,18 @@ Item {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.topMargin: 12
-                height: Math.max(rowTexts.height, rowActions.height)
+                height: stacked ? rowTexts.height + 8 + rowActions.height
+                                : Math.max(rowTexts.height, rowActions.height)
 
                 Column {
                     id: rowTexts
-                    anchors.left: parent.left
-                    anchors.right: rowActions.left
-                    anchors.rightMargin: 14
-                    anchors.verticalCenter: parent.verticalCenter
+                    objectName: "shelf.dashboard.rowTexts"
+                    // Plain geometry, no anchors: anchors switched at runtime
+                    // left stale positions when the window crossed 560 px
+                    // (the same trap Main.qml notes for its bookcases).
+                    x: 0
+                    width: stacked ? parent.width : Math.max(0, parent.width - rowActions.width - 14)
+                    y: stacked ? 0 : (parent.height - height) / 2
                     spacing: 4
 
                     Item {
@@ -394,8 +402,8 @@ Item {
 
                 Row {
                     id: rowActions
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
+                    x: stacked ? 0 : parent.width - width
+                    y: stacked ? rowTexts.height + 8 : (parent.height - height) / 2
                     spacing: 8
 
                     ShelfButton {

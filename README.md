@@ -2,7 +2,7 @@
 
 A public library in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). People add books; other people can open them.
 
-You need **Logos Basecamp 0.4.1 or newer**. This tree is **0.3.9** locally (the app and Parallel Shelf Core metadata). Core code is unchanged.
+You need **Logos Basecamp 0.4.1 or newer**. This tree is **0.3.10** locally (the app and Parallel Shelf Core metadata). Core code is unchanged.
 
 There are two shelves:
 
@@ -37,6 +37,10 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 **Dashboard.** The status bar **Dashboard** opens Yours and Parallel rows (state, kept tag, Open / Download / Stop sharing) and a Logs tab with the timestamped copyable log.
 
 **LEZ.** Books stored as LEZ files open in Parallel Shelf. You do not need the LNS Browser for that.
+
+## 0.3.10
+
+Shelves fill without blinking. A card appears only once its cover has loaded, up to three at a time, each fading in once, and always at the end of its shelf. Cards already shown never move, reload or dim. Covers decode at card size away from the main thread, so the shelf stays responsive while it fills. A stranger's copy of a book you already have folds into your card, shared covers no longer leak image memory, and Your Shelf's limit counts only your own books. Open still keeps a copy.
 
 ## 0.3.9
 

@@ -26,7 +26,7 @@ test("core is its own type:core package at the same version as the view", () => 
   assert.equal(core.interface, "universal")
   assert.equal(core.main, "parallel_shelf_core_plugin")
   assert.equal(core.version, view.version)
-  assert.equal(view.version, "0.3.12")
+  assert.equal(view.version, "0.3.13")
 })
 
 test("the view still calls logos.callModuleAsync on parallel_shelf_core", () => {
@@ -639,7 +639,7 @@ test("GUI thread: Ed25519 checks and Store history are paced, signatures and sma
   assert.match(library, /signStateSave\.restart\(\)/)
   assert.match(library, /function warmSignatures/)
   assert.match(library, /Catalog\.unsignedClaimTexts\(opts\.identity, works, opts\.ownedCids, opts\.claimWorks\)/)
-  assert.match(library, /if \(gen === announceGen\) sendAnnounce\(gen, cid\)/)
+  assert.match(library, /if \(gen === announceGen\) sendAnnounce\(gen, cid, steps\)/)
   assert.match(library, /function smallCoverPath/)
   assert.match(library, /parallel-shelf-inline-/)
   assert.doesNotMatch(library, /takeRaster\(val, Catalog\.pngFromDataUrl\(val\)\)/)
@@ -710,7 +710,7 @@ test("release QML is 0.3.6 cover/load plus signed retract, Keep-seeder, AMS Stor
   assert.match(main, /onCoverFileRevChanged: root\.refresh\(\)/)
   assert.match(main, /function noteCoverReady\(cid\)/)
   assert.match(main, /function coverReadyFirst\(list\)/)
-  assert.match(main, /Catalog\.freezeWorkList\(shownOthers, nextOthers\)/)
+  assert.match(main, /Catalog\.freezeWorkList\(shownOthers, Catalog\.epubsLast\(nextOthers\)\)/)
   assert.match(main, /if \(cid && root\.coverShown && root\.coverShown\[cid\]\)/)
   assert.match(catalog, /function freezeCidOrder/)
   assert.match(catalog, /function revealBatch/)

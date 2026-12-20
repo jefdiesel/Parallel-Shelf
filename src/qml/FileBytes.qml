@@ -1479,7 +1479,7 @@ Item {
         step()
     }
 
-    function readAll(path, want, onProgress, done) {
+    function readAll(path, want, onProgress, done, pieceSize) {
         if (typeof done !== "function") return
         path = Catalog.pathOf(path)
         if (!path || path.charAt(0) !== "/") {
@@ -1493,7 +1493,10 @@ Item {
             }
             var at = 0
             var parts = []
-            var size = Catalog.IPC_PIECE
+            // Covers and other small files pass Catalog.BLOCK: 8x fewer core calls.
+            var size = Math.max(Catalog.IPC_PIECE, Math.min(Catalog.BLOCK, Number(pieceSize) || 0))
+            if (/\/parallel-shelf-(cover|drawn|inline|card)-[^\/]*$/.test(path))
+                size = Catalog.BLOCK
             function tick() {
                 if (typeof onProgress === "function")
                     onProgress(n > 0 ? Math.max(0.03, at / n) : 1)

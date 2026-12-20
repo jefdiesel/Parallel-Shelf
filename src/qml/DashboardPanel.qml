@@ -9,6 +9,41 @@ Item {
     property var yours: []
     property var others: []
     property string logText: ""
+    // Rows { id, text, details }; a row with details opens on click.
+    property var logRows: []
+    // Copy takes this (rows with their details) when set.
+    property string logCopyText: ""
+    property var openLogRows: ({})
+    // Search: filters the book lists and the log rows as you type.
+    property string query: ""
+    readonly property var shownYours: panel.filterRows(panel.yours, panel.query)
+    readonly property var shownOthers: panel.filterRows(panel.others, panel.query)
+
+    function rowText(r) {
+        if (!r) return ""
+        var out = []
+        for (var k in r) {
+            var v = r[k]
+            if (typeof v === "string" || typeof v === "number") out.push(String(v))
+        }
+        var w = r.work
+        if (w && typeof w === "object")
+            out.push(String(w.title || ""), String(w.author || ""), String(w.filename || ""))
+        return out.join(" ").toLowerCase()
+    }
+
+    // Every word typed must appear somewhere in the row.
+    function filterRows(list, q) {
+        list = list || []
+        var words = String(q || "").toLowerCase().split(/\s+/).filter(function (t) { return t.length > 0 })
+        if (!words.length) return list
+        return list.filter(function (r) {
+            var t = panel.rowText(r)
+            for (var i = 0; i < words.length; i++)
+                if (t.indexOf(words[i]) < 0) return false
+            return true
+        })
+    }
     property string tab: "dashboard"
     readonly property string uiFont: "Avenir Next"
     readonly property string titleFont: "Georgia"
@@ -127,6 +162,16 @@ Item {
                 }
             }
         }
+
+        ShelfField {
+            id: dashSearch
+            objectName: "shelf.dashboard.search"
+            width: parent.width
+            pal: panel.pal
+            placeholder: panel.tab === "logs" ? "Search the log (books, calls, errors)"
+                                              : "Search books (title, author, state)"
+            onTextChanged: panel.query = text
+        }
     }
 
     Item {
@@ -168,12 +213,12 @@ Item {
 
                     Repeater {
                         objectName: "shelf.dashboard.yours"
-                        model: panel.yours
+                        model: panel.shownYours
                         delegate: dashRow
                     }
 
                     Text {
-                        visible: !(panel.yours && panel.yours.length)
+                        visible: !(panel.shownYours && panel.shownYours.length)
                         width: parent.width
                         wrapMode: Text.WordWrap
                         textFormat: Text.PlainText
@@ -197,12 +242,12 @@ Item {
 
                     Repeater {
                         objectName: "shelf.dashboard.others"
-                        model: panel.others
+                        model: panel.shownOthers
                         delegate: dashRow
                     }
 
                     Text {
-                        visible: !(panel.others && panel.others.length)
+                        visible: !(panel.shownOthers && panel.shownOthers.length)
                         width: parent.width
                         wrapMode: Text.WordWrap
                         textFormat: Text.PlainText
@@ -245,10 +290,10 @@ Item {
                 anchors.margins: -8
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
-                    syncLogView.selectAll()
-                    syncLogView.copy()
-                    syncLogView.deselect()
-                    syncLogView.cursorPosition = syncLogView.length
+                    syncLogCopy.text = panel.logCopyText || panel.logText
+                    syncLogCopy.selectAll()
+                    syncLogCopy.copy()
+                    syncLogCopy.deselect()
                     panel.copyLogRequested()
                 }
             }
@@ -266,29 +311,92 @@ Item {
             border.width: 1
             clip: true
 
-            Flickable {
-                id: syncLogFlick
+            // Plain text when no rows are known (older builds).
+            TextEdit {
+                id: syncLogCopy
+                visible: false
+                text: ""
+            }
+
+            ListView {
+                id: syncLogList
+                objectName: "shelf.syncLog"
                 anchors.fill: parent
                 anchors.margins: 12
                 clip: true
-                contentWidth: width
-                contentHeight: syncLogView.contentHeight
                 boundsBehavior: Flickable.StopAtBounds
+                spacing: 2
+                model: panel.filterRows(panel.logRows && panel.logRows.length
+                    ? panel.logRows
+                    : String(panel.logText || "").split("\n").filter(function (t) { return t.length > 0 })
+                        .map(function (t, i) { return { id: -1 - i, text: t, details: "" } }), panel.query)
+                onCountChanged: positionViewAtEnd()
+                Component.onCompleted: positionViewAtEnd()
 
-                TextEdit {
-                    id: syncLogView
-                    objectName: "shelf.syncLog"
-                    width: syncLogFlick.width
-                    readOnly: true
-                    selectByMouse: true
-                    wrapMode: TextEdit.Wrap
-                    color: panel.pal.ink
-                    font.pixelSize: 12
-                    font.family: "Menlo"
-                    text: panel.logText
-                    onTextChanged: {
-                        if (syncLogFlick.contentHeight > syncLogFlick.height)
-                            syncLogFlick.contentY = syncLogFlick.contentHeight - syncLogFlick.height
+                delegate: Column {
+                    id: logRow
+                    required property var modelData
+                    readonly property bool hasDetails: !!(modelData && modelData.details)
+                    readonly property bool isOpen: hasDetails && !!panel.openLogRows[modelData.id]
+                    width: syncLogList.width
+                    spacing: 4
+
+                    Row {
+                        width: parent.width
+                        spacing: 6
+                        Text {
+                            width: 12
+                            text: logRow.hasDetails ? (logRow.isOpen ? "▾" : "▸") : ""
+                            color: panel.pal.tealDeep
+                            font.pixelSize: 12
+                            font.family: "Menlo"
+                        }
+                        TextEdit {
+                            width: parent.width - 18
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.Wrap
+                            color: logRow.hasDetails ? panel.pal.tealDeep : panel.pal.ink
+                            font.pixelSize: 12
+                            font.family: "Menlo"
+                            text: String(logRow.modelData.text || "")
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: logRow.hasDetails
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.IBeamCursor
+                                onClicked: {
+                                    var id = logRow.modelData.id
+                                    var next = {}
+                                    for (var k in panel.openLogRows) next[k] = panel.openLogRows[k]
+                                    if (next[id]) delete next[id]
+                                    else next[id] = true
+                                    panel.openLogRows = next
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        visible: logRow.isOpen
+                        x: 18
+                        width: parent.width - 18
+                        height: visible ? detailText.contentHeight + 16 : 0
+                        radius: 6
+                        color: panel.pal.paper
+                        border.color: panel.pal.line
+                        border.width: 1
+                        TextEdit {
+                            id: detailText
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.Wrap
+                            color: panel.pal.ink
+                            font.pixelSize: 11
+                            font.family: "Menlo"
+                            text: parent.visible ? String(logRow.modelData.details || "") : ""
+                        }
                     }
                 }
             }

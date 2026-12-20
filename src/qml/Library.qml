@@ -106,6 +106,11 @@ Item {
     signal freeBookFailed(string why, string landingUrl)
     signal incomingItemReady(string source, string title)
     signal catalogCoverReady(string coverCid)
+    // A cover was saved to disk for this book CID (cards still showing a
+    // plain face pick it up).
+    signal drawnCoverSaved(string cid)
+    // A book's file was fetched only to draw its cover: cards re-arm.
+    signal coverSourceFetched(string cid)
 
     onViewVisibleChanged: {
         if (viewVisible && bridge) pollIncoming()
@@ -156,6 +161,9 @@ Item {
     property string deliveryVersion: ""
     property var liveStorePeers: []
     property bool historyStoreBusy: false
+    // First Store answer of this session (or giving up on it): until then
+    // Parallel Shelf says it is still looking instead of "no books".
+    property bool historyAnswered: false
     property bool historyWaitingConnected: false
     property bool historyStoreStarted: false
     property int historyBackoffStep: 0
@@ -164,6 +172,14 @@ Item {
     property bool firstNonEmptyLogged: false
     property string syncLogText: ""
     property var syncLogLines: []
+    // The Dashboard log as rows: { id, text, details }. A row with details
+    // can be opened in the Dashboard to see what happened underneath
+    // (books sent, calls made, how long each took, any error).
+    property var syncLogRows: []
+    property int syncLogSeq: 0
+    // While a share runs, calls to core, Delivery and Storage are noted
+    // here so its log row can show them.
+    property var shareTrace: null
     readonly property int syncLogCap: 250
     readonly property int seenCap: 2000
     property var seenMessages: ({})
@@ -214,6 +230,32 @@ Item {
     property var activeDestFetches: ({})
     property var coverFetches: ({})
     property int coverTimeoutMs: 12000
+    // How long a cover download waits for Logos Storage to start before it
+    // falls back to fail-and-retry.
+    property int storageWaitMs: 60000
+    // How long a cover check keeps asking a core that is still starting.
+    property int coverDiskWaitMs: 20000
+    property int coreInFlight: 0
+    // One queue for every parallel_shelf_core call. Core answers one call at
+    // a time, so sending hundreds at once only builds a backlog nobody can
+    // reorder. At most coreMaxInFlight are out; quick calls (file checks,
+    // reads, writes) go ahead of slow ones (page renders, EPUB parses).
+    property int coreMaxInFlight: 3
+    property var coreQueueFast: []
+    property var coreQueueSlow: []
+    property int coreQueuePeak: 0
+    readonly property var coreSlowMethods: ({ renderPageDataUrl: true, epubInfo: true,
+        countPdfPages: true, pageCount: true })
+
+    function pumpCoreQueue() {
+        while (coreInFlight < coreMaxInFlight
+               && (coreQueueFast.length || coreQueueSlow.length)) {
+            var job = coreQueueFast.length ? coreQueueFast.shift() : coreQueueSlow.shift()
+            job()
+        }
+    }
+    property real _inboxQuietUntil: 0
+    property int _inboxBackoffMs: 0
     property var coverRetryBackoffMs: [15000, 45000, 120000]
     property var coverRetryStep: ({})
     property var coverRetryDue: ({})
@@ -309,6 +351,9 @@ Item {
         // Qt 6.5 sandbox Settings has location (QUrl), not fileName.
         location: settingsLocationUrl()
         property string catalog: ""
+        // Local scale test only: this many made-up Parallel books are added
+        // to the shown list (never saved, sent or published). 0 = off.
+        property int bigShelfTest: 0
         property string shelf: ""
         property string locals: ""
         property string holds: ""
@@ -322,6 +367,11 @@ Item {
         property string kept: ""
         // Dest files under module_data (Your Shelf and Parallel). Survives quit.
         property string dests: ""
+        // Book CIDs whose cover was drawn here from the book file, saved as
+        // drawnCoverPath(cid). JSON array. Survives quit and Remove.
+        property string drawnCovers: ""
+        // Book CIDs whose small cover was remade once after coming out blank.
+        property string blankSmall: ""
         // Test runs set this to a /parallel-shelf-test/... topic (Catalog.topicFor).
         property string topicOverride: ""
     }
@@ -917,7 +967,50 @@ Item {
         function fail(why) {
             lib._deliver(cb, JSON.stringify({ success: false, value: null, error: label + ": " + why }))
         }
+        var isCore = module === "parallel_shelf_core"
+        if (isCore && lib.coreInFlight >= lib.coreMaxInFlight) {
+            var later = function () { lib.callVia(module, method, args, cb, timeoutMs) }
+            if (lib.coreSlowMethods[method]) lib.coreQueueSlow.push(later)
+            else lib.coreQueueFast.push(later)
+            var depth = lib.coreQueueFast.length + lib.coreQueueSlow.length
+            if (depth > lib.coreQueuePeak) {
+                lib.coreQueuePeak = depth
+                if (depth % 50 === 0)
+                    console.log("parallel-shelf: core queue " + depth + " waiting")
+            }
+            return
+        }
+        var t0 = Date.now()
+        if (isCore) lib.coreInFlight++
+        var settled = false
+        // A call that never answers must not hold its queue slot forever.
+        if (isCore && typeof lib.afterMs === "function")
+            lib.afterMs(ms + 2000, function () {
+                if (settled) return
+                settled = true
+                lib.coreInFlight = Math.max(0, lib.coreInFlight - 1)
+                lib.pumpCoreQueue()
+            })
         function wrap(raw) {
+            if (isCore && !settled) {
+                settled = true
+                lib.coreInFlight = Math.max(0, lib.coreInFlight - 1)
+                Qt.callLater(lib.pumpCoreQueue)
+            }
+            var took = Date.now() - t0
+            if (lib.shareTrace && lib.shareTrace.length < 60) {
+                var okWord = "answered"
+                try {
+                    var parsed = typeof raw === "string" ? JSON.parse(raw) : raw
+                    if (parsed && parsed.success === false)
+                        okWord = "failed: " + String(parsed.error || "").substring(0, 160)
+                } catch (e) {}
+                if (raw === undefined || raw === null || raw === "") okWord = "no answer"
+                lib.shareTrace.push(label + "  " + took + " ms  " + okWord)
+            }
+            if (took >= 1000)
+                console.log("parallel-shelf: slow call " + label + " " + took + "ms (core busy with "
+                    + (lib.coreQueueFast.length + lib.coreQueueSlow.length) + " more)")
             if (raw === undefined || raw === null || raw === "") {
                 fail("no answer")
                 return
@@ -925,14 +1018,14 @@ Item {
             lib._deliver(cb, raw)
         }
         if (!api) {
-            Qt.callLater(function () { fail("no Logos bridge") })
+            Qt.callLater(function () { wrap("") })
             return
         }
         if (typeof api.callModuleAsync === "function") {
             try {
                 api.callModuleAsync(module, method, a, wrap, ms)
             } catch (e) {
-                Qt.callLater(function () { fail(String(e)) })
+                Qt.callLater(function () { wrap("") })
             }
             return
         }
@@ -1463,6 +1556,7 @@ Item {
         if (deliveryState === "running" && deliveryConnected && historyStoreStarted)
             reconnectCleared()
         restoreShelf()
+        flushStorageWaiters()
         readvertiseLocalCids()
         if (saved.catalog && readDownloaded().indexOf(saved.catalog) >= 0
                 && Catalog.cleanText(saved.catalog, 200) !== Catalog.CLEAN_CATALOG_CID)
@@ -1729,8 +1823,35 @@ Item {
         byCid = next
     }
 
+    // Hot read paths (per book, per rebuild) parse each saved list once per
+    // saved text, not once per call. Writers still use readLocals()/
+    // readHolds()/readDownloaded(), which return fresh copies.
+    property var _parsedCache: ({})
+    function parsedSaved(name, text, fallback) {
+        var c = _parsedCache[name]
+        if (c && c.text === text) return c.value
+        var v = fallback
+        try {
+            var got = JSON.parse(text || "")
+            if (got && typeof got === "object") v = got
+        } catch (e) {}
+        _parsedCache[name] = { text: text, value: v }
+        return v
+    }
+    function downloadedSet() {
+        var c = _parsedCache["downloadedSet"]
+        var text = saved.downloaded || "[]"
+        if (c && c.text === text) return c.value
+        var arr = parsedSaved("downloaded", text, [])
+        var set = {}
+        for (var i = 0; i < (arr.length || 0); i++)
+            set[Catalog.cleanText(arr[i], 200)] = true
+        _parsedCache["downloadedSet"] = { text: text, value: set }
+        return set
+    }
+
     function localPath(cid) {
-        return Catalog.safeSource(readLocals()[cid])
+        return Catalog.safeSource(parsedSaved("locals", saved.locals || "{}", {})[cid])
     }
 
     function readHolds() {
@@ -1763,7 +1884,7 @@ Item {
     }
 
     function holdSaved(cid) {
-        return Catalog.safeSource(readHolds()[cid])
+        return Catalog.safeSource(parsedSaved("holds", saved.holds || "{}", {})[cid])
     }
 
     function stampHoldPath(cid, path) {
@@ -2150,7 +2271,7 @@ Item {
         })
     }
 
-    function stampLog(line) {
+    function stampLog(line, details) {
         line = hideIdsInLog(String(line || ""))
         var row = stampNow() + "  " + line
         var next = (syncLogLines || []).slice()
@@ -2159,8 +2280,40 @@ Item {
             next.shift()
         syncLogLines = next
         syncLogText = next.join("\n")
+        var id = ++syncLogSeq
+        var rows = (syncLogRows || []).slice()
+        rows.push({ id: id, text: row, details: details ? hideIdsInLog(String(details)) : "" })
+        while (rows.length > syncLogCap)
+            rows.shift()
+        syncLogRows = rows
         log(line)
         persistSyncLogTimer.restart()
+        return id
+    }
+
+    // Fill in or extend a log row's details after the fact (a share's
+    // result arrives seconds after its row).
+    function setLogDetails(id, details) {
+        var rows = (syncLogRows || []).slice()
+        for (var i = rows.length - 1; i >= 0; i--) {
+            if (rows[i].id !== id) continue
+            rows[i] = { id: id, text: rows[i].text, details: hideIdsInLog(String(details || "")) }
+            syncLogRows = rows
+            return
+        }
+    }
+
+    // The log as text for Copy Log: each row, its details indented under it.
+    function syncLogCopyText() {
+        var rows = syncLogRows || []
+        if (!rows.length) return syncLogText || ""
+        var out = []
+        for (var i = 0; i < rows.length; i++) {
+            out.push(rows[i].text)
+            if (rows[i].details)
+                out.push("    " + String(rows[i].details).split("\n").join("\n    "))
+        }
+        return out.join("\n")
     }
 
     function flushDelayQ() {
@@ -2214,6 +2367,62 @@ Item {
             + " again in " + (ms / 1000) + "s")
         if (!coverRetryWatch.running)
             coverRetryWatch.start()
+    }
+
+    // Work that needs Logos Storage, parked until storageReady. Each entry has a
+    // deadline; past it, its fallback runs (the old fail-and-retry path).
+    property var storageWaiters: []
+    Timer {
+        id: storageWaitWatch
+        interval: 1000
+        repeat: true
+        onTriggered: lib.expireStorageWaiters()
+    }
+
+    function waitForStorage(go, giveUp) {
+        var list = (storageWaiters || []).slice()
+        list.push({ go: go, giveUp: giveUp, until: Date.now() + Math.max(1000, lib.storageWaitMs) })
+        storageWaiters = list
+        if (!storageWaitWatch.running)
+            storageWaitWatch.start()
+    }
+
+    function expireStorageWaiters() {
+        var now = Date.now()
+        var keep = []
+        var late = []
+        var i
+        for (i = 0; i < (storageWaiters || []).length; i++) {
+            var w = storageWaiters[i]
+            if (w.until <= now) late.push(w)
+            else keep.push(w)
+        }
+        storageWaiters = keep
+        if (!keep.length)
+            storageWaitWatch.stop()
+        for (i = 0; i < late.length; i++) {
+            try { if (typeof late[i].giveUp === "function") late[i].giveUp() } catch (e) {}
+        }
+    }
+
+    function flushStorageWaiters() {
+        var list = storageWaiters || []
+        storageWaiters = []
+        storageWaitWatch.stop()
+        var i
+        for (i = 0; i < list.length; i++) {
+            try { if (typeof list[i].go === "function") list[i].go() } catch (e) {}
+        }
+        // Covers that already failed while Storage was starting: try them now,
+        // not when their 15s+ backoff happens to end.
+        var due = coverRetryDue || {}
+        var now = Date.now()
+        var cid
+        var any = false
+        for (cid in due) {
+            if (due[cid] && due[cid] > now) { due[cid] = now; any = true }
+        }
+        if (any) runCoverRetries()
     }
 
     function runCoverRetries() {
@@ -2880,6 +3089,7 @@ Item {
             }
             cachedStoreAddr = peer
             failedStoreAddrs = ({})
+            historyAnswered = true
             stampLog("Store answered with "
                 + messages.length + " message" + (messages.length === 1 ? "" : "s")
                 + " (" + ms + " ms).")
@@ -3014,12 +3224,25 @@ Item {
         }
         var gen = ++announceGen
         lastAnnounceCid = cid
+        var t0 = Date.now()
+        lib.shareTrace = []
+        var steps = { started: t0 }
         attachInlineCovers(works, function () {
             if (gen !== announceGen) return
+            steps.covers = Date.now()
             warmSignatures(function () {
-                if (gen === announceGen) sendAnnounce(gen, cid)
+                steps.signed = Date.now()
+                if (gen === announceGen) sendAnnounce(gen, cid, steps)
             })
         })
+    }
+
+    function shareStepsText(steps) {
+        if (!steps || !steps.started) return ""
+        var out = []
+        if (steps.covers) out.push("Small covers ready: " + (steps.covers - steps.started) + " ms")
+        if (steps.signed && steps.covers) out.push("Books signed: " + (steps.signed - steps.covers) + " ms")
+        return out.join("\n")
     }
 
     // Sign each owned book's claim on its own tick (~120 ms each in V4) so
@@ -3039,7 +3262,7 @@ Item {
         step()
     }
 
-    function sendAnnounce(gen, cid) {
+    function sendAnnounce(gen, cid, steps) {
         var payload = Catalog.catalogPointer(cid, works, announcePriority(), signOpts())
         if (Catalog.cryptoTakeSignedDirty())
             persistSignState()
@@ -3059,10 +3282,34 @@ Item {
                 else otherN++
             }
         }
-        stampLog("Shared the shelf list: " + ownN + " of yours, " + otherN + " from others"
+        var bookLines = []
+        if (listed && listed.works) {
+            for (i = 0; i < listed.works.length; i++) {
+                var bw = listed.works[i]
+                if (!bw) continue
+                var bc = Catalog.cleanText(bw.cid, 200)
+                bookLines.push("  " + (yours[bc] ? "yours   " : "others  ")
+                    + Catalog.cleanText(bw.title || bw.filename || "Untitled", 80)
+                    + (bw.cover ? "  [cover]" : (bw.coverPng ? "  [small cover]" : "  [no cover]")))
+            }
+        }
+        var baseDetails = "Books sent (" + bookLines.length + "):\n" + bookLines.join("\n")
+            + "\nMessage size: " + String(payload || "").length + " characters"
+            + (shareStepsText(steps) ? "\n" + shareStepsText(steps) : "")
+        var rowId = stampLog("Shared the shelf list: " + ownN + " of yours, " + otherN + " from others"
             + (inlineN ? (" (covers for " + inlineN + ")") : "")
-            + ".")
+            + ".", baseDetails + "\nSending to Delivery…")
+        var sendT0 = Date.now()
+        function finishDetails(result) {
+            var trace = lib.shareTrace || []
+            lib.shareTrace = null
+            setLogDetails(rowId, baseDetails
+                + "\nDelivery send: " + result + " after " + (Date.now() - sendT0) + " ms"
+                + (trace.length ? "\nCalls made during this share:\n  " + trace.join("\n  ") : ""))
+        }
         call("delivery_module", "send", [lib.catalogTopic, payload], function (sent) {
+            if (!sent.ok) finishDetails("failed: " + String(sent.error || "no answer"))
+            else finishDetails("sent")
             if (gen !== announceGen) return
             if (!sent.ok) {
                 log("announce: " + sent.error)
@@ -3137,6 +3384,20 @@ Item {
                     return
                 }
                 stampLog("Skipped a tiny cover for " + bookPhrase(work) + ".")
+                then()
+                return
+            }
+            if (Catalog.isJpeg(bytes) && Catalog.inlineCoverLooksBlank(Catalog.b64encode(bytes))) {
+                // Made blank by an older version. Others would see a white card.
+                work.coverPng = ""
+                var tried = []
+                try { tried = JSON.parse(saved.blankSmall || "[]") } catch (e) { tried = [] }
+                if (fromDisk && tried.indexOf(work.cid) < 0) {
+                    tried.push(work.cid)
+                    saved.blankSmall = JSON.stringify(tried.slice(-200))
+                    renderFresh()
+                    return
+                }
                 then()
                 return
             }
@@ -3354,9 +3615,13 @@ Item {
         if (!app || app.charAt(0) !== "/" || Catalog.isGlobalTmp(app)
                 || isForbiddenWritePath(app))
             return ""
-        if (app.indexOf("/module_data/parallel_shelf_core") >= 0)
-            return app
-        var dir = app + "/module_data/parallel_shelf_core"
+        // Core reads only inside a folder named parallel-shelf (its app
+        // folder). Guessing the level above made every startup disk check
+        // answer "not found" and re-download covers already on disk.
+        var dir = app.indexOf("/module_data/parallel_shelf_core") >= 0
+            ? app : app + "/module_data/parallel_shelf_core"
+        if (!/\/parallel-shelf$/.test(dir))
+            dir += "/parallel-shelf"
         if (isForbiddenWritePath(dir) || Catalog.isGlobalTmp(dir))
             return ""
         return dir
@@ -3512,9 +3777,27 @@ Item {
         if (doc === "{}")
             return
         saved.dests = doc
+        // The file copy goes through core (folder check + write). Startup
+        // used to rewrite it ~30 times; write once after changes settle,
+        // and not at all when nothing changed.
+        destsWriteSoon.restart()
+    }
+
+    property string destsWritten: ""
+    Timer {
+        id: destsWriteSoon
+        interval: 2000
+        onTriggered: lib.writeDestsFile()
+    }
+
+    function writeDestsFile() {
+        var doc = Catalog.destsDocument(destById)
+        if (doc === "{}" || doc === destsWritten)
+            return
         var path = destsFilePath()
         if (!path || !files || typeof files.writeAll !== "function")
             return
+        destsWritten = doc
         files.ensureDir(path, function () {
             files.writeAll(path, doc, function () {})
         })
@@ -3657,6 +3940,10 @@ Item {
         function takeJson(path) {
             if (!path || isForbiddenWritePath(path)) return
             files.readAll(path, 200000, function () {}, function (bytes) {
+                // The dests file as read is already on disk: rewriting the
+                // same text is a wasted core write.
+                if (path === destsFilePath() && bytes)
+                    destsWritten = Catalog.destsDocument(Catalog.readDests(bytes))
                 applyDestMap(Catalog.readDests(bytes))
                 persistDests()
                 var again = works || []
@@ -3676,31 +3963,225 @@ Item {
     // A shelf card is shown only when it has something to draw a cover from:
     // a catalog cover CID, an inline cover, or a usable local file (dest, hold,
     // or the shared source). There is no fetch or retry for hidden cards here.
+    // ---- Covers drawn here ------------------------------------------------
+    // A cover drawn from the book file (Your Shelf, or a Parallel book opened
+    // once) is saved next to the books. Cards show it first, straight from
+    // disk: no page render queued in core, no wait on Storage, and a book
+    // removed from Your Shelf keeps its cover on Parallel Shelf.
+    property var drawnCoverSet: null
+
+    function drawnCoverPath(cid) {
+        var key = Catalog.holdName(Catalog.cleanText(cid, 200))
+        var root = String(destRoot() || "").replace(/\/+$/, "")
+        if (!key || !root || root.charAt(0) !== "/" || Catalog.isGlobalTmp(root)
+                || isForbiddenWritePath(root))
+            return ""
+        return root + "/parallel-shelf-drawn-" + key + ".png"
+    }
+
+    function readDrawnCovers() {
+        if (drawnCoverSet) return drawnCoverSet
+        var set = {}
+        var list = []
+        try { list = JSON.parse(saved.drawnCovers || "[]") } catch (e) { list = [] }
+        var i
+        for (i = 0; i < (list || []).length && i < 2000; i++) {
+            var c = Catalog.cleanText(list[i], 200)
+            if (c) set[c] = true
+        }
+        drawnCoverSet = set
+        return set
+    }
+
+    function hasDrawnCover(cid) {
+        cid = Catalog.cleanText(cid, 200)
+        return !!(cid && readDrawnCovers()[cid])
+    }
+
+    function forgetDrawnCover(cid) {
+        cid = Catalog.cleanText(cid, 200)
+        var set = readDrawnCovers()
+        if (!cid || !set[cid]) return
+        var next = {}
+        var k
+        for (k in set) if (k !== cid) next[k] = true
+        drawnCoverSet = next
+        saved.drawnCovers = JSON.stringify(Object.keys(next))
+        coverFileRev++
+    }
+
+    // dataUrl: a PNG page render of the book. Saved once per book CID.
+    function rememberDrawnCover(cid, dataUrl) {
+        cid = Catalog.cleanText(cid, 200)
+        if (!cid || hasDrawnCover(cid)) return
+        var path = drawnCoverPath(cid)
+        // PDF page renders are PNG; EPUB covers are usually JPEG.
+        var bytes = Catalog.rasterFromDataUrl(dataUrl)
+        if (bytes && !Catalog.isPng(bytes) && !Catalog.isJpeg(bytes)) bytes = ""
+        if (!path || !bytes || bytes.length < 24 || bytes.length > 1500 * 1024
+                || !files || typeof files.writeAll !== "function")
+            return
+        files.writeAll(path, bytes, function (ok) {
+            if (!ok) return
+            var set = readDrawnCovers()
+            var next = {}
+            var k
+            for (k in set) next[k] = true
+            next[cid] = true
+            drawnCoverSet = next
+            saved.drawnCovers = JSON.stringify(Object.keys(next))
+            coverFileRev++
+            drawnCoverSaved(cid)
+        })
+    }
+
+    // ---- Last-resort cover source ---------------------------------------
+    // Any Parallel book (PDF or EPUB) whose card found no cover by any other
+    // route (no cover CID or it can't be fetched, no real thumbnail, nothing
+    // saved here) has its picture only inside the book. Cards on screen ask
+    // for it; the file is fetched quietly, one book at a time, and the card
+    // draws the cover from it (and saves it, so this happens once per book).
+    property int epubPrefetchMaxBytes: 12 * 1024 * 1024
+    property var epubPrefetchTried: ({})
+    property bool epubPrefetchBusy: false
+    property var epubPrefetchQueue: []
+
+    function wantsEpubPrefetch(work) {
+        if (!work || !work.cid || String(work.cid).indexOf("zBigShelfTest") === 0) return false
+        var ext = Catalog.extensionOf(work.filename)
+        if ((ext !== "epub" && ext !== "pdf") || work.kind === "audiobook") return false
+        if (isMine(work) || hasDrawnCover(work.cid) || epubPrefetchTried[work.cid]) return false
+        if (destLooksReady(work)) return false
+        var n = Number(work.size) || 0
+        return n > 0 && n <= epubPrefetchMaxBytes
+    }
+
+    function prefetchEpubCover(work, done) {
+        if (typeof done !== "function") done = function () {}
+        if (!wantsEpubPrefetch(work)) { done(false); return }
+        var tried = {}
+        for (var k in epubPrefetchTried) tried[k] = true
+        tried[work.cid] = true
+        epubPrefetchTried = tried
+        // Newest first, a short list: cards scrolled past long ago drop off
+        // (they ask again when they come back on screen).
+        var q = [{ work: work, done: done }].concat(epubPrefetchQueue)
+        while (q.length > 24) {
+            var dropped = q.pop()
+            delete epubPrefetchTried[dropped.work.cid]
+        }
+        epubPrefetchQueue = q
+        pumpEpubPrefetch()
+    }
+
+    function pumpEpubPrefetch() {
+        if (epubPrefetchBusy || !epubPrefetchQueue.length) return
+        if (storageState !== "running") {
+            afterMs(3000, pumpEpubPrefetch)
+            return
+        }
+        var job = epubPrefetchQueue[0]
+        epubPrefetchQueue = epubPrefetchQueue.slice(1)
+        epubPrefetchBusy = true
+        var work = job.work
+        var want = Number(work.size) || 0
+        var dest = destKnownPath(work)
+        function finish(ok) {
+            epubPrefetchBusy = false
+            if (ok) {
+                rememberDest(work, dest)
+                rememberDownloaded(work.cid)
+                coverSourceFetched(work.cid)
+            }
+            try { job.done(ok, dest) } catch (e) {}
+            afterMs(500, pumpEpubPrefetch)
+        }
+        if (!dest || dest.charAt(0) !== "/" || !files || typeof files.probe !== "function") {
+            finish(false)
+            return
+        }
+        files.probe(dest, function (have) {
+            if (have >= want) { finish(true); return }
+            log("cover prefetch " + work.cid + " " + want + " bytes")
+            var t0 = Date.now()
+            function poll() {
+                files.probe(dest, function (n) {
+                    if (n >= want) { files.remember(dest, n); finish(true); return }
+                    if (Date.now() - t0 > 60000) { finish(false); return }
+                    afterMs(1000, poll)
+                })
+            }
+            var go = function () {
+                call("storage_module", "downloadToUrl",
+                     [work.cid, dest, false, Catalog.BLOCK, false, true], function (r) {
+                    if (r && r.ok) poll()
+                    else finish(false)
+                }, 90000)
+            }
+            if (typeof files.ensureDir === "function") files.ensureDir(dest, go)
+            else go()
+        })
+    }
+
+    function bigShelfTestCount() { return Number(saved.bigShelfTest) || 0 }
+
     function hasPreview(work) {
         if (!work) return false
         if (Catalog.cleanText(work.cover, 200) || Catalog.cleanInlineCover(work.coverPng))
+            return true
+        if (hasDrawnCover(work.cid))
             return true
         var _ = coverFileRev
         var cid = Catalog.cleanText(work.cid, 200)
         return !!(cid && coverFileOk[cid])
     }
 
+    property var coverCheckSeen: ({})
     function checkCoverFiles(list) {
         var i
-        for (i = 0; i < (list || []).length; i++)
-            checkCoverFile(list[i])
+        for (i = 0; i < (list || []).length; i++) {
+            var w = list[i]
+            if (!w) continue
+            // Settled once per book and cover data: a rebuild re-checking
+            // thousands of settled books was most of its cost.
+            var seenKey = String(w.cover || "").length + ":" + String(w.coverPng || "").length
+            if (coverCheckSeen[w.cid] === seenKey) continue
+            coverCheckSeen[w.cid] = seenKey
+            // A book with a cover CID, a real thumbnail or a saved cover has
+            // something to draw already: no disk probes (thousands of books
+            // would mean thousands of core calls).
+            if (!w || Catalog.cleanText(w.cover, 200) || hasDrawnCover(w.cid)) continue
+            var inl = Catalog.cleanInlineCover(w.coverPng)
+            if (inl && !Catalog.inlineCoverLooksBlank(inl)) continue
+            checkCoverFile(w)
+        }
     }
 
     function recheckCoverFile(cid) {
         cid = Catalog.cleanText(cid, 200)
+        if (cid) delete coverCheckSeen[cid]
         if (!cid || coverFileOk[cid] || !coverFileChecked[cid]) return
         delete coverFileChecked[cid]
         checkCoverFile(workByCid(cid))
     }
 
+    // True when this install has a record of the book's file (its own book,
+    // a kept or opened copy, a hold). A book with no record has no file here,
+    // so checking the disk for it is a wasted core call: on a shelf with
+    // thousands of books that was thousands of calls.
+    function hasFileRecord(work) {
+        var cid = Catalog.cleanText(work && work.cid, 200)
+        if (!cid) return false
+        if (isMine(work) || isKept(work)) return true
+        var key = destKey(work)
+        if ((key && destById[key]) || destById[cid]) return true
+        return !!cardHold(work)
+    }
+
     function checkCoverFile(work) {
         var cid = Catalog.cleanText(work && work.cid, 200)
         if (!cid || coverFileOk[cid] || coverFileChecked[cid]) return
+        if (!hasFileRecord(work)) return
         coverFileChecked[cid] = true
         var paths = [destKnownPath(work), cardHold(work)]
         if (isMine(work))
@@ -3723,11 +4204,8 @@ Item {
                     tryNext()
                     return
                 }
-                var next = {}
-                var k
-                for (k in coverFileOk) next[k] = coverFileOk[k]
-                next[cid] = true
-                coverFileOk = next
+                // In place: copying the map per answer was O(n^2).
+                coverFileOk[cid] = true
                 if (!coverFileRevSoon.running)
                     coverFileRevSoon.start()
             })
@@ -3768,16 +4246,17 @@ Item {
 
     function claimDestFromDisk(work) {
         var cid = Catalog.cleanText(work && work.cid, 200)
-        if (!cid || destClaim[cid] || isOpenReadyQuiet(work))
+        // isOpenReadyQuiet can ask core for a file size: bounded too.
+        if (!cid || destClaim[cid] || destClaimCount >= destClaimMax || isOpenReadyQuiet(work))
             return
         var path = destKnownPath(work)
         if (!path || path.charAt(0) !== "/" || !files || typeof files.probe !== "function")
             return
-        var nextClaim = {}
-        var k
-        for (k in destClaim) nextClaim[k] = destClaim[k]
-        nextClaim[cid] = 1
-        destClaim = nextClaim
+        // In place (a copy per book was O(n^2)); and a bounded number per
+        // launch, so a big shelf does not queue a disk check per book.
+        destClaim[cid] = 1
+        if (++destClaimCount > destClaimMax)
+            return
         files.probe(path, function (n) {
             if ((Number(n) || 0) < destReadyBytes(work))
                 return
@@ -3785,6 +4264,9 @@ Item {
             rememberDownloaded(cid)
         })
     }
+
+    property int destClaimCount: 0
+    property int destClaimMax: 80
 
     function isOpenReadyQuiet(work) {
         if (!work || !work.cid)
@@ -3794,12 +4276,8 @@ Item {
         var cid = Catalog.cleanText(work.cid, 200)
         if (!cid)
             return false
-        var list = readDownloaded()
-        var i
-        for (i = 0; i < list.length; i++) {
-            if (Catalog.cleanText(list[i], 200) === cid)
-                return true
-        }
+        if (downloadedSet()[cid])
+            return true
         var key = destKey(work)
         if (key && destById[key])
             return true
@@ -6527,8 +7005,25 @@ Item {
                 // "Save to my shelf" items wait in the LNS Browser's core (it runs while the
                 // browser is in use). Asked quietly: when the browser is not running the call
                 // just times out and nothing is shown.
+                // Not running (the usual case): every ask waits out its 4 s timeout.
+                // Stay quiet while the shelf loads, then back off 15 s .. 2 min
+                // until it answers.
+                var now = Date.now()
+                if (!lib._inboxQuietUntil)
+                    lib._inboxQuietUntil = now + 15000
+                if (now < lib._inboxQuietUntil) {
+                    done({ ok: false, value: null, error: "quiet" })
+                    return
+                }
                 lib.callVia("lns_browser_core", "shelf_inbox_take", [], function (raw) {
-                    done(Catalog.readResult(raw))
+                    var r = Catalog.readResult(raw)
+                    if (r && r.ok) {
+                        lib._inboxBackoffMs = 0
+                    } else {
+                        lib._inboxBackoffMs = Math.min(120000, Math.max(15000, (lib._inboxBackoffMs || 0) * 2))
+                        lib._inboxQuietUntil = Date.now() + lib._inboxBackoffMs
+                    }
+                    done(r)
                 }, 4000)
             },
             onItem: function (item) {
@@ -7192,6 +7687,24 @@ Item {
         }
 
         function startDownload() {
+            // Storage not up yet (launch): a download now only fails after the
+            // whole timeout and then waits out a retry. Wait for storageReady,
+            // look on disk again (core answers by then) and download only a
+            // cover that is really missing. Still down at the deadline: fail
+            // and retry as before.
+            if (storageState !== "running") {
+                waitForStorage(function () {
+                    if (coverSettled) return
+                    if (typeof files.probe !== "function") { startDownload(); return }
+                    files.probe(dest, function (n) {
+                        if (ready(n)) { clearCoverRetry(coverCid); return }
+                        startDownload()
+                    })
+                }, function () {
+                    if (!coverSettled) failCover()
+                })
+                return
+            }
             function go() {
                 stampLog("Fetching a cover for " + bookPhraseForCid(coverCid) + ".")
                 var t0 = Date.now()
@@ -7223,17 +7736,51 @@ Item {
             go()
         }
 
-        if (typeof files.probe === "function") {
-            files.probe(dest, function (n) {
-                if (ready(n)) {
-                    clearCoverRetry(coverCid)
+        // Is the cover already on disk? Only a definite "not found" from core
+        // starts a download. Right after launch core is still loading and its
+        // answers time out or fail; that is not "missing", and treating it so
+        // re-downloaded every cover on every start. Ask again for a while.
+        function checkDisk(t0) {
+            if (coverSettled)
+                return
+            if (files.fileSize(dest) >= 24) {
+                ready(files.fileSize(dest))
+                clearCoverRetry(coverCid)
+                return
+            }
+            if (typeof files.coreFileSize !== "function") {
+                if (typeof files.probe === "function") {
+                    files.probe(dest, function (n) {
+                        if (ready(n)) { clearCoverRetry(coverCid); return }
+                        startDownload()
+                    })
                     return
                 }
                 startDownload()
-            })
-            return
+                return
+            }
+            files.coreFileSize(dest, function (r) {
+                if (coverSettled)
+                    return
+                var n = Number(r && r.ok ? r.value : -1)
+                if (n >= 24) {
+                    if (typeof files.remember === "function") files.remember(dest, n)
+                    ready(n)
+                    clearCoverRetry(coverCid)
+                    return
+                }
+                var err = String((r && r.error) || "")
+                var notFound = (r && r.ok) || err.indexOf("not found") >= 0
+                if (!notFound && Date.now() - t0 < lib.coverDiskWaitMs) {
+                    afterMs(700, function () { checkDisk(t0) })
+                    return
+                }
+                log("cover not on disk (" + (notFound ? "not found" : ("gave up: " + (err || "no answer")))
+                    + "): " + dest)
+                startDownload()
+            }, 4000)
         }
-        startDownload()
+        checkDisk(Date.now())
     }
 
     function publishCatalog(allowEmpty) {
@@ -7622,7 +8169,19 @@ Item {
                 ctx.reset()
                 ctx.fillStyle = "#ffffff"
                 ctx.fillRect(0, 0, w, h)
-                ctx.drawImage(coverShrinkSrc, 0, 0, w, h)
+                var job = coverShrink.thumbJob
+                if (job && job.viaUrl && isImageLoaded(job.viaUrl))
+                    ctx.drawImage(job.viaUrl, 0, 0, w, h)
+                else
+                    ctx.drawImage(coverShrinkSrc, 0, 0, w, h)
+            }
+            onImageLoaded: {
+                var job = coverShrink.thumbJob
+                if (job && job.viaUrl && isImageLoaded(job.viaUrl)) {
+                    shrinkUrlGuard.stop()
+                    coverShrink.thumbTries = 0
+                    Qt.callLater(coverShrink.encodeOnce)
+                }
             }
             onPainted: {
                 if (!coverShrink.thumbAwaitPaint)
@@ -7630,6 +8189,27 @@ Item {
                 coverShrink.thumbAwaitPaint = false
                 Qt.callLater(coverShrink.afterPaint)
             }
+        }
+
+        Timer {
+            id: shrinkUrlGuard
+            interval: 3000
+            onTriggered: coverShrink.giveUpBlank()
+        }
+
+        // Drawing the Image item can leave the canvas white (the picture is
+        // not reachable from Canvas in the sandbox). A white thumbnail is
+        // worse than none: others then see a blank card. Try the URL route
+        // once, then give up.
+        function giveUpBlank() {
+            if (!thumbBusy || thumbJob === null) return
+            var cb = thumbJob.done
+            releaseMapped(thumbJob)
+            thumbJob = null
+            thumbAwaitPaint = false
+            console.log("parallel-shelf: small cover came out blank; none attached")
+            if (typeof cb === "function") cb("")
+            Qt.callLater(nextJob)
         }
 
         function shrink(dataUrl, done) {
@@ -7727,6 +8307,21 @@ Item {
             if (!bytes || bytes.length > Catalog.COVER_PNG_MAX) {
                 try { url = String(coverShrinkCanvas.toDataURL("image/png") || "") } catch (e2) { url = "" }
                 bytes = Catalog.rasterFromDataUrl(url)
+            }
+            if (bytes && Catalog.isJpeg(bytes) && Catalog.inlineCoverLooksBlank(Catalog.b64encode(bytes))) {
+                if (thumbJob.viaUrl) {
+                    giveUpBlank()
+                    return
+                }
+                thumbJob.viaUrl = thumbJob.mapped || thumbJob.url
+                coverShrinkCanvas.loadImage(thumbJob.viaUrl)
+                shrinkUrlGuard.restart()
+                if (coverShrinkCanvas.isImageLoaded(thumbJob.viaUrl)) {
+                    shrinkUrlGuard.stop()
+                    thumbTries = 0
+                    Qt.callLater(encodeOnce)
+                }
+                return
             }
             var cb = thumbJob.done
             releaseMapped(thumbJob)

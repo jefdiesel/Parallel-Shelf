@@ -12,6 +12,42 @@ Item {
     property bool syncing: false
     property bool canRetry: false
     signal retryRequested()
+    // Retry shows it was heard: "Retrying…" (disabled) until the shelf is
+    // reachable again or retryWaitMs passes, then a line says how it went.
+    property bool retrying: false
+    property string retryNote: ""
+    property int retryWaitMs: 20000
+    function startRetry() {
+        if (bay.retrying) return
+        bay.retrying = true
+        bay.retryNote = "Reconnecting…"
+        retryWatch.restart()
+        bay.retryRequested()
+    }
+    onCanRetryChanged: {
+        if (!bay.canRetry && bay.retrying) {
+            retryWatch.stop()
+            bay.retrying = false
+            bay.retryNote = "Connected."
+            retryNoteClear.restart()
+        }
+    }
+    Timer {
+        id: retryWatch
+        interval: bay.retryWaitMs
+        onTriggered: {
+            bay.retrying = false
+            bay.retryNote = bay.canRetry
+                ? "Still not connected. Open Dashboard to see what failed."
+                : "Connected."
+            retryNoteClear.restart()
+        }
+    }
+    Timer {
+        id: retryNoteClear
+        interval: 8000
+        onTriggered: bay.retryNote = ""
+    }
     /// One way forward from an empty bay ("Add a book"); empty = none.
     property string actionText: ""
     signal actionRequested()
@@ -30,6 +66,25 @@ Item {
     readonly property size coverDecodeSize: Qt.size(276, 392)
     property int warmAhead: 9
     property int warmGiveUpMs: 30000
+    // Cards go up only with their cover ready, so the shelf shows pictures,
+    // not plain faces filling in. After this long, books whose cover is
+    // still on its way go up anyway (plain face, picture when it arrives).
+    property int revealGraceMs: 6000
+    // One line from the start until the first books show.
+    property string loadingLine: "Loading books…"
+    property int revealBigBatch: 48
+    // Cards that have faded in. Until the first one shows, the bay keeps
+    // its spinner and a line, so loading never looks like an empty shelf.
+    property int fadedCount: 0
+    property bool graceOver: false
+    Timer {
+        id: graceTimer
+        interval: bay.revealGraceMs
+        onTriggered: {
+            bay.graceOver = true
+            bay.revealNow()
+        }
+    }
 
     // The grid model only ever grows at the end (or drops a CID that left
     // the shelf). A placed card is never moved, reinserted or rebuilt.
@@ -110,7 +165,7 @@ Item {
 
     function pumpWarm() {
         var want = Catalog.warmCids(bay.cidOrder(), bay.revealed, bay.cardReady,
-                                    bay.warmFailed, bay.warmAhead)
+                                    bay.warmFailed, bay.warmAhead, bay.warmAhead)
         var wantSet = {}
         var haveSet = {}
         var i
@@ -139,14 +194,32 @@ Item {
         for (k in bay.warmFailed) {
             if (bay.warmFailed[k]) ready[k] = true
         }
+        if (bay.graceOver) {
+            var order = bay.cidOrder()
+            for (var j = 0; j < order.length; j++) ready[order[j]] = true
+        }
         return ready
     }
 
     function revealNow() {
         if (bay.staggerQueue.length || staggerTimer.running)
             return
-        var batch = Catalog.revealBatch(bay.cidOrder(), bay.revealed, bay.revealReady(),
-                                        {}, bay.revealBatch, true)
+        // Cards stand in list order (PDFs, then EPUBs): only the ready run
+        // at the front of what is not yet placed may go up. A card whose
+        // cover is quick must not jump ahead, since placed cards never move.
+        var order = bay.cidOrder()
+        var ready = bay.revealReady()
+        var inOrder = {}
+        for (var oi = 0; oi < order.length; oi++) {
+            var oc = order[oi]
+            if (bay.revealed[oc]) continue
+            if (!ready[oc]) break
+            inOrder[oc] = true
+        }
+        // After the first screen, place cards in big steps: a big shelf must
+        // not take minutes to fill one card at a time.
+        var batch = Catalog.revealBatch(order, bay.revealed, inOrder,
+                                        {}, bay.graceOver ? bay.revealBigBatch : bay.revealBatch, true)
         if (!batch.length)
             return
         var i
@@ -179,6 +252,7 @@ Item {
         if (!cid || bay.warmReady[cid] || bay.revealed[cid]) return
         bay.warmFailed[cid] = true
         bay.pumpWarm()
+        Qt.callLater(bay.revealNow)
     }
 
     function noteCardReady(cid) {
@@ -209,9 +283,28 @@ Item {
             }
             done("")
         }
+        if (isBook && library && typeof library.hasDrawnCover === "function"
+                && !Catalog.cleanText(work.cover, 200)
+
+                && library.hasDrawnCover(work.cid) && typeof app.requestDrawnCover === "function"
+                && !work._skipDrawn) {
+            app.requestDrawnCover(work, function (res) {
+                var url = res && res.ok && res.source ? String(res.source) : ""
+                if (url) { done(url); return }
+                var again = {}
+                var k
+                for (k in work) again[k] = work[k]
+                again._skipDrawn = true
+                requestCoverUrl(again, done)
+            })
+            return
+        }
         if (isBook && (ext === "pdf" || ext === "epub")
                 && library && typeof library.destLooksReady === "function"
-                && library.destLooksReady(work)
+                && (library.destLooksReady(work)
+                    || (ext === "epub" && typeof library.isMine === "function" && library.isMine(work))
+                    || (ext === "epub" && typeof library.destKnownPath === "function"
+                        && String(library.destKnownPath(work) || "").charAt(0) === "/"))
                 && typeof app.requestShelfCover === "function") {
             app.requestShelfCover(work, ext, function (res) {
                 var url = res && res.ok && res.source ? String(res.source) : ""
@@ -223,8 +316,14 @@ Item {
         tryCatalog()
     }
 
-    onWorksChanged: bay.syncWorkModel()
-    Component.onCompleted: bay.syncWorkModel()
+    onWorksChanged: {
+        bay.syncWorkModel()
+        if (!bay.graceOver && !graceTimer.running) graceTimer.start()
+    }
+    Component.onCompleted: {
+        bay.syncWorkModel()
+        graceTimer.start()
+    }
 
     Timer {
         id: staggerTimer
@@ -237,10 +336,15 @@ Item {
                 return
             }
             var q = bay.staggerQueue.slice()
-            var cid = q.shift()
+            // First screen: one card a tick (each fades after the previous).
+            // Later: a row's worth or more a tick.
+            var take = bay.fadedCount >= 6 ? Math.min(q.length, 12) : 1
+            for (var t = 0; t < take; t++) {
+                var cid = q.shift()
+                if (bay.workByCid(cid))
+                    workModel.append({ cid: cid })
+            }
             bay.staggerQueue = q
-            if (bay.workByCid(cid))
-                workModel.append({ cid: cid })
             if (!q.length) {
                 stop()
                 Qt.callLater(bay.revealNow)
@@ -561,6 +665,7 @@ Item {
                 readonly property bool coverShown: coverArt.everReady
                 opacity: fadedIn ? 1 : 0
                 enabled: fadedIn
+                onFadedInChanged: if (card.fadedIn) bay.fadedCount++
                 function fadeInLater() {
                     if (card.fadedIn) return
                     if (!card.coverShown) return
@@ -575,7 +680,7 @@ Item {
                 }
                 // Do not stay at opacity 0 forever when no cover paints.
                 Timer {
-                    interval: 2500
+                    interval: 1200
                     running: card.built && !card.fadedIn
                     onTriggered: if (card && !card.fadedIn) card.fadedIn = true
                 }
@@ -694,7 +799,8 @@ Item {
                             GradientStop { position: 1.0; color: Qt.darker(spine.cloth, 1.35) }
                         }
                         property color cloth: {
-                            var list = bay.pal.cloth
+                            var list = bay.pal && bay.pal.cloth
+                            if (!list || !list.length || !(card.index >= 0)) return "#6b4f3a"
                             return list[card.index % list.length]
                         }
 
@@ -756,6 +862,7 @@ Item {
                             property bool coverDestroyed: false
                             property bool coverWait: false
                             property bool triedCatalogCover: false
+                            property string triedDrawnCid: ""
                             property bool everReady: false
                             property int coverTries: 0
                             property int maxCoverTries: 250  // 120 ms a try = 30 s
@@ -829,6 +936,9 @@ Item {
                                         ? Catalog.cleanText(card.modelData.cover, 200) : ""
                                     var inlineCover = card.modelData
                                         ? Catalog.cleanInlineCover(card.modelData.coverPng) : ""
+                                    // A blank white thumbnail is no cover.
+                                    if (inlineCover && Catalog.inlineCoverLooksBlank(inlineCover))
+                                        inlineCover = ""
                                     var onCoverDone = function (res) {
                                         var gotUrl = (res && res.ok && res.source) ? String(res.source) : ""
                                         if (coverArt.coverDestroyed || gen !== coverArt.coverGen) {
@@ -857,13 +967,49 @@ Item {
                                         if (coverArt.holdReadyCover())
                                             return
                                         if (coverArt.triedCatalogCover) {
+                                            if (useDrawnCover())
+                                                return
+                                            askForSource()
                                             coverArt.releaseCoverSandbox()
                                             return
                                         }
                                         coverArt.triedCatalogCover = true
                                         if (useCatalogCover())
                                             return
+                                        if (useDrawnCover())
+                                            return
+                                        askForSource()
                                         coverArt.releaseCoverSandbox()
+                                    }
+                                    // Every route failed: the picture is only inside the book.
+                                    // Ask for the file (one card on screen at a time, small
+                                    // books only); coverSourceFetched re-arms this card.
+                                    function askForSource() {
+                                        if (bay.app && typeof bay.app.fetchCoverSource === "function"
+                                                && card.modelData)
+                                            bay.app.fetchCoverSource(card.modelData)
+                                    }
+                                    // The cover saved on disk the last time this book was
+                                    // drawn here. Every other route failing (EPUB no longer
+                                    // found by core, cover CID unfetchable) still shows it.
+                                    function useDrawnCover() {
+                                        if (!(bay.app && typeof bay.app.requestDrawnCover === "function"
+                                              && library && typeof library.hasDrawnCover === "function"
+                                              && library.hasDrawnCover(scid) && coverArt.triedDrawnCid !== scid))
+                                            return false
+                                        coverArt.triedDrawnCid = scid
+                                        coverWait = true
+                                        bay.app.requestDrawnCover(card.modelData, function (res) {
+                                            if (res && res.ok && res.source) {
+                                                onCoverDone(res)
+                                                return
+                                            }
+                                            if (coverArt.coverDestroyed || gen !== coverArt.coverGen)
+                                                return
+                                            coverWait = false
+                                            coverArt.releaseCoverSandbox()
+                                        })
+                                        return true
                                     }
                                     function useCatalogCover() {
                                         if ((catalogCover || inlineCover) && bay.app
@@ -875,11 +1021,43 @@ Item {
                                         return false
                                     }
                                     coverArt.triedCatalogCover = false
+                                    // A cover already drawn here comes first: it is on disk,
+                                    // so it needs no page render in core and no Storage.
+                                    // Last resort only: reading it back is many core calls.
+                                    // EPUBs use it first: the saved picture is small, parsing
+                                    // the EPUB in core is not.
+                                    // A saved cover comes first unless the book has its own
+                                    // published cover picture: reading a small file beats a
+                                    // page render or EPUB parse in core.
+                                    if (!catalogCover
+                                            && bay.app && typeof bay.app.requestDrawnCover === "function"
+                                            && library && typeof library.hasDrawnCover === "function"
+                                            && library.hasDrawnCover(scid) && coverArt.triedDrawnCid !== scid) {
+                                        coverWait = true
+                                        bay.app.requestDrawnCover(card.modelData, function (res) {
+                                            coverArt.triedDrawnCid = scid
+                                            if (res && res.ok && res.source) {
+                                                onCoverDone(res)
+                                                return
+                                            }
+                                            if (coverArt.coverDestroyed || gen !== coverArt.coverGen)
+                                                return
+                                            coverWait = false
+                                            coverArt.armCover()
+                                        })
+                                        return
+                                    }
                                     // Dest raster only when the dest file is already here.
                                     // Parallel cards without a dest fetch work.cover instead.
+                                    // An EPUB of your own is on disk (shared from here) even
+                                    // without a downloaded copy: core finds it by CID.
                                     if ((isPdf || isEpub)
                                             && library && typeof library.destLooksReady === "function"
-                                            && library.destLooksReady(card.modelData)
+                                            && (library.destLooksReady(card.modelData)
+                                                || (isEpub && typeof library.isMine === "function"
+                                                    && library.isMine(card.modelData))
+                                                || (isEpub && typeof library.destKnownPath === "function"
+                                                    && String(library.destKnownPath(card.modelData) || "").charAt(0) === "/"))
                                             && bay.app && typeof bay.app.requestShelfCover === "function") {
                                         coverWait = true
                                         bay.app.requestShelfCover(card.modelData, isPdf ? "pdf" : "epub", onCoverDone)
@@ -889,6 +1067,7 @@ Item {
                                         return
                                     if (coverArt.holdReadyCover())
                                         return
+                                    askForSource()
                                     coverArt.releaseCoverSandbox()
                                     coverArt.setCoverSrc("")
                                     coverWait = false
@@ -904,6 +1083,23 @@ Item {
                                 }
                             }
                             Component.onCompleted: armCover()
+                            // A cover saved for this book after the card settled on its
+                            // plain face (background EPUB fetch): show it now.
+                            Connections {
+                                target: bay.library
+                                ignoreUnknownSignals: true
+                                function onDrawnCoverSaved(savedCid) {
+                                    if (savedCid !== card.cardCid || coverArt.everReady || coverArt.coverWait)
+                                        return
+                                    coverArt.triedDrawnCid = ""
+                                    coverArt.armCover()
+                                }
+                                function onCoverSourceFetched(savedCid) {
+                                    if (savedCid !== card.cardCid || coverArt.everReady || coverArt.coverWait)
+                                        return
+                                    coverArt.armCover()
+                                }
+                            }
                             Component.onDestruction: {
                                 coverArt.coverDestroyed = true
                                 coverArt.coverGen++
@@ -1356,7 +1552,7 @@ Item {
                 Text {
                     objectName: "cardSize"
                     visible: false
-                    text: Catalog.sizeLabel(card.modelData.size)
+                    text: card.modelData ? Catalog.sizeLabel(card.modelData.size) : ""
                 }
             }
         }
@@ -1367,7 +1563,7 @@ Item {
             width: Math.max(0, parent.width - 24)
             y: Math.max(0, (Math.min(parent.height, grid.cellHeight - 22) - height) / 2)
             spacing: 12
-            readonly property bool holding: bay.works.length > 0 && workModel.count === 0
+            readonly property bool holding: bay.works.length > 0 && bay.fadedCount === 0
             visible: holding
                      || (bay.works.length === 0 && (bay.emptyLine.length > 0 || bay.syncing || bay.canRetry
                                                     || bay.actionText.length > 0))
@@ -1419,13 +1615,13 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                visible: bay.works.length === 0 && bay.emptyLine.length > 0
+                visible: parent.holding || (bay.works.length === 0 && bay.emptyLine.length > 0)
                 color: "#f5fbff"
                 style: Text.Outline
                 styleColor: "#071018"
                 font.pixelSize: 14
                 font.family: "Avenir Next"
-                text: bay.emptyLine
+                text: parent.holding ? bay.loadingLine : bay.emptyLine
             }
 
             ShelfButton {
@@ -1445,12 +1641,13 @@ Item {
                 height: 28
                 radius: 6
                 color: "#f5fbff"
+                opacity: bay.retrying ? 0.6 : 1
                 anchors.horizontalCenter: parent.horizontalCenter
 
                 Text {
                     id: retryLabel
                     anchors.centerIn: parent
-                    text: "Retry"
+                    text: bay.retrying ? "Retrying…" : "Retry"
                     color: "#1c120c"
                     font.pixelSize: 13
                     font.family: "Avenir Next"
@@ -1458,9 +1655,22 @@ Item {
 
                 MouseArea {
                     anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: bay.retryRequested()
+                    enabled: !bay.retrying
+                    cursorShape: bay.retrying ? Qt.BusyCursor : Qt.PointingHandCursor
+                    onClicked: bay.startRetry()
                 }
+            }
+
+            Text {
+                objectName: "shelfRetryNote"
+                visible: bay.retryNote.length > 0 && (bay.canRetry || bay.retryNote === "Connected.")
+                text: bay.retryNote
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                color: "#f5fbff"
+                font.pixelSize: 12
+                font.family: "Avenir Next"
             }
         }
     }

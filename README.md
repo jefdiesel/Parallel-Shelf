@@ -2,7 +2,7 @@
 
 A public library in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). People add books; other people can open them.
 
-You need **Logos Basecamp 0.4.1 or newer**. This tree is **0.3.12** locally (the app and Parallel Shelf Core metadata).
+You need **Logos Basecamp 0.4.1 or newer**. This tree is **0.3.13** locally (the app and Parallel Shelf Core metadata).
 
 There are two shelves:
 
@@ -37,6 +37,10 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 **Dashboard.** The status bar **Dashboard** opens Yours and Parallel rows (state, kept tag, Open / Download / Stop sharing) and a Logs tab with the timestamped copyable log.
 
 **LEZ.** Books stored as LEZ files open in Parallel Shelf. You do not need the LNS Browser for that.
+
+## 0.3.13
+
+Two buttons on the right: **Add to Shelf (Local PDF)** and **Gutenberg Shelf (Online search)**. Free books shared from Project Gutenberg now get their cover (their EPUB covers are JPEG, which were skipped before). A Qt 6.9.2 crash in the cover cache is fixed. A download's staging folder is no longer taken for the data folder, a shared download is not kept twice, and Cancel deletes a download that was not shared. The reader's loading percentage sits above the line.
 
 ## 0.3.12
 

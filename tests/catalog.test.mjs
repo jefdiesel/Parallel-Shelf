@@ -2353,3 +2353,65 @@ test("dataDirOf: a staging folder is never remembered as the data folder", () =>
   assert.equal(c.dataDirOf("/a/b/not-a-stage-folder"), "/a/b/not-a-stage-folder")
   assert.equal(c.dataDirOf(""), "")
 })
+
+test("inline covers of the same size get different cache keys", () => {
+  // Same PNG header and IHDR (same width and height), different pictures.
+  const head = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    // IHDR: length, type, 13 bytes (400x600, 8-bit RGB), CRC; then the next chunk's length.
+    Buffer.from("0000000d494844520000019000000258080200000012345678" + "00002000", "hex")
+  ])
+  const one = Buffer.concat([head, Buffer.from("first book's picture ".repeat(8))]).toString("base64")
+  const two = Buffer.concat([head, Buffer.from("second book's picture".repeat(8))]).toString("base64")
+  assert.equal(one.substring(0, 48), two.substring(0, 48), "the old 48-character key collides")
+  const k1 = c.inlineCoverKey(one)
+  const k2 = c.inlineCoverKey(two)
+  assert.ok(k1.startsWith("coverpng:"))
+  assert.notEqual(k1, k2)
+  assert.equal(c.inlineCoverKey("data:image/png;base64," + one), k1, "data URL and bare base64 match")
+  assert.equal(c.inlineCoverKey("not a picture"), "")
+})
+
+test("an all-white inline thumbnail counts as blank, a real picture does not", () => {
+  const blank = readFileSync(new URL("./fixtures/blank-thumb.jpg", import.meta.url)).toString("base64")
+  const real = readFileSync(new URL("./fixtures/real-thumb.jpg", import.meta.url)).toString("base64")
+  assert.equal(c.inlineCoverLooksBlank(blank), true)
+  assert.equal(c.inlineCoverLooksBlank(real), false)
+  assert.equal(c.inlineCoverLooksBlank(""), false)
+})
+
+test("EPUB books stand after the PDFs, each group in its own order", () => {
+  const list = [
+    { cid: "a", filename: "a.epub" }, { cid: "b", filename: "b.pdf" },
+    { cid: "c", filename: "c.EPUB" }, { cid: "d", filename: "d.pdf" }, { cid: "e", filename: "e.txt" },
+  ]
+  same(c.epubsLast(list).map((w) => w.cid), ["b", "d", "e", "a", "c"])
+  same(c.epubsLast([]), [])
+})
+
+test("the same file under two CIDs shows once: held copy first, else the newest upload", () => {
+  const old = { cid: "zOld", title: "Raymond Eric S The Cathedral", author: "x", filename: "Raymond_Bazaar.pdf", size: 976250, addedAt: 100 }
+  const fresh = { cid: "zNew", title: "Eric S Raymond", author: "y", filename: "Raymond_Bazaar.pdf", size: 976250, addedAt: 200 }
+  const other = { cid: "zOther", title: "Other", author: "z", filename: "other.pdf", size: 5, addedAt: 50 }
+  same(c.dropSameFile([old, fresh, other]).map((w) => w.cid).sort(), ["zNew", "zOther"])
+  // Held wins even when older.
+  same(c.dropSameFile([old, fresh], (w) => w.cid === "zOld").map((w) => w.cid), ["zOld"])
+  // Different size is a different file.
+  same(c.dropSameFile([old, { ...fresh, size: 1 }]).length, 2)
+})
+
+test("a Parallel card with the same title as a held card stays off when a held test is given", () => {
+  const mine = { cid: "zMine", title: "Farewell to Westphalia", author: "A", filename: "a.pdf", size: 1, addedAt: 2 }
+  const theirs = { cid: "zTheirs", title: "Farewell to Westphalia", author: "A", filename: "b.pdf", size: 2, addedAt: 1 }
+  same(c.uniqueCards([mine, theirs], (w) => w.cid === "zMine").map((w) => w.cid), ["zMine"])
+})
+
+test("warm list keeps only a few placed-but-unpainted cards when capped", () => {
+  const order = Array.from({ length: 40 }, (_, i) => "c" + i)
+  const revealed = {}
+  for (let i = 0; i < 30; i++) revealed["c" + i] = true
+  const got = c.warmCids(order, revealed, {}, {}, 3, 5)
+  same(got, ["c0", "c1", "c2", "c3", "c4", "c30", "c31", "c32"])
+  // Uncapped keeps every waiting card (old behaviour).
+  same(c.warmCids(order, revealed, {}, {}, 3).length, 33)
+})

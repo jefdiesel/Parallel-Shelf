@@ -155,6 +155,9 @@ Item {
             verify(up.chainSizeLabel.text.indexOf("from Project Gutenberg") >= 0,
                    "size line attributes Project Gutenberg")
             compare(up.shareButton.enabled, true)
+            var dataDir = String(ana.shelf.library.files ? ana.shelf.library.files.coreDataDir : "")
+            verify(dataDir.indexOf("parallel-shelf-stage-") < 0,
+                   "the staging folder is not remembered as the data folder: " + dataDir)
 
             // Empty search result shows plain message.
             ana.basecamp.holdFreeBookCalls = false

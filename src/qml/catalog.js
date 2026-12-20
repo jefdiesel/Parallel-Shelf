@@ -135,6 +135,18 @@ function fileNameOf(url) {
     return s
 }
 
+// Downloads (LEZ, Project Gutenberg, OpenAlex) are staged one level down in
+// parallel-shelf-stage-<ms>-<n>/. That folder is not the core's data folder:
+// remembering it as one moved the settings INI into the staging folder.
+function dataDirOf(dir) {
+    var s = pathOf(dir)
+    if (s.length > 1 && s.charAt(s.length - 1) === "/") s = s.substring(0, s.length - 1)
+    var slash = s.lastIndexOf("/")
+    if (slash > 0 && /^parallel-shelf-stage-/.test(s.substring(slash + 1)))
+        return s.substring(0, slash)
+    return s
+}
+
 function safeId(raw) {
     return String(raw === null || raw === undefined ? "" : raw).toLowerCase().replace(/[^a-z0-9-]/g, "").substring(0, 48)
 }

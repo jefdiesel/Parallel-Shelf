@@ -19,6 +19,8 @@ public:
     std::string holdRead(const std::string& path, int64_t offset, int64_t size, const std::string& key);
     std::string keepHold(const std::string& key, const std::string& cid);
     std::string stageShare(const std::string& path);
+    // Delete a download staged by the core (Add from LEZ / free books) that was not shared.
+    std::string discardStaged(const std::string& path);
     std::string stageDest(const std::string& filename);
     std::string writeBase64Piece(const std::string& path, int64_t offset, const std::string& b64Piece);
     std::string sha256File(const std::string& path);

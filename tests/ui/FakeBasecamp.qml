@@ -55,6 +55,7 @@ Item {
     property var sourceMap: ({})                    // core cid → Choose-file path
     property bool readPieceFails: false             // disk readPiece fails; Open must not hang
     property bool stageShareFails: false            // Mac: core cannot copy ~/Downloads
+    property var discardCalls: []                   // paths passed to parallel_shelf_core.discardStaged
     property bool hangRenderPage: false             // Mac 0.41.0: renderPage never returns
     property bool holdRenderPage: false             // hold renderPage until flushRenderPage()
     property var heldRenderSteps: []
@@ -473,6 +474,11 @@ Item {
             if (!staged || staged.charAt(0) !== "/" || staged.indexOf("/Downloads/") >= 0)
                 return failed("Could not copy the file.")
             return ok(staged)
+        }
+        if (method === "discardStaged") {
+            if (wrong(method, args, ["string"])) return failed("bad arguments")
+            fake.discardCalls = fake.discardCalls.concat([args[0]])
+            return ok(true)
         }
         if (method === "stageDest") {
             if (wrong(method, args, ["string"])) return failed("bad arguments")

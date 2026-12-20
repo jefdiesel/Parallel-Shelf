@@ -175,8 +175,8 @@ Item {
         Qt.callLater(bay.pumpWarm)
     }
 
-    // Same order as a card's own armCover: local page/EPUB raster first,
-    // then catalog cover / inline cover. Hands back one retained URL or "".
+    // Dest raster only when the dest file is already on disk. Parallel cards
+    // without a dest fetch work.cover from Storage; inline coverPng is last.
     function requestCoverUrl(work, done) {
         var app = bay.app
         if (!work || !app) {
@@ -196,7 +196,10 @@ Item {
             }
             done("")
         }
-        if (isBook && (ext === "pdf" || ext === "epub") && typeof app.requestShelfCover === "function") {
+        if (isBook && (ext === "pdf" || ext === "epub")
+                && library && typeof library.destLooksReady === "function"
+                && library.destLooksReady(work)
+                && typeof app.requestShelfCover === "function") {
             app.requestShelfCover(work, ext, function (res) {
                 var url = res && res.ok && res.source ? String(res.source) : ""
                 if (url) done(url)
@@ -852,9 +855,12 @@ Item {
                                         return false
                                     }
                                     coverArt.triedCatalogCover = false
-                                    // Local page/EPUB rasters beat Delivery thumbnails. If dest
-                                    // raster fails, fall through to catalog cover / inline JPEG.
-                                    if ((isPdf || isEpub) && bay.app && typeof bay.app.requestShelfCover === "function") {
+                                    // Dest raster only when the dest file is already here.
+                                    // Parallel cards without a dest fetch work.cover instead.
+                                    if ((isPdf || isEpub)
+                                            && library && typeof library.destLooksReady === "function"
+                                            && library.destLooksReady(card.modelData)
+                                            && bay.app && typeof bay.app.requestShelfCover === "function") {
                                         coverWait = true
                                         bay.app.requestShelfCover(card.modelData, isPdf ? "pdf" : "epub", onCoverDone)
                                         return

@@ -26,7 +26,7 @@ test("core is its own type:core package at the same version as the view", () => 
   assert.equal(core.interface, "universal")
   assert.equal(core.main, "parallel_shelf_core_plugin")
   assert.equal(core.version, view.version)
-  assert.equal(view.version, "0.3.11")
+  assert.equal(view.version, "0.3.12")
 })
 
 test("the view still calls logos.callModuleAsync on parallel_shelf_core", () => {
@@ -478,6 +478,12 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   assert.match(library, /parallel-shelf-cover-stage-/)
   assert.match(library, /draft\.cover/)
   assert.match(main, /function requestCatalogCover/)
+  const catalogCover = main.slice(main.indexOf("function requestCatalogCover"),
+                                  main.indexOf("function requestSandboxEpubCover"))
+  const beforeFetch = catalogCover.slice(0, catalogCover.indexOf("library.fetchCatalogCover"))
+  assert.match(beforeFetch, /if \(!coverCid\)/)
+  assert.doesNotMatch(beforeFetch, /if \(inlinePng\)/)
+  assert.match(catalogCover, /library\.fetchCatalogCover\(coverCid/)
   assert.match(main, /function othersSyncing/)
   assert.match(bookcase, /objectName: "cardLoadCircle"/)
   assert.match(bookcase, /readonly property bool cardLoading: card.fetchPending && !card.openReady/)
@@ -663,7 +669,8 @@ test("release QML is 0.3.6 cover/load plus signed retract, Keep-seeder, AMS Stor
   assert.doesNotMatch(library, /function rememberLoadedCover/)
   assert.doesNotMatch(library, /function persistCoverRaster/)
   assert.doesNotMatch(bookcase, /function destCoverLikely/)
-  assert.doesNotMatch(bookcase, /destLooksReady/)
+  assert.match(bookcase, /library\.destLooksReady\(work\)/)
+  assert.match(bookcase, /library\.destLooksReady\(card\.modelData\)/)
   assert.match(bookcase, /interval: 20000/)
   assert.match(bookcase, /function useCatalogCover/)
   assert.doesNotMatch(bookcase, /function beginDestCover/)

@@ -2,7 +2,7 @@
 
 A public library in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). People add books; other people can open them.
 
-You need **Logos Basecamp 0.4.1 or newer**. This tree is **0.3.11** locally (the app and Parallel Shelf Core metadata). Core code is unchanged.
+You need **Logos Basecamp 0.4.1 or newer**. This tree is **0.3.12** locally (the app and Parallel Shelf Core metadata).
 
 There are two shelves:
 
@@ -37,6 +37,10 @@ Mac: Apple Silicon (M1 or newer) and the Basecamp `.dmg`. Linux: Intel/AMD `.App
 **Dashboard.** The status bar **Dashboard** opens Yours and Parallel rows (state, kept tag, Open / Download / Stop sharing) and a Logs tab with the timestamped copyable log.
 
 **LEZ.** Books stored as LEZ files open in Parallel Shelf. You do not need the LNS Browser for that.
+
+## 0.3.12
+
+Parallel books without a local dest skip dest raster and fetch `work.cover` from Storage. An inline `coverPng` thumbnail does not skip that fetch. Free-books listing from Jeff ships in this version.
 
 ## 0.3.11
 

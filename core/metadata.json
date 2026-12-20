@@ -1,7 +1,7 @@
 {
   "name": "parallel_shelf_core",
   "display_name": "Parallel Shelf Core",
-  "version": "0.3.11",
+  "version": "0.3.12",
   "type": "core",
   "interface": "universal",
   "category": "books",

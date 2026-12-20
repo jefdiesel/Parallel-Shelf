@@ -197,6 +197,13 @@ std::string ParallelShelfCoreImpl::stageShare(const std::string& path)
     return reply(true, QJsonValue(dest), QString());
 }
 
+std::string ParallelShelfCoreImpl::discardStaged(const std::string& path)
+{
+    if (!parallelShelfDiscardStaged(QString::fromStdString(path)))
+        return reply(false, QJsonValue(), QStringLiteral("Not a staged download."));
+    return reply(true, QJsonValue(true), QString());
+}
+
 std::string ParallelShelfCoreImpl::stageDest(const std::string& filename)
 {
     const QString dest = parallelShelfStageDest(QString::fromStdString(filename));

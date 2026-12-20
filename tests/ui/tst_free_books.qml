@@ -155,6 +155,9 @@ Item {
             verify(up.chainSizeLabel.text.indexOf("from Project Gutenberg") >= 0,
                    "size line attributes Project Gutenberg")
             compare(up.shareButton.enabled, true)
+            var dataDir = String(ana.shelf.library.files ? ana.shelf.library.files.coreDataDir : "")
+            verify(dataDir.indexOf("parallel-shelf-stage-") < 0,
+                   "the staging folder is not remembered as the data folder: " + dataDir)
 
             // Empty search result shows plain message.
             ana.basecamp.holdFreeBookCalls = false
@@ -334,6 +337,40 @@ Item {
             compare(up.titleInput.text, "")
             compare(up.authorInput.text, "")
             compare(up.chosen, "")
+        }
+
+        function test_cancel_after_get_discards_the_download() {
+            var rows = [
+                { id: 1342, title: "Pride and Prejudice", authors: "Austen, Jane", language: "en", issued: "1998-06-01" }
+            ]
+            var pgFiles = {}
+            pgFiles["1342"] = {
+                path: epubPath,
+                filename: "Pride and Prejudice - pg1342.epub",
+                contentType: "application/epub+zip",
+                source: "Project Gutenberg"
+            }
+            var ana = install({
+                sandboxImagesEnabled: true,
+                freeCatalogRows: rows,
+                freeCatalogUpdateResult: { rows: 1, fetchedAt: 1734600000 },
+                gutenbergFiles: pgFiles
+            })
+            var fb = openFreeBooks(ana)
+            var up = ana.shelf.uploadPanel
+            fb.bookSearchInput.text = "pride"
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 1 }, 3000)
+            mouseClick(findChild(fb, "shelf.free.get.1342"))
+            tryVerify(function () { return !up.picking && up.pathInput.text.length > 0 }, 10000,
+                      "Add form is filled")
+            var staged = up.pathInput.text
+            compare(ana.basecamp.discardCalls.length, 0, "nothing is deleted while the form is open")
+            mouseClick(up.cancelButton)
+            tryVerify(function () { return ana.basecamp.discardCalls.length === 1 }, 3000,
+                      "Cancel deletes the unshared download")
+            compare(ana.basecamp.discardCalls[0], staged)
+            compare(ana.shelf.library.fetchedForAdd, "")
         }
 
         function test_free_books_fits_narrow_medium_and_wide_widths() {

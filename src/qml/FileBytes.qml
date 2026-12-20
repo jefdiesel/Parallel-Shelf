@@ -69,7 +69,7 @@ Item {
 
     function rememberCoreDataDir(path, isDir) {
         var clean = Catalog.pathOf(path).replace(/\/+$/, "")
-        var dir = isDir ? clean : (Catalog.folderOf(clean) || clean)
+        var dir = Catalog.dataDirOf(isDir ? clean : (Catalog.folderOf(clean) || clean))
         if (!dir || dir.charAt(0) !== "/" || Catalog.isGlobalTmp(dir)
                 || files.isForbiddenWritePath(dir))
             return

@@ -2327,3 +2327,12 @@ test("free books helpers: DOI normalization, language tag, and core reply unwrap
   assert.equal(c.readFreeBookFile({ ok: true, value: { path: "/a/../b.epub", bytes: 10, sha256: sha } }).ok, false)
   assert.equal(c.readFreeBookFile({ ok: true, value: { path: "/x/a.epub", bytes: c.FREE_BOOK_BYTES_MAX + 1, sha256: sha } }).ok, false)
 })
+
+test("dataDirOf: a staging folder is never remembered as the data folder", () => {
+  const d = "/Users/x/Library/Application Support/Logos/LogosBasecamp/module_data/parallel_shelf_core/parallel-shelf"
+  assert.equal(c.dataDirOf(d + "/parallel-shelf-stage-1797727572245-1"), d)
+  assert.equal(c.dataDirOf(d + "/parallel-shelf-stage-1797727572245-1/"), d)
+  assert.equal(c.dataDirOf(d), d)
+  assert.equal(c.dataDirOf("/a/b/not-a-stage-folder"), "/a/b/not-a-stage-folder")
+  assert.equal(c.dataDirOf(""), "")
+})

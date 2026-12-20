@@ -12,9 +12,343 @@ Item {
     property bool syncing: false
     property bool canRetry: false
     signal retryRequested()
+    /// One way forward from an empty bay ("Add a book"); empty = none.
+    property string actionText: ""
+    signal actionRequested()
     property alias grid: grid
     property int post: 18
     property int rail: 16
+
+    // Reveal pacing. As soon as covers finish loading off the grid, up to
+    // revealBatch of them are appended, revealStaggerMs apart so each fade
+    // starts just after the previous one.
+    property int revealBatch: 3
+    property int revealStaggerMs: 70
+    // Covers decode at card size (2x for Retina), off the GUI thread in the
+    // preload. Preload and card must request the same size so the card gets
+    // the decoded pixmap from the cache instead of decoding again.
+    readonly property size coverDecodeSize: Qt.size(276, 392)
+    property int warmAhead: 9
+    property int warmGiveUpMs: 30000
+
+    // The grid model only ever grows at the end (or drops a CID that left
+    // the shelf). A placed card is never moved, reinserted or rebuilt.
+    ListModel { id: workModel }
+    // Covers load here, off the grid. A card is appended only once its
+    // cover is Ready, so its own Image comes from the warm cache.
+    ListModel { id: warmModel }
+
+    property var revealed: ({})
+    property var warmReady: ({})
+    property var warmUrls: ({})
+    property var cardReady: ({})
+    property var warmFailed: ({})
+    property var staggerQueue: []
+
+    function workCidAt(list, i) {
+        var w = list && list[i]
+        return w && w.cid ? String(w.cid) : ""
+    }
+
+    // Rebuilt once per works change (in syncWorkModel, before the model is
+    // touched) so card bindings and reveal steps do not rescan the list.
+    property var workIndex: ({ byCid: {}, order: [] })
+
+    function buildWorkIndex() {
+        var list = bay.works || []
+        var map = {}
+        var order = []
+        var i
+        for (i = 0; i < list.length; i++) {
+            var cid = bay.workCidAt(list, i)
+            if (!cid || map[cid]) continue
+            map[cid] = list[i]
+            order.push(cid)
+        }
+        bay.workIndex = { byCid: map, order: order }
+    }
+
+    function workByCid(cid) {
+        cid = String(cid || "")
+        return cid ? (bay.workIndex.byCid[cid] || null) : null
+    }
+
+    function cidOrder() {
+        return bay.workIndex.order
+    }
+
+    function syncWorkModel() {
+        bay.buildWorkIndex()
+        var order = bay.cidOrder()
+        var live = {}
+        var i
+        for (i = 0; i < order.length; i++)
+            live[order[i]] = true
+        for (i = workModel.count - 1; i >= 0; i--) {
+            var cid = String(workModel.get(i).cid || "")
+            if (!live[cid]) {
+                workModel.remove(i)
+                delete bay.revealed[cid]
+                delete bay.cardReady[cid]
+                delete bay.warmReady[cid]
+            }
+        }
+        var keepQueue = []
+        for (i = 0; i < bay.staggerQueue.length; i++) {
+            if (live[bay.staggerQueue[i]])
+                keepQueue.push(bay.staggerQueue[i])
+            else
+                delete bay.revealed[bay.staggerQueue[i]]
+        }
+        bay.staggerQueue = keepQueue
+        for (var k in bay.warmReady) {
+            if (!live[k]) delete bay.warmReady[k]
+        }
+        bay.pumpWarm()
+        Qt.callLater(bay.revealNow)
+    }
+
+    function pumpWarm() {
+        var want = Catalog.warmCids(bay.cidOrder(), bay.revealed, bay.cardReady,
+                                    bay.warmFailed, bay.warmAhead)
+        var wantSet = {}
+        var haveSet = {}
+        var i
+        for (i = 0; i < want.length; i++)
+            wantSet[want[i]] = true
+        for (i = warmModel.count - 1; i >= 0; i--) {
+            var cid = String(warmModel.get(i).cid || "")
+            if (!wantSet[cid])
+                warmModel.remove(i)
+            else
+                haveSet[cid] = true
+        }
+        for (i = 0; i < want.length; i++) {
+            if (!haveSet[want[i]])
+                warmModel.append({ cid: want[i] })
+        }
+    }
+
+    function revealNow() {
+        if (bay.staggerQueue.length || staggerTimer.running)
+            return
+        var batch = Catalog.revealBatch(bay.cidOrder(), bay.revealed, bay.warmReady,
+                                        bay.warmFailed, bay.revealBatch, true)
+        if (!batch.length)
+            return
+        var i
+        for (i = 0; i < batch.length; i++)
+            bay.revealed[batch[i]] = true
+        bay.staggerQueue = batch
+        staggerTimer.start()
+        bay.pumpWarm()
+    }
+
+    function noteWarmReady(cid, url) {
+        cid = String(cid || "")
+        if (!cid) return
+        if (url) bay.warmUrls[cid] = String(url)
+        bay.warmReady[cid] = true
+        Qt.callLater(bay.revealNow)
+    }
+
+    function warmUrlFor(cid) {
+        return String(bay.warmUrls[String(cid || "")] || "")
+    }
+
+    function forgetWarmUrl(cid, url) {
+        cid = String(cid || "")
+        if (cid && bay.warmUrls[cid] === url) delete bay.warmUrls[cid]
+    }
+
+    function noteWarmFailed(cid) {
+        cid = String(cid || "")
+        if (!cid || bay.warmReady[cid] || bay.revealed[cid]) return
+        bay.warmFailed[cid] = true
+        bay.pumpWarm()
+    }
+
+    function noteCardReady(cid) {
+        cid = String(cid || "")
+        if (!cid || bay.cardReady[cid]) return
+        bay.cardReady[cid] = true
+        Qt.callLater(bay.pumpWarm)
+    }
+
+    // Same order as a card's own armCover: local page/EPUB raster first,
+    // then catalog cover / inline cover. Hands back one retained URL or "".
+    function requestCoverUrl(work, done) {
+        var app = bay.app
+        if (!work || !app) {
+            done("")
+            return
+        }
+        var ext = Catalog.extensionOf(work.filename)
+        var isBook = work.kind !== "audiobook"
+        function tryCatalog() {
+            var coverCid = Catalog.cleanText(work.cover, 200)
+            var inline = Catalog.cleanInlineCover(work.coverPng)
+            if ((coverCid || inline) && typeof app.requestCatalogCover === "function") {
+                app.requestCatalogCover(work, function (res) {
+                    done(res && res.ok && res.source ? String(res.source) : "")
+                })
+                return
+            }
+            done("")
+        }
+        if (isBook && (ext === "pdf" || ext === "epub") && typeof app.requestShelfCover === "function") {
+            app.requestShelfCover(work, ext, function (res) {
+                var url = res && res.ok && res.source ? String(res.source) : ""
+                if (url) done(url)
+                else tryCatalog()
+            })
+            return
+        }
+        tryCatalog()
+    }
+
+    onWorksChanged: bay.syncWorkModel()
+    Component.onCompleted: bay.syncWorkModel()
+
+    Timer {
+        id: staggerTimer
+        interval: bay.revealStaggerMs
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: {
+            if (!bay.staggerQueue.length) {
+                stop()
+                return
+            }
+            var q = bay.staggerQueue.slice()
+            var cid = q.shift()
+            bay.staggerQueue = q
+            if (bay.workByCid(cid))
+                workModel.append({ cid: cid })
+            if (!q.length) {
+                stop()
+                Qt.callLater(bay.revealNow)
+            }
+        }
+    }
+
+    Timer {
+        interval: 60000
+        repeat: true
+        running: true
+        onTriggered: {
+            bay.warmFailed = ({})
+            bay.pumpWarm()
+        }
+    }
+
+    Item {
+        visible: false
+        width: 0
+        height: 0
+
+        Repeater {
+            model: warmModel
+            delegate: Item {
+                id: warm
+                required property string cid
+                property string src: ""
+                property string sandboxUrl: ""
+                property bool gone: false
+                property int tries: 0
+                width: 0
+                height: 0
+
+                Image {
+                    id: warmImg
+                    width: 1
+                    height: 1
+                    visible: false
+                    fillMode: Image.PreserveAspectCrop
+                    sourceSize: bay.coverDecodeSize
+                    asynchronous: !!warm.sandboxUrl
+                    // Legacy page-*.png is rewritten in place and retried by
+                    // name, so only sandbox URLs (immutable) use the cache.
+                    cache: !!warm.sandboxUrl
+                    source: warm.src
+                    onStatusChanged: {
+                        if (status === Image.Ready) {
+                            giveUp.stop()
+                            bay.noteWarmReady(warm.cid, warm.sandboxUrl)
+                        } else if (status === Image.Error && !warm.sandboxUrl) {
+                            if (!retry.running) retry.start()
+                        }
+                    }
+                }
+
+                function arm() {
+                    var w = bay.workByCid(warm.cid)
+                    if (!w) {
+                        bay.noteWarmFailed(warm.cid)
+                        return
+                    }
+                    if (!(bay.app && bay.app.sandboxImagesActive)) {
+                        var key = Catalog.holdName(w.cid)
+                        if (!key || w.kind === "audiobook" || Catalog.extensionOf(w.filename) !== "pdf") {
+                            bay.noteWarmFailed(warm.cid)
+                            return
+                        }
+                        if (bay.app && typeof bay.app.paintCover === "function")
+                            bay.app.paintCover(w.cid)
+                        warm.src = "page-" + key + "-0.png"
+                        return
+                    }
+                    bay.requestCoverUrl(w, function (url) {
+                        if (warm.gone) {
+                            if (url && bay.app && typeof bay.app.releaseSandboxImageUrl === "function")
+                                bay.app.releaseSandboxImageUrl(url)
+                            return
+                        }
+                        if (!url) {
+                            bay.noteWarmFailed(warm.cid)
+                            return
+                        }
+                        warm.sandboxUrl = url
+                        warm.src = url
+                    })
+                }
+
+                Timer {
+                    id: retry
+                    interval: 500
+                    onTriggered: {
+                        if (warm.gone || warmImg.status === Image.Ready) return
+                        if (++warm.tries > 60) {
+                            bay.noteWarmFailed(warm.cid)
+                            return
+                        }
+                        var name = warm.src
+                        warm.src = ""
+                        warm.src = name
+                    }
+                }
+
+                Timer {
+                    id: giveUp
+                    interval: bay.warmGiveUpMs
+                    running: true
+                    onTriggered: {
+                        if (warmImg.status !== Image.Ready)
+                            bay.noteWarmFailed(warm.cid)
+                    }
+                }
+
+                Component.onCompleted: arm()
+                Component.onDestruction: {
+                    warm.gone = true
+                    if (!warm.sandboxUrl) return
+                    bay.forgetWarmUrl(warm.cid, warm.sandboxUrl)
+                    if (bay.app && typeof bay.app.releaseSandboxImageUrl === "function")
+                        bay.app.releaseSandboxImageUrl(warm.sandboxUrl)
+                }
+            }
+        }
+    }
 
     Image {
         anchors.fill: parent
@@ -179,27 +513,52 @@ Item {
             cellWidth: Math.max(168, Math.floor(width / Math.max(1, Math.floor(width / 188))))
             cellHeight: 268
             clip: false
-            model: bay.works
+            model: workModel
             interactive: true
             flickableDirection: Flickable.VerticalFlick
             boundsBehavior: Flickable.StopAtBounds
-            // Hidden cards must still be built so their covers load off-screen.
+            // Revealed cards scrolled out of view stay built so they never
+            // reload. Do not toggle this: assigning cacheBuffer rebuilds the pool.
             cacheBuffer: 100000
             highlight: Item {}
             highlightFollowsCurrentItem: false
 
             delegate: Item {
                 id: card
+                required property int index
+                required property string cid
                 width: grid.cellWidth
                 height: grid.cellHeight
-                readonly property bool coverShown: coverArt.status === Image.Ready
-                    || !!(bay.app && bay.app.coverShown && bay.app.coverShown[cardCid])
-                opacity: coverShown ? 1 : 0
-                enabled: coverShown
-
-                required property var modelData
-                required property int index
-                readonly property string cardCid: card.modelData ? String(card.modelData.cid || "") : ""
+                // Look up by cid, not index. A catalog insert rewrites
+                // bay.works before ListModel catches up; works[index] would
+                // briefly be the new book and armCover would clear this
+                // card's Ready cover.
+                readonly property var modelData: bay.workByCid(card.cid)
+                readonly property string cardCid: cid || (card.modelData ? String(card.modelData.cid || "") : "")
+                // Fade 0 -> 1 exactly once, when this card's own picture is
+                // Ready. Never back to 0: no title-on-cloth flash.
+                // Set after creation finishes: QML does not run Behaviors for
+                // changes made while a delegate is still being built, so a
+                // cached cover would otherwise pop in at full opacity.
+                property bool fadedIn: false
+                property bool built: false
+                readonly property bool coverShown: coverArt.everReady
+                opacity: fadedIn ? 1 : 0
+                enabled: fadedIn
+                function fadeInLater() {
+                    if (card.fadedIn || !card.coverShown) return
+                    Qt.callLater(function () {
+                        if (card && card.coverShown) card.fadedIn = true
+                    })
+                }
+                onCoverShownChanged: if (card.built) card.fadeInLater()
+                Component.onCompleted: {
+                    card.built = true
+                    card.fadeInLater()
+                }
+                Behavior on opacity {
+                    NumberAnimation { duration: 600; easing.type: Easing.OutCubic }
+                }
                 readonly property bool openReady: {
                     if (!bay.library || !card.modelData)
                         return false
@@ -347,9 +706,13 @@ Item {
                             objectName: "cardCoverImage"
                             anchors.fill: parent
                             fillMode: Image.PreserveAspectCrop
+                            sourceSize: bay.coverDecodeSize
+                            // Synchronous on purpose: the preload already put
+                            // this pixmap in the cache, so the card is Ready in
+                            // the same frame and never shows an empty face.
                             asynchronous: false
-                            cache: false
-                            visible: status === Image.Ready
+                            cache: coverArt.useSandboxImages
+                            visible: status === Image.Ready || (everReady && coverSrc !== "")
                             readonly property bool useSandboxImages: !!(bay.app && bay.app.sandboxImagesActive)
                             property string coverRel: {
                                 var cid = card.modelData ? card.modelData.cid : ""
@@ -370,26 +733,42 @@ Item {
                             property bool coverDestroyed: false
                             property bool coverWait: false
                             property bool triedCatalogCover: false
+                            property bool everReady: false
                             property int coverTries: 0
                             property int maxCoverTries: 250  // 120 ms a try = 30 s
                             source: coverSrc
+                            function holdReadyCover() {
+                                return !coverArt.coverDestroyed
+                                    && !!coverArt.coverSrc
+                                    && (coverArt.status === Image.Ready || coverArt.everReady)
+                            }
+                            function setCoverSrc(next) {
+                                next = String(next || "")
+                                if (coverArt.coverSrc === next)
+                                    return
+                                if (coverArt.holdReadyCover() && next === "")
+                                    return
+                                coverArt.coverSrc = next
+                            }
                             function releaseCoverSandbox() {
+                                if (coverArt.holdReadyCover())
+                                    return
                                 var prev = coverArt.coverSandboxUrl
                                 coverArt.coverSandboxUrl = ""
                                 coverArt.armedCid = ""
                                 if (prev && coverArt.coverSrc === prev)
-                                    coverArt.coverSrc = ""
+                                    coverArt.setCoverSrc("")
                                 if (prev && bay.app && typeof bay.app.releaseSandboxImageUrl === "function")
                                     bay.app.releaseSandboxImageUrl(prev)
                             }
                             function armCover() {
                                 var scid = card.modelData ? Catalog.cleanText(card.modelData.cid, 200) : ""
-                                // Add/announce mutates coverPng and refresh() rebuilds the
-                                // shelf list. Do not drop a cover that is already showing
-                                // for this same book.
-                                if (scid && coverArt.armedCid === scid
-                                        && coverArt.status === Image.Ready
-                                        && coverArt.coverSandboxUrl) {
+                                // Never clear a cover that already arrived. Add/announce,
+                                // catalog inserts, and coverRel flicker used to rewrite
+                                // source (or mint a new sandbox URL) and the Image went
+                                // Loading with cache:false — that was the remaining blink.
+                                if (coverArt.holdReadyCover()
+                                        && (!scid || !coverArt.armedCid || coverArt.armedCid === scid)) {
                                     coverWait = false
                                     return
                                 }
@@ -398,6 +777,26 @@ Item {
                                 coverWait = false
                                 var gen = ++coverArt.coverGen
                                 if (coverArt.useSandboxImages) {
+                                    // The preload already holds a Ready URL for this
+                                    // book. Take our own retain on it so the card never
+                                    // waits on a second request.
+                                    var warmed = scid ? bay.warmUrlFor(scid) : ""
+                                    if (warmed && coverArt.coverSandboxUrl === warmed) {
+                                        coverArt.armedCid = scid
+                                        coverArt.setCoverSrc(warmed)
+                                        return
+                                    }
+                                    if (warmed && bay.app && typeof bay.app.retainSandboxImageUrl === "function") {
+                                        bay.app.retainSandboxImageUrl(warmed)
+                                        var was = coverArt.coverSandboxUrl
+                                        coverArt.armedCid = scid
+                                        coverArt.coverSandboxUrl = warmed
+                                        coverArt.setCoverSrc(warmed)
+                                        if (was && was !== warmed
+                                                && typeof bay.app.releaseSandboxImageUrl === "function")
+                                            bay.app.releaseSandboxImageUrl(was)
+                                        return
+                                    }
                                     var ext = card.modelData ? Catalog.extensionOf(card.modelData.filename) : ""
                                     var isPdf = !!(scid && card.modelData && card.modelData.kind !== "audiobook"
                                                    && ext === "pdf")
@@ -416,16 +815,23 @@ Item {
                                         }
                                         coverWait = false
                                         if (gotUrl) {
+                                            if (coverArt.holdReadyCover()) {
+                                                coverArt.armedCid = scid || coverArt.armedCid
+                                                if (gotUrl !== coverArt.coverSrc && bay.app
+                                                        && typeof bay.app.releaseSandboxImageUrl === "function")
+                                                    bay.app.releaseSandboxImageUrl(gotUrl)
+                                                return
+                                            }
                                             var prev = coverArt.coverSandboxUrl
                                             coverArt.armedCid = scid
                                             coverArt.coverSandboxUrl = gotUrl
-                                            coverArt.coverSrc = gotUrl
+                                            coverArt.setCoverSrc(gotUrl)
                                             if (prev && prev !== gotUrl && bay.app
                                                     && typeof bay.app.releaseSandboxImageUrl === "function")
                                                 bay.app.releaseSandboxImageUrl(prev)
                                             return
                                         }
-                                        if (coverArt.status === Image.Ready && coverArt.coverSandboxUrl)
+                                        if (coverArt.holdReadyCover())
                                             return
                                         if (coverArt.triedCatalogCover) {
                                             coverArt.releaseCoverSandbox()
@@ -455,16 +861,16 @@ Item {
                                     }
                                     if (useCatalogCover())
                                         return
-                                    if (coverArt.status === Image.Ready && coverArt.coverSandboxUrl)
+                                    if (coverArt.holdReadyCover())
                                         return
                                     coverArt.releaseCoverSandbox()
-                                    coverArt.coverSrc = ""
+                                    coverArt.setCoverSrc("")
                                     coverWait = false
                                     return
                                 }
                                 coverArt.releaseCoverSandbox()
                                 var cid = card.modelData ? card.modelData.cid : ""
-                                coverSrc = coverRel
+                                coverArt.setCoverSrc(coverRel)
                                 if (coverRel && status !== Image.Ready) {
                                     if (cid && bay.app)
                                         bay.app.paintCover(cid)
@@ -483,12 +889,11 @@ Item {
                             onUseSandboxImagesChanged: armCover()
                             onStatusChanged: {
                                 var name = String(coverSrc || (coverArt.useSandboxImages ? "" : coverRel) || "")
-                                console.log("parallel-shelf: Image.source=" + name
-                                            + " status=" + status
-                                            + " dest=" + (bay.app && !coverArt.useSandboxImages ? bay.app.pathFor(name) : ""))
                                 if (status === Image.Ready) {
+                                    coverArt.everReady = true
                                     coverRetry.stop()
-                                    console.log("parallel-shelf: cover ready " + name)
+                                    console.log("parallel-shelf: cover ready " + card.cardCid)
+                                    bay.noteCardReady(card.cardCid)
                                     if (bay.app && typeof bay.app.noteCoverReady === "function")
                                         bay.app.noteCoverReady(card.cardCid)
                                     return
@@ -509,7 +914,7 @@ Item {
                             ignoreUnknownSignals: true
                             function onCoverRefreshRequested(cid) {
                                 if (coverArt.coverDestroyed || !coverArt.useSandboxImages) return
-                                if (coverArt.status === Image.Ready && coverArt.coverSandboxUrl) return
+                                if (coverArt.holdReadyCover()) return
                                 if (!card.modelData || String(card.modelData.cid) !== String(cid)) return
                                 coverArt.armCover()
                             }
@@ -523,6 +928,7 @@ Item {
                             running: !!(card.modelData && card.modelData.cid)
                                      && coverArt.useSandboxImages
                                      && coverArt.status !== Image.Ready
+                                     && !coverArt.everReady
                                      && !coverArt.coverWait
                             onTriggered: coverArt.armCover()
                         }
@@ -534,7 +940,7 @@ Item {
                             repeat: true
                             running: false
                             onTriggered: {
-                                if (coverArt.status === Image.Ready) {
+                                if (coverArt.status === Image.Ready || coverArt.everReady) {
                                     stop()
                                     return
                                 }
@@ -546,17 +952,18 @@ Item {
                                 }
                                 if (coverArt.coverTries >= coverArt.maxCoverTries) {
                                     stop()
-                                    coverArt.coverSrc = ""
+                                    coverArt.setCoverSrc("")
                                     return
                                 }
                                 coverArt.coverTries++
-                                coverArt.coverSrc = ""
+                                coverArt.setCoverSrc("")
                                 Qt.callLater(function () {
                                     if (!coverArt) return
                                     if (coverArt.coverRel === name
                                             && coverArt.coverTries <= coverArt.maxCoverTries
-                                            && coverArt.status !== Image.Ready)
-                                        coverArt.coverSrc = name
+                                            && coverArt.status !== Image.Ready
+                                            && !coverArt.everReady)
+                                        coverArt.setCoverSrc(name)
                                 })
                             }
                         }
@@ -566,7 +973,7 @@ Item {
                             anchors.fill: parent
                             anchors.margins: 10
                             spacing: 6
-                            visible: coverArt.status !== Image.Ready
+                            visible: coverArt.status !== Image.Ready && !coverArt.everReady
 
                             Text {
                                 width: parent.width
@@ -934,7 +1341,10 @@ Item {
             width: Math.max(0, parent.width - 24)
             y: Math.max(0, (Math.min(parent.height, grid.cellHeight - 22) - height) / 2)
             spacing: 12
-            visible: bay.works.length === 0 && (bay.emptyLine.length > 0 || bay.syncing || bay.canRetry)
+            readonly property bool holding: bay.works.length > 0 && workModel.count === 0
+            visible: holding
+                     || (bay.works.length === 0 && (bay.emptyLine.length > 0 || bay.syncing || bay.canRetry
+                                                    || bay.actionText.length > 0))
             z: 2
 
             Item {
@@ -942,7 +1352,7 @@ Item {
                 width: 32
                 height: 32
                 anchors.horizontalCenter: parent.horizontalCenter
-                visible: bay.syncing
+                visible: bay.syncing || parent.holding
                 rotation: 0
 
                 NumberAnimation on rotation {
@@ -983,7 +1393,7 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                visible: bay.emptyLine.length > 0
+                visible: bay.works.length === 0 && bay.emptyLine.length > 0
                 color: "#f5fbff"
                 style: Text.Outline
                 styleColor: "#071018"
@@ -992,9 +1402,19 @@ Item {
                 text: bay.emptyLine
             }
 
+            ShelfButton {
+                objectName: "shelfActionButton"
+                visible: bay.works.length === 0 && bay.actionText.length > 0 && !bay.canRetry
+                anchors.horizontalCenter: parent.horizontalCenter
+                pal: bay.app ? bay.app.roomPal : bay.pal
+                primary: true
+                text: bay.actionText
+                onClicked: bay.actionRequested()
+            }
+
             Rectangle {
                 objectName: "shelfRetryButton"
-                visible: bay.canRetry
+                visible: bay.works.length === 0 && bay.canRetry
                 width: Math.max(72, retryLabel.implicitWidth + 22)
                 height: 28
                 radius: 6

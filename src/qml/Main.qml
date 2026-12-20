@@ -31,6 +31,9 @@ Item {
     property var shownMine: []
     property var coverShown: ({})
     property var shownOthers: []
+    // Shelf reveal pacing (both bookcases): ready covers are appended a few
+    // at a time as soon as they load.
+    property int shelfRevealBatch: 3
     property string notice: ""
 
     property bool adding: false
@@ -653,6 +656,9 @@ Item {
         for (i = 0; i < library.works.length; i++) {
             var w = library.works[i]
             if (!w || !w.cid) continue
+            var cid = Catalog.cleanText(w.cid, 200)
+            if (cid && root.coverShown && root.coverShown[cid])
+                continue
             var ext = Catalog.extensionOf(w.filename)
             if (ext === "pdf" || (ext === "epub" && root.hasSandboxImagesApi()))
                 root.paintCover(w.cid)
@@ -734,29 +740,21 @@ Item {
         return urls.length ? urls[0] : ""
     }
 
-    // A card stays invisible until its cover picture has arrived. Cards still
-    // waiting go last, so they read as empty shelf space instead of gaps.
+    // A card stays invisible until its cover picture has arrived. Do not
+    // rebuild the shelf model here: that remounts every card and the covers
+    // that already loaded flash off. The delegate already binds opacity to
+    // coverShown / Image.Ready.
     function noteCoverReady(cid) {
         cid = Catalog.cleanText(cid, 200)
         if (!cid || root.coverShown[cid]) return
-        var next = {}
-        var k
-        for (k in root.coverShown) next[k] = true
-        next[cid] = true
-        root.coverShown = next
-        Qt.callLater(root.refresh)
+        // Read imperatively only (paintAllCovers); no binding needs a notify.
+        root.coverShown[cid] = true
     }
 
+    // Display order is frozen at first append. coverReadyFirst used to
+    // restack newly-ready cards in front of waiting ones.
     function coverReadyFirst(list) {
-        var ready = []
-        var waiting = []
-        var i
-        for (i = 0; i < list.length; i++) {
-            var cid = Catalog.cleanText(list[i] && list[i].cid, 200)
-            if (cid && root.coverShown[cid]) ready.push(list[i])
-            else waiting.push(list[i])
-        }
-        return ready.concat(waiting)
+        return list || []
     }
 
     function refresh() {
@@ -812,8 +810,8 @@ Item {
             if (cardCid && mineCids[cardCid]) nextMine.push(card)
             else nextOthers.push(card)
         }
-        nextMine = root.coverReadyFirst(Catalog.byAddTime(nextMine))
-        nextOthers = root.coverReadyFirst(Catalog.byAddTime(nextOthers))
+        nextMine = Catalog.freezeWorkList(shownMine, nextMine)
+        nextOthers = Catalog.freezeWorkList(shownOthers, nextOthers)
         var nextShown = nextMine.concat(nextOthers)
         var mineChanged = !root.sameWorkList(shownMine, nextMine)
         var othersChanged = !root.sameWorkList(shownOthers, nextOthers)
@@ -950,18 +948,43 @@ Item {
         var words = { starting: "starting", running: "running", down: "not running" }
         var prefix = root.narrow ? "" : "Logos "
         var del = prefix + "Delivery: " + words[library.deliveryState]
-        if (library.deliveryNetwork)
-            del += " · " + library.deliveryNetwork
-        if (library.deliveryConnection)
-            del += " · " + library.deliveryConnection
-        else if (library.historyWaitingConnected)
-            del += " · waiting"
+        // Only words a reader understands. The network id and any raw
+        // status token (an enum name, or an error such as "nosuchmethod")
+        // belong in the Dashboard log, not in the always-on status line.
+        if (library.deliveryConnection) {
+            var conn = root.connectionWords(library.deliveryConnection)
+            if (conn) del += " · " + conn
+        } else if (library.historyWaitingConnected) {
+            del += " · waiting for peers"
+        }
         return prefix + "Storage: " + words[library.storageState] + " · " + del
+    }
+
+    function connectionWords(state) {
+        // "Connected" adds nothing to "running"; unknown values are dropped.
+        if (state === "PartiallyConnected") return "few peers"
+        if (state === "Disconnected") return "no peers"
+        return ""
     }
 
     function mineEmptyLine() {
         if (root.query) return "Nothing of yours matches that search."
-        return "Nothing here yet. Use Add to the shelf to share a book."
+        if (library.storageState === "down")
+            return "Logos Storage is not running, so you cannot add a book yet. Check it is installed in Basecamp, then Retry."
+        if (library.storageState === "starting") return "Starting Logos Storage…"
+        return "Books you share stand here. Everyone with Parallel Shelf can open them."
+    }
+
+    /// Your Shelf's own way forward while it is empty and Storage is up.
+    function mineEmptyAction() {
+        if (root.query || root.shownMine.length > 0) return ""
+        return library.storageState === "running" ? "Add a book" : ""
+    }
+
+    function openAdd() {
+        upload.note = ""
+        upload.incomingNote = ""
+        root.adding = true
     }
 
     function othersEmptyLine() {
@@ -1523,6 +1546,12 @@ Item {
                 return url
             }
         }
+        sandboxRelease: function (url) {
+            var api = root.sandboxImagesApi()
+            if (api && typeof api.release === "function") {
+                try { api.release(url) } catch (e) {}
+            }
+        }
 
         onWorksChanged: root.refresh()
         onCoverFileRevChanged: root.refresh()
@@ -1785,7 +1814,7 @@ Item {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: root.narrow ? 10 : 16
             width: root.narrow
-                   ? Math.max(0, parent.width - 36 - 72)
+                   ? Math.max(0, parent.width - 36)
                    : Math.min(implicitWidth, Math.max(0, parent.width - 36 - countText.implicitWidth - 84))
             elide: Text.ElideRight
             color: "#f5fbff"
@@ -1800,9 +1829,12 @@ Item {
             id: dashboardToggle
             objectName: "shelf.dashboardToggle"
             z: 8
-            anchors.left: statusText.right
-            anchors.leftMargin: 10
-            anchors.bottom: statusText.bottom
+            // Narrow: the status line fills the width, so Dashboard and
+            // Retry move up to the book-count line instead of running off
+            // the right edge.
+            anchors.left: root.narrow ? parent.left : statusText.right
+            anchors.leftMargin: root.narrow ? 18 : 10
+            anchors.bottom: root.narrow ? countText.bottom : statusText.bottom
             color: "#d0e4f0"
             font.pixelSize: 12
             font.family: "Avenir Next"
@@ -1812,7 +1844,7 @@ Item {
             text: "Dashboard"
             MouseArea {
                 anchors.fill: parent
-                anchors.margins: -6
+                anchors.margins: -12
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
                     if (Date.now() < root.dashClickReadyAt)
@@ -1828,8 +1860,8 @@ Item {
             z: 8
             visible: library.storageState === "down" || library.deliveryState === "down" || library.reconnectNeeded
             anchors.left: dashboardToggle.right
-            anchors.leftMargin: 10
-            anchors.bottom: statusText.bottom
+            anchors.leftMargin: root.narrow ? 16 : 10
+            anchors.bottom: dashboardToggle.bottom
             color: "#d0e4f0"
             font.pixelSize: 12
             font.family: "Avenir Next"
@@ -1839,7 +1871,7 @@ Item {
             text: "Retry"
             MouseArea {
                 anchors.fill: parent
-                anchors.margins: -6
+                anchors.margins: -12
                 cursorShape: Qt.PointingHandCursor
                 onClicked: root.retryShelf()
             }
@@ -1868,10 +1900,15 @@ Item {
             app: root
             library: root.library
             works: root.shownMine
+            revealBatch: root.shelfRevealBatch
             heading: "Your Shelf"
             emptyLine: root.mineEmptyLine()
-            canRetry: (library.storageState === "down" || library.deliveryState === "down" || library.reconnectNeeded) && root.shownMine.length === 0
+            // Your Shelf is local: only Storage being down is a reason to
+            // retry here. Delivery trouble belongs to the Parallel side.
+            canRetry: library.storageState === "down" && root.shownMine.length === 0
             onRetryRequested: root.retryShelf()
+            actionText: root.mineEmptyAction()
+            onActionRequested: root.openAdd()
             // Plain geometry, no anchors: switching anchors on and off at
             // runtime left stale sizes when the window crossed 700 px.
             x: 18
@@ -1888,6 +1925,7 @@ Item {
             app: root
             library: root.library
             works: root.shownOthers
+            revealBatch: root.shelfRevealBatch
             heading: "Parallel Shelf"
             emptyLine: root.othersEmptyLine()
             syncing: root.othersSyncing()
@@ -2010,11 +2048,7 @@ Item {
             pal: root.roomPal
             primary: true
             text: "Add to the shelf"
-            onClicked: {
-                upload.note = ""
-                upload.incomingNote = ""
-                root.adding = true
-            }
+            onClicked: root.openAdd()
         }
 
         Row {

@@ -966,19 +966,20 @@ Rectangle {
                 NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
             }
         }
+    }
 
-        Text {
-            objectName: "fetchPct"
-            anchors.right: parent.right
-            anchors.bottom: parent.top
-            anchors.bottomMargin: 4
-            visible: panel.fetching && panel.progress > 0
-            text: Math.round(Math.max(0, Math.min(1, panel.progress)) * 100) + "%"
-            textFormat: Text.PlainText
-            color: panel.pal.ink
-            font.pixelSize: 11
-            font.family: "Avenir Next"
-        }
+    // Above the divider line: below it, the 14 px gap to the bar is too small and the text crossed the line.
+    Text {
+        objectName: "fetchPct"
+        anchors.right: rule.right
+        anchors.bottom: rule.top
+        anchors.bottomMargin: 4
+        visible: fetchTrack.visible && panel.progress > 0
+        text: Math.round(Math.max(0, Math.min(1, panel.progress)) * 100) + "%"
+        textFormat: Text.PlainText
+        color: panel.pal.ink
+        font.pixelSize: 11
+        font.family: "Avenir Next"
     }
 
     Item {

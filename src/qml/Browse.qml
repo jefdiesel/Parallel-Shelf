@@ -6,50 +6,15 @@ import "catalog.js" as Catalog
 // Lists files in this view, where the user's home folder is visible.
 // The plugin process often cannot read ~/Downloads (Mac TCC). Native
 // FileDialog sheets onto Basecamp's hidden Offscreen window.
-Item {
+FileList {
     id: box
 
-    // Defaults until UploadPanel's Loader sets pal (ShelfButton reads pal.*).
-    property var pal: ({ paper: "#f3eee4", white: "#fffcf7", line: "#d5cec0", ink: "#1c2321",
-                         mute: "#5c675f", teal: "#6a838b", tealDeep: "#4f686f", paperDeep: "#e7dfd0" })
-    property bool picking: false
-    property bool saveFolder: false
-    property string here: ""
-    property bool recentMode: false
     property var recentDirs: []
     property var activeRecentSources: []
-    property var rows: []
-    property int selectedIndex: -1
-    property bool loading: false
     property bool rebuildQueued: false
 
-    readonly property int fileCount: {
-        var n = 0
-        var i
-        for (i = 0; i < rows.length; i++) {
-            if (rows[i] && rows[i].rowType === "file") n++
-        }
-        return n
-    }
-    readonly property var selectedRow: (selectedIndex >= 0 && selectedIndex < rows.length)
-                                       ? rows[selectedIndex] : null
-    readonly property bool canOpenSelected: !!(selectedRow
-                                               && (selectedRow.rowType === "file" || selectedRow.rowType === "folder")
-                                               && !(box.saveFolder && selectedRow.rowType === "file"))
-
-    property alias searchInput: searchField
-    property alias listView: list
-
-    signal picked(string path, var bytes)
-    signal listed(string path)
-    signal folderChosen(string path)
-
-    function focusSearch() {
-        searchField.focusInput()
-        Qt.callLater(function () {
-            if (box.picking) searchField.focusInput()
-        })
-    }
+    onSearched: rebuildRows()
+    onOpenDir: function (path) { go(path) }
 
     function openRecent() {
         if (saveFolder) {
@@ -57,8 +22,7 @@ Item {
             return
         }
         scan.active = false
-        searchField.text = ""
-        selectedIndex = -1
+        clearSearch()
         here = ""
         recentMode = true
         activeRecentSources = []
@@ -76,16 +40,10 @@ Item {
             openRecent()
             return
         }
-        searchField.text = ""
-        selectedIndex = -1
+        clearSearch()
         go(path)
         picking = true
         focusSearch()
-    }
-
-    function close() {
-        picking = false
-        searchField.focus = false
     }
 
     function show(path, rows) {
@@ -137,8 +95,7 @@ Item {
         scan.active = false
         recentMode = false
         activeRecentSources = []
-        searchField.text = ""
-        selectedIndex = -1
+        clearSearch()
         here = s
         rows = []
         loading = true
@@ -190,19 +147,6 @@ Item {
         return item.sub ? base + item.sub : base
     }
 
-    function rootForThisOs() {
-        var os = Qt.platform.os
-        if (os === "osx" || os === "macos") return "/Users"
-        if (os === "linux") return "/home"
-        return "/"
-    }
-
-    function up() {
-        if (recentMode || !here || here === "/") return
-        var slash = here.lastIndexOf("/")
-        go(slash <= 0 ? "/" : here.substring(0, slash))
-    }
-
     function readFolderModel(m, folderLabel) {
         var out = []
         if (!m) return out
@@ -245,8 +189,6 @@ Item {
     }
 
     function rebuildRows() {
-        var prevPath = (selectedIndex >= 0 && selectedIndex < rows.length && rows[selectedIndex])
-                       ? rows[selectedIndex].path : ""
         var raw = []
         var anyLoading = false
         var i
@@ -260,72 +202,25 @@ Item {
                 var j
                 for (j = 0; j < part.length; j++) raw.push(part[j])
             }
-            var nextRecent = Catalog.recentPickerRows(raw, searchField.text, Catalog.RECENT_MAX)
-            rows = nextRecent
+            var nextRecent = Catalog.recentPickerRows(raw, searchInput.text, Catalog.RECENT_MAX)
             loading = anyLoading && nextRecent.length === 0
+            setRows(nextRecent)
         } else {
             var m = scan.item
             if (m) {
                 if (m.status === FolderListModel.Loading) anyLoading = true
                 raw = readFolderModel(m, "")
             }
-            var nextRows = Catalog.pickerRows(raw, searchField.text)
-            rows = nextRows
+            var nextRows = Catalog.pickerRows(raw, searchInput.text)
             loading = anyLoading && nextRows.length === 0
-        }
-        if (prevPath) {
-            var found = -1
-            for (i = 0; i < rows.length; i++) {
-                if (rows[i] && rows[i].rowType !== "heading" && rows[i].path === prevPath) {
-                    found = i
-                    break
-                }
-            }
-            selectedIndex = found
-        } else {
-            selectedIndex = -1
-        }
-    }
-
-    function moveSelection(delta) {
-        var next = Catalog.nextSelectableRow(box.rows, box.selectedIndex, delta)
-        if (next >= 0) {
-            box.selectedIndex = next
-            list.positionViewAtIndex(next, ListView.Contain)
-        }
-    }
-
-    function pickRow(row) {
-        if (!row || row.rowType !== "file" || box.saveFolder) return
-        box.picking = false
-        box.picked(row.path, row.size || 0)
-    }
-
-    function activateSelected() {
-        var row = box.selectedRow
-        if (!row) {
-            if (!box.saveFolder && Catalog.pickerSearchTerm(searchField.text).length > 0
-                    && box.rows.length > 0 && box.rows[0].rowType === "file") {
-                box.pickRow(box.rows[0])
-            }
-            return
-        }
-        if (row.rowType === "folder") {
-            box.go(row.path)
-        } else if (row.rowType === "file") {
-            box.pickRow(row)
+            setRows(nextRows)
         }
     }
 
     function pickNamed(name) {
         var i
-        for (i = 0; i < rows.length; i++) {
-            var r = rows[i]
-            if (r && r.rowType === "file" && r.name === name) {
-                pickRow(r)
-                return r.path
-            }
-        }
+        var shown = pickListed(name)
+        if (shown) return shown
         var listing = !recentMode ? scan.item : null
         if (!listing) return ""
         for (i = 0; i < listing.count; i++) {
@@ -353,15 +248,6 @@ Item {
         return ["Downloads", "Desktop", "Documents", "Movies", "Music", "Pictures"].indexOf(folder) >= 0
             && last.length > 0
     }
-
-    visible: picking
-    focus: picking
-
-    Keys.onDownPressed: function (event) { box.moveSelection(1); event.accepted = true }
-    Keys.onUpPressed: function (event) { box.moveSelection(-1); event.accepted = true }
-    Keys.onReturnPressed: function (event) { box.activateSelected(); event.accepted = true }
-    Keys.onEnterPressed: function (event) { box.activateSelected(); event.accepted = true }
-    Keys.onEscapePressed: function (event) { box.close(); event.accepted = true }
 
     Component {
         id: folderComp
@@ -417,351 +303,32 @@ Item {
         }
     }
 
-    Rectangle {
-        anchors.fill: parent
-        color: box.pal ? box.pal.white : "#fffcf7"
-        radius: 10
-        border.color: box.pal ? box.pal.line : "#d5cec0"
-
-        MouseArea {
-            anchors.fill: parent
-        }
-    }
-
-    Item {
-        anchors.fill: parent
-        anchors.margins: 16
-
-        Column {
-            id: header
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            spacing: 8
-
-            ShelfField {
-                id: searchField
-                objectName: "shelf.pick.search"
-                width: parent.width
-                height: 34
-                pal: box.pal
-                captureNavKeys: true
-                placeholder: box.recentMode ? "Search recent books" : "Search this folder"
-                onTextChanged: box.rebuildRows()
-                onDownPressed: box.moveSelection(1)
-                onUpPressed: box.moveSelection(-1)
-                onAccepted: box.activateSelected()
-                onEscapePressed: box.close()
-            }
-
-            Flow {
-                id: places
-                width: parent.width
-                spacing: 6
-
-                ShelfButton {
-                    objectName: "shelf.pick.recent"
-                    pal: box.pal
-                    compact: true
-                    visible: !box.saveFolder
-                    active: box.recentMode
-                    text: "Recent"
-                    onClicked: box.openRecent()
-                }
-
-                Repeater {
-                    model: box.shortcuts
-                    ShelfButton {
-                        id: placeBtn
-                        required property var modelData
-                        objectName: "shelf.picker." + placeBtn.modelData.name
-                        pal: box.pal
-                        compact: true
-                        active: !box.recentMode && box.here !== ""
-                                && box.here === box.placeDir(placeBtn.modelData)
-                        text: placeBtn.modelData.label
-                        onClicked: {
-                            var d = box.placeDir(placeBtn.modelData)
-                            if (d) box.go(d)
-                        }
-                    }
-                }
-            }
-
-            Item {
-                width: parent.width
-                height: upBtn.height
-
-                ShelfButton {
-                    id: upBtn
-                    objectName: "shelf.picker.up"
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    pal: box.pal
-                    compact: true
-                    text: "Up"
-                    enabled: !box.recentMode && box.here !== "/" && box.here !== ""
-                    onClicked: box.up()
-                }
-
-                ShelfText {
-                    anchors.left: upBtn.right
-                    anchors.leftMargin: 10
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    elide: Text.ElideMiddle
-                    textFormat: Text.PlainText
-                    color: box.pal ? box.pal.mute : "#5c675f"
-                    font.pixelSize: 12
-                    text: box.recentMode ? "Recent · Downloads, Desktop, Documents" : box.here
-                }
-            }
-        }
-
-        Rectangle {
-            id: topRule
-            anchors.top: header.bottom
-            anchors.topMargin: 8
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: 1
-            color: box.pal ? box.pal.line : "#d5cec0"
-        }
-
-        ListView {
-            id: list
-            anchors.top: topRule.bottom
-            anchors.topMargin: 4
-            anchors.bottom: bottomRule.top
-            anchors.bottomMargin: 4
-            anchors.left: parent.left
-            anchors.right: parent.right
-            clip: true
-            model: box.rows
-            boundsBehavior: Flickable.StopAtBounds
-            spacing: 2
-
-            delegate: Item {
-                id: rowItem
+    places: [
+        ShelfButton {
+            objectName: "shelf.pick.recent"
+            pal: box.pal
+            compact: true
+            visible: !box.saveFolder
+            active: box.recentMode
+            text: "Recent"
+            onClicked: box.openRecent()
+        },
+        Repeater {
+            model: box.shortcuts
+            ShelfButton {
+                id: placeBtn
                 required property var modelData
-                required property int index
-
-                readonly property bool isHeading: rowItem.modelData.rowType === "heading"
-                readonly property bool isFolder: rowItem.modelData.rowType === "folder"
-                readonly property bool isFile: rowItem.modelData.rowType === "file"
-                readonly property bool isSelected: !isHeading && box.selectedIndex === rowItem.index
-
-                width: list.width
-                height: isHeading ? (rowItem.index > 0 ? 30 : 24) : (isFile ? 46 : 32)
-
-                // Quiet "Folders" heading
-                Item {
-                    anchors.fill: parent
-                    visible: rowItem.isHeading
-
-                    Rectangle {
-                        visible: rowItem.index > 0
-                        anchors.top: parent.top
-                        anchors.topMargin: 5
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        height: 1
-                        color: box.pal ? box.pal.line : "#d5cec0"
-                        opacity: 0.6
-                    }
-
-                    ShelfText {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 8
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 3
-                        textFormat: Text.PlainText
-                        color: box.pal ? box.pal.mute : "#5c675f"
-                        font.pixelSize: 11
-                        font.bold: true
-                        text: rowItem.modelData.name
-                    }
-                }
-
-                // File or folder row
-                Rectangle {
-                    anchors.fill: parent
-                    visible: !rowItem.isHeading
-                    radius: 5
-                    color: rowItem.isSelected
-                           ? (box.pal ? box.pal.paperDeep : "#e7dfd0")
-                           : (tap.containsMouse ? (box.pal ? box.pal.paper : "#f3eee4") : "transparent")
-                    border.width: rowItem.isSelected ? 1 : 0
-                    border.color: box.pal ? box.pal.teal : "#6a838b"
-
-                    // File row content
-                    Column {
-                        visible: rowItem.isFile
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
-                        spacing: 3
-
-                        ShelfText {
-                            width: parent.width
-                            elide: Text.ElideMiddle
-                            textFormat: Text.PlainText
-                            color: box.pal ? box.pal.ink : "#1c2321"
-                            font.pixelSize: 13
-                            text: rowItem.modelData.name
-                        }
-
-                        Row {
-                            width: parent.width
-                            spacing: 6
-                            clip: true
-
-                            Rectangle {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: kindLabel.implicitWidth + 10
-                                height: 16
-                                radius: 3
-                                color: box.pal ? box.pal.paper : "#f3eee4"
-                                border.width: 1
-                                border.color: box.pal ? box.pal.line : "#d5cec0"
-
-                                ShelfText {
-                                    id: kindLabel
-                                    anchors.centerIn: parent
-                                    textFormat: Text.PlainText
-                                    color: box.pal ? box.pal.tealDeep : "#4f686f"
-                                    font.pixelSize: 10
-                                    text: rowItem.modelData.kind
-                                }
-                            }
-
-                            ShelfText {
-                                anchors.verticalCenter: parent.verticalCenter
-                                textFormat: Text.PlainText
-                                color: box.pal ? box.pal.mute : "#5c675f"
-                                font.pixelSize: 11
-                                visible: text.length > 0
-                                text: {
-                                    var parts = []
-                                    if (rowItem.modelData.sizeText) parts.push(rowItem.modelData.sizeText)
-                                    if (rowItem.modelData.dateText) parts.push(rowItem.modelData.dateText)
-                                    return parts.join(" · ")
-                                }
-                            }
-
-                            ShelfText {
-                                anchors.verticalCenter: parent.verticalCenter
-                                textFormat: Text.PlainText
-                                color: box.pal ? box.pal.mute : "#5c675f"
-                                font.pixelSize: 11
-                                visible: rowItem.modelData.folderLabel.length > 0
-                                text: (rowItem.modelData.sizeText || rowItem.modelData.dateText ? "· " : "")
-                                      + rowItem.modelData.folderLabel
-                            }
-                        }
-                    }
-
-                    // Folder row content
-                    ShelfText {
-                        visible: rowItem.isFolder
-                        anchors.fill: parent
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
-                        verticalAlignment: Text.AlignVCenter
-                        elide: Text.ElideMiddle
-                        textFormat: Text.PlainText
-                        color: box.pal ? box.pal.ink : "#1c2321"
-                        font.pixelSize: 13
-                        text: rowItem.modelData.name + "/"
-                    }
-
-                    MouseArea {
-                        id: tap
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (rowItem.isFolder) {
-                                box.go(rowItem.modelData.path)
-                            } else if (rowItem.isFile && !box.saveFolder) {
-                                box.selectedIndex = rowItem.index
-                            }
-                        }
-                        onDoubleClicked: {
-                            if (rowItem.isFile) {
-                                box.selectedIndex = rowItem.index
-                                box.pickRow(rowItem.modelData)
-                            }
-                        }
-                    }
-                }
-            }
-
-            ShelfText {
-                anchors.centerIn: parent
-                width: Math.max(0, parent.width - 24)
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                visible: box.rows.length === 0
-                textFormat: Text.PlainText
-                color: box.pal ? box.pal.mute : "#5c675f"
-                font.pixelSize: 13
-                text: Catalog.pickerEmptyText(searchField.text, box.loading)
-            }
-        }
-
-        Rectangle {
-            id: bottomRule
-            anchors.bottom: footer.top
-            anchors.bottomMargin: 10
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: 1
-            color: box.pal ? box.pal.line : "#d5cec0"
-        }
-
-        Item {
-            id: footer
-            anchors.bottom: parent.bottom
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: 36
-
-            ShelfButton {
-                objectName: "shelf.picker.close"
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
+                objectName: "shelf.picker." + placeBtn.modelData.name
                 pal: box.pal
-                text: "Close"
-                onClicked: box.close()
-            }
-
-            ShelfButton {
-                objectName: "shelf.pick.open"
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                pal: box.pal
-                primary: true
-                visible: !box.saveFolder
-                enabled: box.canOpenSelected
-                text: "Open"
-                onClicked: box.activateSelected()
-            }
-
-            ShelfButton {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                pal: box.pal
-                primary: true
-                visible: box.saveFolder
-                text: "Save here"
+                compact: true
+                active: !box.recentMode && box.here !== ""
+                        && box.here === box.placeDir(placeBtn.modelData)
+                text: placeBtn.modelData.label
                 onClicked: {
-                    box.picking = false
-                    box.folderChosen(box.here)
+                    var d = box.placeDir(placeBtn.modelData)
+                    if (d) box.go(d)
                 }
             }
         }
-    }
+    ]
 }

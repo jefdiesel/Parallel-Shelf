@@ -1621,6 +1621,28 @@ Item {
         })
     }
 
+    // A saved cover picture as a data URL ("" when it cannot be read): one
+    // core call. An older core, or one that could not answer, is asked for
+    // the bytes instead.
+    function readPicture(path, done) {
+        path = Catalog.pathOf(path)
+        function fromBytes() {
+            files.readAll(path, 0, function () {}, function (bytes) {
+                var mime = Catalog.isPng(bytes) ? "image/png" : (Catalog.isJpeg(bytes) ? "image/jpeg" : "")
+                done(mime ? "data:" + mime + ";base64," + Catalog.b64encode(bytes) : "")
+            })
+        }
+        if (!path || typeof files.caller !== "function") {
+            fromBytes()
+            return
+        }
+        files.caller("parallel_shelf_core", "pictureDataUrl", [path], function (r) {
+            var url = r && r.ok && typeof r.value === "string" ? r.value : ""
+            if (url.indexOf("data:image/") === 0) done(url)
+            else fromBytes()
+        }, 60000)
+    }
+
     function readPiece(path, offset, size, done) {
         path = Catalog.pathOf(path)
         if (typeof done !== "function") return ""

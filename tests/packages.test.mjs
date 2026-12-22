@@ -362,7 +362,9 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   assert.match(main, /page-/)
   assert.doesNotMatch(main, /pages\/p/)
   assert.doesNotMatch(main, /source: "data:/)
-  assert.match(main, /data:image\/png;base64," \+ Catalog\.b64encode\(bytes\)/)
+  // Saved covers (drawn here, or downloaded) are read by one shared reader.
+  assert.equal(main.match(/disk\.readPicture\(path, function \(dataUrl\)/g).length, 2)
+  assert.doesNotMatch(main, /Catalog\.b64encode\(bytes\)/)
   assert.doesNotMatch(main, /pdftoppm is missing/)
   assert.match(main, /paintTimeoutMs: 30000/)
   assert.match(main, /startCorePaint/)

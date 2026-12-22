@@ -341,7 +341,7 @@ Item {
                 onDone({ ok: false, source: "", code: "error", reason: "no drawn cover" })
         }
         if (!cid || !api || !library || typeof library.hasDrawnCover !== "function"
-                || !library.hasDrawnCover(cid) || !disk || typeof disk.readAll !== "function") {
+                || !library.hasDrawnCover(cid) || !disk || typeof disk.readPicture !== "function") {
             fail()
             return
         }
@@ -359,7 +359,7 @@ Item {
             fail()
             return
         }
-        // One read per file however many cards ask: each read is many core calls.
+        // One read per file however many cards ask.
         var flight = SandboxImg.safeMapGet(root.sandboxImageInFlight, key)
         if (flight) {
             flight.push(onDone)
@@ -376,50 +376,34 @@ Item {
                 try { cb(res) } catch (e) {}
             }
         }
-        function readIt(n) {
-        disk.readAll(path, n, function () {}, function (bytes) {
+        disk.readPicture(path, function (dataUrl) {
+            // A failed read is often core still starting, not a missing file:
+            // keep the record and let the card use its other routes.
             var liveApi = root.sandboxImagesApi()
-            if (!liveApi || !(Catalog.isPng(bytes) || Catalog.isJpeg(bytes))) {
-                // A failed read is often core still starting, not a missing
-                // file: keep the record and let the card use its other routes.
+            if (!liveApi || !dataUrl) {
+                fail()
+                return
+            }
+            // Old saves were full-size page renders; past 1.5 MB drawing the
+            // cover again is cheaper than reading it at every start.
+            if (dataUrl.length > 2048 * 1024) {
+                if (typeof library.forgetDrawnCover === "function")
+                    library.forgetDrawnCover(cid)
                 fail()
                 return
             }
             var hit = SandboxImg.lookupCachedSandboxImage(reg, key)
-            if (hit) {
-                root.retainSandboxImageUrl(hit)
-                if (typeof onDone === "function")
-                    onDone({ ok: true, source: hit, code: "ok", reason: "" })
+            var res = hit ? { ok: true, source: hit, code: "ok", reason: "" }
+                          : SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) { return liveApi.sourceFor(u) })
+            if (!res.ok || !res.source) {
+                fail()
                 return
             }
-            var mime = Catalog.isJpeg(bytes) ? "image/jpeg" : "image/png"
-            var res = SandboxImg.resolveSandboxDataUrl("data:" + mime + ";base64," + Catalog.b64encode(bytes),
-                function (u) { return liveApi.sourceFor(u) })
-            if (res.ok && res.source) {
+            if (!hit)
                 SandboxImg.registerSandboxImage(reg, key, res.source)
-                root.retainSandboxImageUrl(res.source)
-                if (typeof onDone === "function")
-                    onDone({ ok: true, source: res.source, code: "ok", reason: "" })
-                return
-            }
-            fail()
+            root.retainSandboxImageUrl(res.source)
+            onDone({ ok: true, source: res.source, code: "ok", reason: "" })
         })
-        }
-        // Old saves were full-size page renders; past 1.5 MB a page render
-        // is cheaper than reading the file through core.
-        if (typeof disk.probe === "function") {
-            disk.probe(path, function (n) {
-                if (!(n > 0) || n > 1500 * 1024) {
-                    if (n > 1500 * 1024 && typeof library.forgetDrawnCover === "function")
-                        library.forgetDrawnCover(cid)
-                    onDone({ ok: false, source: "", code: "error", reason: "drawn cover too large" })
-                    return
-                }
-                readIt(n)
-            })
-        } else {
-            readIt(0)
-        }
     }
 
     // A cover the book file could not give (file not here, no picture in
@@ -787,16 +771,11 @@ Item {
                 deliver({ ok: true, source: hit, code: "ok", reason: "" })
                 return
             }
-            if (!disk || typeof disk.readAll !== "function") {
+            if (!disk || typeof disk.readPicture !== "function") {
                 failOrInline()
                 return
             }
-            disk.readAll(path, 0, function () {}, function (bytes) {
-                var dataUrl = ""
-                if (Catalog.isPng(bytes))
-                    dataUrl = "data:image/png;base64," + Catalog.b64encode(bytes)
-                else if (Catalog.isJpeg(bytes))
-                    dataUrl = "data:image/jpeg;base64," + Catalog.b64encode(bytes)
+            disk.readPicture(path, function (dataUrl) {
                 if (!dataUrl) {
                     failOrInline()
                     return

@@ -592,6 +592,48 @@ Item {
             compare(restarted.basecamp.advertised[cid], true)
         }
 
+        // Your own book's cover, once drawn and saved here, is read from disk
+        // at the next start, in one core call and with no new draw, also when
+        // the book has a published cover (that is only the small thumbnail
+        // made for sharing).
+        function test_own_book_cover_comes_from_disk_at_start() {
+            var ana = install({ sandboxImagesEnabled: true })
+            running(ana)
+            var lib = ana.shelf.library
+            // Covers are saved in the core's own folder (the test HOME is refused).
+            var hold = ""
+            lib.files.caller("parallel_shelf_core", "holdFile", ["zDvOwnCoverDir"], function (r) {
+                hold = (r && r.ok) ? String(r.value || "") : "-"
+            }, 5000)
+            tryVerify(function () { return hold !== "" }, 5000)
+            lib.files.coreDataDir = Catalog.folderOf(hold)
+            share(ana, "Farewell to Westphalia", "Jarrad Hope and Peter Ludlow",
+                  dir + "/farewell-to-westphalia-foss-edition.pdf")
+            var cid = ana.shelf.shownMine[0].cid
+            tryVerify(function () { return lib.hasDrawnCover(cid) }, 30000, "its cover is drawn and saved here")
+
+            // As at the next start: no picture in memory, and a published cover.
+            var work = {}
+            var k
+            for (k in ana.shelf.shownMine[0]) work[k] = ana.shelf.shownMine[0][k]
+            work.cover = "zDvPublishedSmallCover"
+            ana.shelf.sandboxImageRegistry = null
+            wait(300)
+            var from = ana.basecamp.calls.length
+            var url = ""
+            ana.shelf.findNamed(ana.shelf, "leftCase").requestCoverUrl(work, function (u) { url = String(u || "") })
+            tryVerify(function () { return url.length > 0 }, 15000, "the cover shows")
+            var used = { drawCover: 0, readPiece: 0, pictureDataUrl: 0 }
+            for (var i = from; i < ana.basecamp.calls.length; i++) {
+                var call = ana.basecamp.calls[i]
+                if (call.method === "drawCover"
+                        || (used[call.method] !== undefined && String(call.args[0]).indexOf("parallel-shelf-drawn-") >= 0))
+                    used[call.method]++
+            }
+            compare(JSON.stringify(used), JSON.stringify({ drawCover: 0, readPiece: 0, pictureDataUrl: 1 }),
+                    "one read of the saved cover, no draw")
+        }
+
         // The Parallel Shelf heard last session is saved, and the next start
         // shows it before Delivery (books hidden since stay hidden). A book
         // opened or downloaded before Storage is up says it is being fetched,

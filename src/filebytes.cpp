@@ -174,6 +174,11 @@ QString FileBytes::drawCover(const QString &cid, int width, const QString &dest)
     return QString::fromUtf8(QJsonDocument(cover).toJson(QJsonDocument::Compact));
 }
 
+QString FileBytes::pictureDataUrl(const QString &path) const
+{
+    return parallelShelfPictureDataUrl(path);
+}
+
 int FileBytes::pdfPageCount(const QString &cid, const QString &path) const
 {
     return parallelShelfPdfPageCount(cid, path);

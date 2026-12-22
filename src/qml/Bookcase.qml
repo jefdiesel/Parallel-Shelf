@@ -346,6 +346,19 @@ Item {
                     + " small=" + (work.coverPng ? String(work.coverPng).length : 0) + ": " + why)
     }
 
+    // A cover saved here (drawn at card size by the core) is read first,
+    // before any core render: for a book with no published cover, and for
+    // your own books, whose published cover is only the small thumbnail
+    // made for sharing. Both shelves then show from disk at start.
+    function drawnCoverFirst(work) {
+        var lib = bay.library
+        if (!work || work.kind === "audiobook" || !lib || typeof lib.hasDrawnCover !== "function"
+                || !lib.hasDrawnCover(work.cid))
+            return false
+        return !Catalog.cleanText(work.cover, 200)
+            || (typeof lib.isMine === "function" && lib.isMine(work))
+    }
+
     // Dest raster only when the dest file is already on disk. Parallel cards
     // without a dest fetch work.cover from Storage; inline coverPng is last.
     function requestCoverUrl(work, done) {
@@ -367,10 +380,7 @@ Item {
             }
             done("")
         }
-        if (isBook && library && typeof library.hasDrawnCover === "function"
-                && !Catalog.cleanText(work.cover, 200)
-
-                && library.hasDrawnCover(work.cid) && typeof app.requestDrawnCover === "function"
+        if (isBook && bay.drawnCoverFirst(work) && typeof app.requestDrawnCover === "function"
                 && !work._skipDrawn) {
             app.requestDrawnCover(work, function (res) {
                 var url = res && res.ok && res.source ? String(res.source) : ""
@@ -1128,13 +1138,12 @@ Item {
                                     // Last resort only: reading it back is many core calls.
                                     // EPUBs use it first: the saved picture is small, parsing
                                     // the EPUB in core is not.
-                                    // A saved cover comes first unless the book has its own
-                                    // published cover picture: reading a small file beats a
-                                    // page render or EPUB parse in core.
-                                    if (!catalogCover
+                                    // A saved cover comes first (bay.drawnCoverFirst):
+                                    // reading a small file beats a page render or EPUB
+                                    // parse in core.
+                                    if (bay.drawnCoverFirst(card.modelData)
                                             && bay.app && typeof bay.app.requestDrawnCover === "function"
-                                            && library && typeof library.hasDrawnCover === "function"
-                                            && library.hasDrawnCover(scid) && coverArt.triedDrawnCid !== scid) {
+                                            && coverArt.triedDrawnCid !== scid) {
                                         coverWait = true
                                         bay.app.requestDrawnCover(card.modelData, function (res) {
                                             coverArt.triedDrawnCid = scid

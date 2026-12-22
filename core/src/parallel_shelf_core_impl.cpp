@@ -377,6 +377,14 @@ std::string ParallelShelfCoreImpl::drawCover(const std::string& cid, int64_t wid
     return reply(true, QJsonValue(cover), QString());
 }
 
+std::string ParallelShelfCoreImpl::pictureDataUrl(const std::string& path)
+{
+    const QString url = parallelShelfPictureDataUrl(QString::fromStdString(path));
+    if (url.isEmpty())
+        return reply(false, QJsonValue(), QStringLiteral("Could not read this picture."));
+    return reply(true, QJsonValue(url), QString());
+}
+
 std::string ParallelShelfCoreImpl::pdfPageCount(const std::string& cid, const std::string& path)
 {
     const int n = parallelShelfPdfPageCount(QString::fromStdString(cid),

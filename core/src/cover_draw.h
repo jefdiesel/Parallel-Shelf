@@ -125,6 +125,23 @@ inline bool parallelShelfSaveCoverFile(const QByteArray &bytes, const QString &r
     return parallelShelfWriteJsonAtomic(dest, bytes);    // atomic write of any bytes
 }
 
+// A picture saved in this app's folder (a drawn or downloaded cover, PNG or
+// JPEG) as a data URL, whole: the view used to read it in 64 KB pieces, one
+// core call each, and encode it itself. "" when it is not such a picture.
+inline QString parallelShelfPictureDataUrl(const QString &rawPath)
+{
+    if (!parallelShelfAllowDiskRead(rawPath))
+        return QString();
+    const QString path = parallelShelfResolvePath(rawPath);
+    if (path.isEmpty() || !parallelShelfIsInsideAppFolder(path)
+            || parallelShelfIsInsideInstallDir(path))
+        return QString();
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly) || f.size() > kParallelShelfMaxSandboxImageBytes)
+        return QString();
+    return parallelShelfEpubCoverDataUrl(f.readAll());    // checks PNG/JPEG
+}
+
 // { dataUrl, saved, kind, width } for the book `rawCid` here: a PDF's page 1
 // drawn `width` px wide, or an EPUB's own cover picture (kept as it is: this
 // core has no image scaling). With `rawDest`, the picture is also saved there.

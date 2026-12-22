@@ -621,6 +621,11 @@ Item {
                 return failed(cover.error || "Could not draw this cover.")
             return ok(cover)
         }
+        if (method === "pictureDataUrl") {
+            if (wrong(method, args, ["string"])) return failed("bad arguments")
+            var picture = TestFileBytes.pictureDataUrl(args[0])
+            return picture ? ok(picture) : failed("Could not read this picture.")
+        }
         if (method === "pdfPageCount") {
             if (wrong(method, args, ["string", "string"])) return failed("bad arguments")
             var pages = TestFileBytes.pdfPageCount(args[0], args[1])

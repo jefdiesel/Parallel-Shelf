@@ -166,8 +166,11 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   assert.match(persistShelfFn, /saved\.sync\(\)/)
   assert.match(library, /Component.onCompleted/)
   const applyCatalog = library.slice(library.indexOf("function applyCatalogList"), library.indexOf("function ingestCatalog"))
-  assert.match(applyCatalog, /readCatalog\(saved\.shelf/)
-  assert.match(applyCatalog, /Catalog\.merge\(Catalog\.merge\(seed, works\), listed\)/)
+  // Merged onto the shelf that is here (own and kept books are in it since
+  // restoreShelf), not re-merged from the saved shelf for every message.
+  assert.doesNotMatch(applyCatalog, /readCatalog\(saved\.shelf/)
+  assert.match(applyCatalog, /Catalog\.mergeCatalogOnto\(/)
+  assert.doesNotMatch(applyCatalog, /restoreDests\(\)/)
   assert.doesNotMatch(applyCatalog, /listedAlreadyOnShelf/)
   assert.doesNotMatch(applyCatalog, /newcomers/)
   assert.match(applyCatalog, /CLEAN_CATALOG_CID/)
@@ -529,7 +532,7 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   assert.match(library, /coverRetryBackoffMs: \[15000, 45000, 120000\]/)
   assert.match(library, /Will reconnect in /)
   assert.match(library, /coverShrink/)
-  assert.match(library, /filterRetracted\(listed, retractedJson, keepCidSet\(\)\)/)
+  assert.match(library, /filterRetracted\(listed, retractedJson, keep\)/)
   assert.match(library, /of yours, /)
   assert.match(library, /from others/)
   assert.match(library, /covers for /)
@@ -730,7 +733,7 @@ test("release QML is 0.3.6 cover/load plus signed retract, Keep-seeder, AMS Stor
   assert.match(library, /files\.rememberSource\(cid, path, function \(\) \{ then\(\) \}\)/)
   assert.match(library, /coverTurn: announceCoverTurn\+\+/)
   assert.match(library, /isMine\(list\[i\]\) \|\| isKept\(list\[i\]\)/)
-  assert.match(library, /shelfKey\(nextShelf\) === shelfKey\(works\)/)
+  assert.match(library, /if \(sameObjects\(nextShelf, works\)\)/)
   assert.match(library, /function hasPreview/)
   assert.match(library, /Catalog\.cleanText\(work\.cover, 200\) \|\| Catalog\.cleanInlineCover\(work\.coverPng\)/)
   assert.match(library, /function checkCoverFile/)
@@ -780,7 +783,11 @@ test("release QML is 0.3.6 cover/load plus signed retract, Keep-seeder, AMS Stor
   assert.doesNotMatch(bookcase, /bay\.works\[index\]/)
   assert.doesNotMatch(bookcase, /coverSrc \+= ["']\?/)
   assert.match(library, /cidListKey\(works\) !== cidListKey\(next\)/)
-  assert.match(library, /Catalog\.merge\(Catalog\.merge\(seed, works\), listed\)/)
+  // A catalog is checked against the shelf index first and merged onto
+  // the shelf that is here, not re-merged from the saved shelf.
+  assert.match(library, /Catalog\.catalogChangesNothing\(indexOfWorks\(\), listed, /)
+  assert.match(library, /Catalog\.mergeCatalogOnto\(works \|\| \[\], listed, index\)/)
+  assert.doesNotMatch(library, /Catalog\.merge\(Catalog\.merge\(seed, works\), listed\)/)
 })
 
 test("writeBase64All sends big pieces (45 KB pieces took ~2 min for lan-03)", () => {

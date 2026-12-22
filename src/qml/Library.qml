@@ -846,6 +846,16 @@ Item {
         return out.join("\n")
     }
 
+    function sameObjects(a, b) {
+        if (a === b) return true
+        if (!a || !b || a.length !== b.length) return false
+        var i
+        for (i = 0; i < a.length; i++) {
+            if (a[i] !== b[i]) return false
+        }
+        return true
+    }
+
     function shelfKey(list) {
         var i
         var out = []
@@ -3642,12 +3652,34 @@ Item {
         next()
     }
 
+    // cid/id index of the list in `works` (Catalog.shelfIndex). Rebuilt only
+    // when `works` became another list; a catalog that changes nothing is
+    // then checked against it without touching the shelf.
+    property var worksIndex: null
+    function indexOfWorks() {
+        if (!worksIndex || worksIndex.list !== works)
+            worksIndex = Catalog.shelfIndex(works || [])
+        return worksIndex
+    }
+
     function applyCatalogList(listed, cid, deliveredAt) {
         if (!listed) return
         if (Catalog.cleanText(cid, 200) === Catalog.CLEAN_CATALOG_CID)
             return
+        // Store history repeats the same catalogs again and again. First,
+        // before any filter or merge over the whole shelf: a catalog whose
+        // every book is already here and brings nothing new changes nothing.
+        if (Catalog.catalogChangesNothing(indexOfWorks(), listed, Catalog.stampAddedAt(deliveredAt))) {
+            var heard = Catalog.filterWithdrawn(listed, saved.withdrawn)
+            if (heard.length && heard.length >= largestCatalog) {
+                largestCatalog = heard.length
+                if (cid) saved.catalog = cid
+            }
+            return
+        }
+        var keep = keepCidSet()
         listed = Catalog.filterWithdrawn(listed, saved.withdrawn)
-        listed = Catalog.filterRetracted(listed, retractedJson, keepCidSet())
+        listed = Catalog.filterRetracted(listed, retractedJson, keep)
         // Empty listed is a no-op. Do not pin saved.catalog to an empty
         // launch CID or later Share catalogs are harder to become current.
         if (!listed.length)
@@ -3665,22 +3697,25 @@ Item {
             }
         }
         listed = Catalog.uniqueCards(listed)
-        var seed = Catalog.filterWithdrawn(Catalog.merge(
-            onlyMine(Catalog.readCatalog(saved.shelf, true) || []),
-            readKeptList()
-        ), saved.withdrawn)
+        var index = indexOfWorks()
         var before = works.length
+        // Merged onto the shelf that is already here (your own and kept books
+        // are in it since restoreShelf), not re-merged from the saved shelf.
+        var merged = Catalog.mergeCatalogOnto(works || [], listed, index)
+        if (!merged.changed)
+            return
         var nextShelf = stampLocals(Catalog.uniqueCards(Catalog.filterRetracted(
-            Catalog.filterWithdrawn(
-                Catalog.merge(Catalog.merge(seed, works), listed), saved.withdrawn),
-            retractedJson, keepCidSet())))
-        // Store history repeats the same catalog many times. Reassigning an
-        // identical shelf remounts every card and reloads every cover.
-        if (shelfKey(nextShelf) === shelfKey(works))
+            Catalog.filterWithdrawn(merged.list, saved.withdrawn), retractedJson, keep)))
+        // Reassigning an identical shelf remounts every card and reloads
+        // every cover. Unchanged books keep their objects, so compare those.
+        if (sameObjects(nextShelf, works))
             return
         works = nextShelf
         persistUniqueKept()
-        restoreDests()
+        // Dests were restored at start; only the books new in this catalog
+        // can have a file on disk that is not known yet.
+        for (i = 0; i < merged.added.length; i++)
+            claimDestFromDisk(merged.added[i])
         var names = []
         for (i = 0; i < listed.length; i++) {
             if (listed[i] && listed[i].title)

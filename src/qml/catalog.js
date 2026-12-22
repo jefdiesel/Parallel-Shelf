@@ -1237,13 +1237,14 @@ function workNameKey(work) {
 
 // Catalog addedAt, or a Delivery announce time. Waku timestamps may be ns/us.
 // Never Date.now() here — that would be when this install first saw the book.
-function stampAddedAt(value) {
+// `now` (optional): the caller's Date.now(), for loops and sorts.
+function stampAddedAt(value, now) {
     if (value === null || value === undefined || value === "") return 0
     var n = typeof value === "number" ? value : Number(value)
     if (n !== n || n < 0) return 0
     if (n > 1e16) n = Math.floor(n / 1e6)
     else if (n > 1e14) n = Math.floor(n / 1e3)
-    if (n >= Date.now() + DAY_MS) return 0
+    if (n >= (now === undefined ? Date.now() : now) + DAY_MS) return 0
     return n
 }
 
@@ -1344,6 +1345,131 @@ function takeWork(map, order, work, keepSource, shared) {
     map[id] = item
     map["cid:" + cid] = item
     order.push(id)
+}
+
+// cid -> book and id -> book for one shelf list (Library keeps one, for
+// the list currently in `works`).
+function shelfIndex(list) {
+    var byCid = new Map()
+    var byId = new Map()
+    var i
+    for (i = 0; i < (list || []).length; i++) {
+        var w = list[i]
+        if (!w) continue
+        var cid = cleanText(w.cid, 200)
+        var id = safeId(w.id)
+        if (cid && !byCid.has(cid)) byCid.set(cid, w)
+        if (id && !byId.has(id)) byId.set(id, w)
+    }
+    return { list: list, byCid: byCid, byId: byId }
+}
+
+// The shelf book a catalog entry would merge into (merge's rules), or null.
+function indexedBook(index, cid, id) {
+    var existing = index.byCid.get(cid) || null
+    if (!existing && index.byId.has(id) && index.byId.get(id).cid !== cid)
+        id = safeId(id.substring(0, 34) + "-" + cidTag(cid))
+    if (!existing && index.byId.has(id)) existing = index.byId.get(id)
+    return existing
+}
+
+// What merging `w` into `existing` would change (merge with keepSource
+// false): an older add time, a cover CID or cover picture it lacks.
+function catalogUpdate(existing, w, now, deliveredAt) {
+    var up = null
+    // A book with no add time of its own gets the message's (applyCatalogList).
+    var addedAt = stampAddedAt(w.addedAt, now) || deliveredAt || 0
+    if (addedAt > 0 && (!existing.addedAt || addedAt < existing.addedAt))
+        (up = up || {}).addedAt = addedAt
+    var inCover = cleanText(w.cover, 200)
+    if (inCover && !existing.cover) (up = up || {}).cover = inCover
+    if (w.coverPng && !existing.coverPng) {
+        var inPng = cleanInlineCover(w.coverPng)
+        if (inPng) (up = up || {}).coverPng = inPng
+    }
+    return up
+}
+
+// True when merging catalog `listed` onto the indexed shelf would change
+// nothing: every book is already there and brings no older add time and no
+// cover it lacks. Store history repeats the same catalogs again and again.
+function catalogChangesNothing(index, listed, deliveredAt) {
+    var now = Date.now()
+    var i
+    for (i = 0; i < (listed || []).length; i++) {
+        var w = listed[i]
+        if (!w || typeof w !== "object") continue
+        var title = cleanText(w.title, TITLE_MAX)
+        var filename = cleanText(w.filename, 180)
+        var cid = cleanText(w.cid, 200)
+        var id = safeId(w.id)
+        if (!title || !cid || !kindOf(filename) || !id) continue   // merge drops it too
+        var existing = indexedBook(index, cid, id)
+        if (!existing || catalogUpdate(existing, w, now, deliveredAt)) return false
+    }
+    return true
+}
+
+// merge(shelf, listed) for one incoming catalog, keeping the shelf's own
+// objects: a book the catalog does not change is the same object, one it
+// changes is a copy, new books are appended; then the add-time order.
+// `index` is shelfIndex(shelf) and is kept up to date. Returns
+// { list, changed, added } (added: the new books).
+function mergeCatalogOnto(shelf, listed, index) {
+    var now = Date.now()
+    var replaced = new Map()    // shelf object -> its updated copy
+    var copyOf = new Map()      // updated copy -> shelf object
+    var added = []
+    var count = (shelf || []).length
+    var i
+    for (i = 0; i < (listed || []).length; i++) {
+        var w = listed[i]
+        if (!w || typeof w !== "object") continue
+        var title = cleanText(w.title, TITLE_MAX)
+        var filename = cleanText(w.filename, 180)
+        var cid = cleanText(w.cid, 200)
+        var kind = kindOf(filename)
+        var id = safeId(w.id)
+        if (!title || !cid || !kind || !id) continue
+        var existing = indexedBook(index, cid, id)
+        if (existing) {
+            var up = catalogUpdate(existing, w, now)
+            if (!up) continue
+            var copy = {}
+            var k
+            for (k in existing) copy[k] = existing[k]
+            for (k in up) copy[k] = up[k]
+            // A second update to the same book replaces the first copy.
+            var original = copyOf.has(existing) ? copyOf.get(existing) : existing
+            copyOf.set(copy, original)
+            replaced.set(original, copy)
+            index.byCid.set(cleanText(copy.cid, 200), copy)
+            if (safeId(copy.id)) index.byId.set(safeId(copy.id), copy)
+            continue
+        }
+        if (count + added.length >= WORKS_MAX) continue
+        if (index.byId.has(id) && index.byId.get(id).cid !== cid)
+            id = safeId(id.substring(0, 34) + "-" + cidTag(cid))
+        var made = {}
+        takeWork(made, [], { id: id, title: title, author: w.author, filename: filename, cid: cid,
+                             size: w.size, addedAt: w.addedAt, chain: w.chain, name: w.name,
+                             cover: w.cover, coverPng: w.coverPng }, false)
+        var item = made["cid:" + cid]
+        if (!item) continue
+        added.push(item)
+        index.byCid.set(cid, item)
+        index.byId.set(item.id, item)
+    }
+    if (!added.length && !replaced.size)
+        return { list: shelf, changed: false, added: [] }
+    var next = []
+    for (i = 0; i < (shelf || []).length; i++) {
+        var s = shelf[i]
+        next.push(replaced.has(s) ? replaced.get(s) : s)
+    }
+    next = byAddTime(next.concat(added))
+    index.list = next
+    return { list: next, changed: true, added: added }
 }
 
 // Union of two shelves. A work that is already listed keeps its first entry,
@@ -1528,13 +1654,16 @@ function uniqueCards(list, isHeld) {
 // not the order this install first fetched them.
 function byAddTime(list) {
     var rows = []
+    var now = Date.now()
     var i
+    // Each add time is read once, before the sort (the comparator runs
+    // n log n times and used to call Date.now() in every call).
     for (i = 0; i < (list || []).length; i++) {
-        if (list[i]) rows.push({ w: list[i], i: i })
+        if (list[i]) rows.push({ w: list[i], i: i, at: stampAddedAt(list[i].addedAt, now) })
     }
     rows.sort(function (a, b) {
-        var aa = stampAddedAt(a.w.addedAt)
-        var bb = stampAddedAt(b.w.addedAt)
+        var aa = a.at
+        var bb = b.at
         if (aa && bb && aa !== bb) return aa - bb
         if (aa && !bb) return -1
         if (!aa && bb) return 1

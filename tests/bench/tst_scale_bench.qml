@@ -11,7 +11,8 @@ import "../ui"
 // cover refresh requests ("CoverEmits") and the card handlers they ran
 // ("CoverHandlerCalls"), built cards whose book object changed
 // (cardDataChanges), open-ready re-evaluations, destById reassignments,
-// live cards, memory.
+// live cards, memory; then the same M catalogs again (replayApplyMs), as
+// Store history repeats them.
 Item {
     id: bench
     width: 960
@@ -180,6 +181,31 @@ Item {
             var feedDest = stats.destSets - dest0
             var feedMaxRefresh = stats.maxRefreshMs
 
+            // Store history repeats catalogs: apply the same M again.
+            var replayMs = 0
+            var replayRefreshes0 = stats.refreshes
+            for (m = 0; m < M; m++) {
+                var again = []
+                for (i = m * per; i < Math.min(N, (m + 1) * per); i++) {
+                    again.push({
+                        id: "bench-book-" + i,
+                        cid: "zBench" + String(1000000 + i),
+                        title: "Bench book " + (i + 1),
+                        author: "Bench author " + (i % 97),
+                        filename: "bench-" + i + ".pdf",
+                        size: 100000 + i,
+                        addedAt: 1790000000000 + i,
+                        publisher: "bench-publisher-" + m,
+                        coverPng: (i % 3 !== 2) ? coverPng(i) : ""
+                    })
+                }
+                var tr = Date.now()
+                lib.applyCatalogList(again, "zBenchCatalog" + String(1000 + m), 1790000000000 + m)
+                replayMs += Date.now() - tr
+            }
+            settle(app, 1000, 60000)
+            var replayRefreshes = stats.refreshes - replayRefreshes0
+
             // One more refresh with nothing changed: its cost on its own.
             var e1 = stats.coverEmits
             var c1 = stats.coverHandlerCalls
@@ -200,6 +226,7 @@ Item {
                 + " feedCoverEmits=" + feedEmits + " feedCoverHandlerCalls=" + feedCalls
                 + " handlerCallsPerFeedRefresh=" + (feedRefreshes ? Math.round(feedCalls / feedRefreshes) : 0)
                 + " cardDataChanges=" + feedData + " openReadyEvals=" + feedReady + " destByIdSets=" + feedDest
+                + " replayApplyMs=" + replayMs + " replayRefreshes=" + replayRefreshes
                 + " idleRefreshMs=" + oneRefreshMs
                 + " idleRefreshCoverEmits=" + oneEmits + " idleRefreshHandlerCalls=" + oneCalls
                 + " liveCards=" + stats.liveCards

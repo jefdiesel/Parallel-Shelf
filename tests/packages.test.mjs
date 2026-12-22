@@ -735,7 +735,8 @@ test("release QML is 0.3.6 cover/load plus signed retract, Keep-seeder, AMS Stor
   assert.match(library, /Catalog\.cleanText\(work\.cover, 200\) \|\| Catalog\.cleanInlineCover\(work\.coverPng\)/)
   assert.match(library, /function checkCoverFile/)
   assert.match(library, /if \(!destFileReady\(work, n\)\)/)
-  assert.match(main, /library\.hasPreview\(w\)/)
+  // Books with no cover source are shown with a title card, not hidden.
+  assert.doesNotMatch(main, /listedWorks\.filter\(function \(w\) \{ return library\.hasPreview\(w\) \}\)/)
   assert.match(main, /onCoverFileRevChanged: root\.refresh\(\)/)
   assert.match(main, /function noteCoverReady\(cid\)/)
   assert.match(main, /function coverReadyFirst\(list\)/)

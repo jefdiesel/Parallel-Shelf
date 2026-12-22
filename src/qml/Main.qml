@@ -1092,11 +1092,11 @@ Item {
     function refreshBody() {
         var listedWorks = Catalog.filterWithdrawn(library.works, library.savedWithdrawn)
         listedWorks = listedWorks.concat(root.bigShelfTestWorks(listedWorks))
-        // A book with nothing to draw a cover from stays off both shelves.
-        if (typeof library.checkCoverFiles === "function") {
+        // Every listed book is shown. One with no cover source shows its title
+        // card; once on screen it can get its cover from the file (the card's
+        // last-resort fetch). Hiding it (0.3.9) hid real books for good.
+        if (typeof library.checkCoverFiles === "function")
             library.checkCoverFiles(listedWorks)
-            listedWorks = listedWorks.filter(function (w) { return library.hasPreview(w) })
-        }
         var visibleWorks = library.displayWorks(listedWorks)
         var ownMine = []
         var keptMine = []

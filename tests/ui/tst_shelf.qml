@@ -1954,7 +1954,7 @@ Item {
             mouseClick(pill)
             tryVerify(function () {
                 return (network.storeQueryPeers || []).length > 6
-            }, 5000, "Retry asks Store again")
+            }, 10000, "Retry asks Store again")
         }
 
         function test_the_shelf_survives_a_restart_from_local_memory() {

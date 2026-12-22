@@ -1897,6 +1897,9 @@ Item {
             coverCid = Catalog.cleanText(coverCid, 200)
             if (!coverCid)
                 return
+            // Just downloaded: a picture made from an older file no longer counts.
+            if (root.sandboxImageRegistry)
+                SandboxImg.safeMapDelete(root.sandboxImageRegistry.byKey, "cover:" + coverCid)
             var listed = library.works || []
             var i
             for (i = 0; i < listed.length; i++) {

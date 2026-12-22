@@ -660,7 +660,7 @@ test("GUI thread: Ed25519 checks and Store history are paced, signatures and sma
   assert.match(library, /Catalog\.unsignedClaimTexts\(opts\.identity, works, opts\.ownedCids, opts\.claimWorks\)/)
   assert.match(library, /if \(gen === announceGen\) sendAnnounce\(gen, cid, steps\)/)
   assert.match(library, /function smallCoverPath/)
-  assert.match(library, /parallel-shelf-inline-/)
+  assert.match(library, /parallel-shelf-small-/)
   assert.doesNotMatch(library, /takeRaster\(val, Catalog\.pngFromDataUrl\(val\)\)/)
 })
 

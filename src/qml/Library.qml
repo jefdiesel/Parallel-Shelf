@@ -396,8 +396,6 @@ Item {
         // Book CIDs whose cover was drawn here from the book file, saved as
         // drawnCoverPath(cid). JSON array. Survives quit and Remove.
         property string drawnCovers: ""
-        // Book CIDs whose small cover was remade once after coming out blank.
-        property string blankSmall: ""
         // Test runs set this to a /parallel-shelf-test/... topic (Catalog.topicFor).
         property string topicOverride: ""
     }
@@ -1640,22 +1638,24 @@ Item {
         return out
     }
 
+    // What Storage says about the files it has here: their real sizes, and
+    // which of ours to offer to others again.
     function readvertiseLocalCids() {
-        var wanted = wantedReadvertiseCids()
-        if (!wanted.length) return
-        var wantSet = {}
-        var i
-        for (i = 0; i < wanted.length; i++) wantSet[wanted[i]] = true
+        var wanted = {}
+        wantedReadvertiseCids().forEach(function (cid) { wanted[cid] = true })
+        if (!(works || []).length && !Object.keys(wanted).length) return
         call("storage_module", "manifests", [], function (listed) {
             if (!listed || !listed.ok) return
             var found = Catalog.listedCids(listed.value)
-            var seen = {}
-            for (i = 0; i < found.length; i++) {
+            for (var i = 0; i < found.length; i++) {
                 var cid = Catalog.cleanText(found[i].cid, 200)
-                if (!cid || !wantSet[cid] || seen[cid]) continue
-                seen[cid] = true
+                if (!cid) continue
+                if (found[i].size > 0) storedSizes[cid] = Number(found[i].size)
+                if (!wanted[cid]) continue
+                wanted[cid] = false
                 call("storage_module", "setAdvertise", [cid, true], function () {})
             }
+            refetchDamagedCovers()
         })
     }
 
@@ -2194,7 +2194,8 @@ Item {
                 liveSizeOf(started.path, function (n) {
                     if (job !== started) return
                     if (n > jobDiskBytes) jobDiskBytes = n
-                    finishJob(n > 0, n > 0 ? "" : Catalog.OFFLINE_BOOK)
+                    if (n > 0 && n < jobWant) finishJob(false, "The download came in incomplete. Try again.")
+                    else finishJob(n > 0, n > 0 ? "" : Catalog.OFFLINE_BOOK)
                 })
                 return
             }
@@ -2263,8 +2264,10 @@ Item {
                 return
             }
             var sid = Catalog.cleanText(p.sessionId, 200)
-            if (sid && coverFetches[sid])
+            if (sid && coverFetches[sid]) {
+                if (p.total > 0) storedSizes[sid] = Number(p.total)
                 return
+            }
             jobProgress(p)
         } else if (event === "storageDownloadDone") {
             if (sharePullCid && p.sessionId === sharePullCid) {
@@ -3446,14 +3449,17 @@ Item {
         }, Math.max(200, Math.min(15000, lib.shareTimeoutMs)))
     }
 
+    // Tries at a small cover this session, by CID; 3 once it is made.
+    property var smallCoverTries: ({})
+
     function attachInlineCovers(list, done) {
         if (typeof done !== "function")
             done = function () {}
         var mine = []
         var i
+        // Made here even when a message brought one: that one may be damaged.
         for (i = 0; i < (list || []).length; i++) {
-            if (list[i] && (isMine(list[i]) || isKept(list[i]))
-                    && !Catalog.cleanInlineCover(list[i].coverPng))
+            if (list[i] && (isMine(list[i]) || isKept(list[i])) && !(smallCoverTries[list[i].cid] >= 3))
                 mine.push(list[i])
         }
         if (mine.length > 3)
@@ -3493,6 +3499,7 @@ Item {
         // The small cover is made once per CID and kept next to the books, so
         // later boots and announces reuse it instead of rendering again.
         var savedPath = smallCoverPath(work.cid)
+        smallCoverTries[work.cid] = (smallCoverTries[work.cid] || 0) + 1
         function acceptBytes(bytes, fromDisk) {
             bytes = String(bytes || "")
             if ((!Catalog.isPng(bytes) && !Catalog.isJpeg(bytes))
@@ -3506,20 +3513,13 @@ Item {
                 return
             }
             if (Catalog.isJpeg(bytes) && Catalog.inlineCoverLooksBlank(Catalog.b64encode(bytes))) {
-                // Made blank by an older version. Others would see a white card.
+                // Others would see a white card.
                 work.coverPng = ""
-                var tried = []
-                try { tried = JSON.parse(saved.blankSmall || "[]") } catch (e) { tried = [] }
-                if (fromDisk && tried.indexOf(work.cid) < 0) {
-                    tried.push(work.cid)
-                    saved.blankSmall = JSON.stringify(tried.slice(-200))
-                    renderFresh()
-                    return
-                }
                 then()
                 return
             }
             work.coverPng = Catalog.b64encode(bytes)
+            smallCoverTries[work.cid] = 3
             if (!fromDisk && savedPath && files && typeof files.writeAll === "function")
                 files.writeAll(savedPath, bytes, function () {})
             stampLog("Cover ready for " + bookPhrase(work) + ".")
@@ -3556,7 +3556,7 @@ Item {
             var dest = coverCid ? coverDestPath(coverCid) : ""
             if (dest && files && typeof files.fileSize === "function") {
                 var n = Number(files.fileSize(dest)) || 0
-                if (n >= 24 && n <= 2000000 && typeof files.readAll === "function") {
+                if (n >= 24 && n === storedSizes[coverCid] && n <= 2000000 && typeof files.readAll === "function") {
                     files.readAll(dest, 0, function () {}, function (bytes) {
                         takeRaster("", bytes)
                     })
@@ -3601,7 +3601,7 @@ Item {
         if (!key || !root || root.charAt(0) !== "/" || Catalog.isGlobalTmp(root)
                 || isForbiddenWritePath(root))
             return ""
-        return root + "/parallel-shelf-inline-" + key + ".img"
+        return root + "/parallel-shelf-small-" + key + ".img"
     }
 
     // ---- Fetching from Storage --------------------------------------------
@@ -5406,20 +5406,22 @@ Item {
                     next()
                     return
                 }
-                files.copyFile(path, dest, function (ok) {
-                    if (!ok) {
+                // Size first: a damaged copy would stay in Downloads and keep
+                // the good one from getting its name.
+                liveSizeOf(path, function (n) {
+                    if (work.size > 0 && n < work.size) {
                         next()
                         return
                     }
-                    var n = files.fileSize(dest)
-                    var want = work && work.size > 0 ? work.size : 0
-                    if (want > 0 && !(n >= want)) {
-                        next()
-                        return
-                    }
-                    if (!isMine(work))
-                        keepWork(work, path, "")
-                    finishOk()
+                    files.copyFile(path, dest, function (ok) {
+                        if (!ok) {
+                            next()
+                            return
+                        }
+                        if (!isMine(work))
+                            keepWork(work, path, "")
+                        finishOk()
+                    })
                 })
             }
             function writeViaCache(bytes) {
@@ -6197,7 +6199,7 @@ Item {
                     fetchProgress = Math.max(fetchProgress, pct)
             }
             if (jobProgressBytes > jobSeen) jobSeen = jobProgressBytes
-            if (p.total > jobWant) jobWant = p.total
+            if (p.total > 0) jobWant = Number(p.total)
         }
         noteJobProgress()
         if (!job) return
@@ -7697,6 +7699,22 @@ Item {
         finish("")
     }
 
+    // Real sizes by CID, as Storage gives them. A cover file of another size
+    // is still being written, or lost pieces on the way.
+    property var storedSizes: ({})
+
+    function coverWhole(coverCid, n) {
+        return n >= 24 && (!storedSizes[coverCid] || n === storedSizes[coverCid])
+    }
+
+    function refetchDamagedCovers() {
+        for (var i = 0; i < (works || []).length; i++) {
+            var cover = Catalog.cleanText(works[i] && works[i].cover, 200)
+            var n = cover && storedSizes[cover] && files ? files.fileSize(coverDestPath(cover)) : 0
+            if (n >= 24 && !coverWhole(cover, n)) fetchCatalogCover(cover, function () {})
+        }
+    }
+
     function fetchCatalogCover(coverCid, done) {
         if (typeof done !== "function") return
         coverCid = Catalog.cleanText(coverCid, 200)
@@ -7718,7 +7736,7 @@ Item {
         // the shelf preload ask again often; only the retry schedule
         // (15 s, 45 s, then every 2 min) downloads it again.
         var dueAt = coverRetryDue ? Number(coverRetryDue[coverCid] || 0) : 0
-        if (dueAt > Date.now() && !(files.fileSize(dest) >= 24)) {
+        if (dueAt > Date.now() && !coverWhole(coverCid, files.fileSize(dest))) {
             done("")
             return
         }
@@ -7754,7 +7772,7 @@ Item {
         }
 
         function ready(n, fresh) {
-            if (n >= 24) {
+            if (coverWhole(coverCid, n)) {
                 settle(dest, !!fresh)
                 return true
             }
@@ -7766,24 +7784,26 @@ Item {
             scheduleCoverRetry(coverCid)
         }
 
-        function pollUntil(t0) {
+        // Storage writes the file piece by piece. Without its size, the file
+        // is done when it stops growing.
+        function pollUntil(t0, before) {
             if (coverSettled)
                 return
-            if (!files || typeof files.probe !== "function") {
-                failCover()
-                return
-            }
-            files.probe(dest, function (n) {
-                if (ready(n, true)) {
-                    clearCoverRetry(coverCid)
+            files.coreFileSize(dest, function (r) {
+                var n = Number(r && r.ok ? r.value : -1)
+                if ((storedSizes[coverCid] || n === before) && coverWhole(coverCid, n)) {
+                    files.remember(dest, n)
+                    ready(n, true)
                     return
                 }
+                if (n > before)
+                    t0 = Date.now()
                 if (Date.now() - t0 >= lib.coverTimeoutMs) {
                     failCover()
                     return
                 }
-                afterMs(400, function () { pollUntil(t0) })
-            })
+                afterMs(400, function () { pollUntil(t0, n) })
+            }, 4000)
         }
 
         function startDownload() {
@@ -7807,26 +7827,12 @@ Item {
             }
             function go() {
                 stampLog("Fetching a cover for " + bookPhraseForCid(coverCid) + ".")
-                var t0 = Date.now()
                 call("storage_module", "downloadToUrl",
                      [coverCid, dest, false, Catalog.BLOCK, false, true], function (accepted) {
-                    if (coverSettled)
-                        return
-                    if (accepted && accepted.ok) {
-                        pollUntil(t0)
-                        return
-                    }
-                    if (files && typeof files.probe === "function") {
-                        files.probe(dest, function (n) {
-                            if (ready(n)) {
-                                clearCoverRetry(coverCid)
-                                return
-                            }
-                            failCover()
-                        })
-                        return
-                    }
-                    failCover()
+                    if (accepted && (accepted.ok || Catalog.alreadyInitialized(accepted.error)))
+                        pollUntil(Date.now(), -1)
+                    else if (!coverSettled)
+                        failCover()
                 }, Math.max(200, lib.coverTimeoutMs + 2000))
             }
             if (typeof files.ensureDir === "function") {
@@ -7843,11 +7849,7 @@ Item {
         function checkDisk(t0) {
             if (coverSettled)
                 return
-            if (files.fileSize(dest) >= 24) {
-                ready(files.fileSize(dest))
-                clearCoverRetry(coverCid)
-                return
-            }
+            if (ready(files.fileSize(dest))) return
             if (typeof files.coreFileSize !== "function") {
                 if (typeof files.probe === "function") {
                     files.probe(dest, function (n) {
@@ -7863,10 +7865,9 @@ Item {
                 if (coverSettled)
                     return
                 var n = Number(r && r.ok ? r.value : -1)
-                if (n >= 24) {
+                if (coverWhole(coverCid, n)) {
                     if (typeof files.remember === "function") files.remember(dest, n)
                     ready(n)
-                    clearCoverRetry(coverCid)
                     return
                 }
                 var err = String((r && r.error) || "")
@@ -7875,7 +7876,7 @@ Item {
                     afterMs(700, function () { checkDisk(t0) })
                     return
                 }
-                log("cover not on disk (" + (notFound ? "not found" : ("gave up: " + (err || "no answer")))
+                log("cover not on disk (" + (n >= 24 ? "incomplete" : notFound ? "not found" : ("gave up: " + (err || "no answer")))
                     + "): " + dest)
                 startDownload()
             }, 4000)

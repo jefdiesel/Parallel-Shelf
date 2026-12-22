@@ -772,6 +772,150 @@ Item {
                 compare(heard[covers[i]], total / covers.length, "times cover " + i + " was announced")
         }
 
+        // The core's own folder. The test HOME is refused as a data folder.
+        function coreFolder(lib) {
+            var hold = ""
+            lib.files.caller("parallel_shelf_core", "holdFile", ["zDvCoreFolder"], function (r) {
+                hold = (r && r.ok) ? String(r.value || "") : "-"
+            }, 5000)
+            tryVerify(function () { return hold !== "" }, 5000, "the core names its folder")
+            return Catalog.folderOf(hold)
+        }
+
+        // Storage once wrote a cover without its two middle blocks, and the
+        // view took any file of 24 bytes or more: half a scrambled picture,
+        // for good. Only a file of the size Storage gives is a cover.
+        function test_a_cover_is_used_only_when_it_is_whole() {
+            var ana = install()
+            running(ana)
+            var lib = ana.shelf.library
+            lib.files.coreDataDir = coreFolder(lib)
+            lib.coverRetryBackoffMs = [100]
+            lib.coverTimeoutMs = 1500
+            var picture = "\x89PNG\r\n\x1a\n" + Array(3000).join("cover")
+            function add(cid) {
+                var files = Object.assign({}, network.files)
+                files[cid] = picture
+                network.files = files
+            }
+            function fetch(cid) {
+                var got = { path: null, bytes: null }
+                lib.fetchCatalogCover(cid, function (path) {
+                    got.path = path
+                    if (path) lib.files.readAll(path, 0, function () {}, function (b) { got.bytes = b })
+                })
+                return got
+            }
+            function downloads(cid) {
+                return ana.basecamp.calls.filter(function (c) {
+                    return c.method === "downloadToUrl" && c.args[0] === cid
+                }).length
+            }
+
+            // Pieces lost on the way: not a cover, and fetched again.
+            var lossy = "zDvWholeCoverLossy" + Date.now()
+            add(lossy)
+            ana.basecamp.downloadsLosingPieces = 1
+            var first = fetch(lossy)
+            tryVerify(function () { return first.path !== null }, 8000, "the damaged download is answered")
+            compare(first.path, "", "a damaged file is not a cover")
+            tryVerify(function () { return downloads(lossy) === 2 }, 8000, "it is fetched again")
+            var again = null
+            tryVerify(function () {
+                if (!again || again.path === "") again = fetch(lossy)
+                return again.bytes === picture
+            }, 8000, "the second download is whole")
+
+            // Still being written: waited for, never read half.
+            var slow = "zDvWholeCoverSlow" + Date.now()
+            add(slow)
+            ana.basecamp.downloadInParts = true
+            var later = fetch(slow)
+            tryVerify(function () { return later.bytes !== null }, 8000, "the slow download arrives")
+            compare(later.bytes.length, picture.length, "it was read whole")
+            compare(downloads(slow), 1)
+            ana.basecamp.downloadInParts = false
+
+            // Damaged on disk by an older version: fetched again once Storage
+            // tells the size.
+            var old = "zDvWholeCoverOld" + Date.now()
+            add(old)
+            var written = false
+            lib.files.writeAll(lib.coverDestPath(old), picture.slice(0, 5000), function () { written = true })
+            tryVerify(function () { return written }, 5000, "the damaged file is there")
+            lib.storedSizes = ({})
+            compare(fetch(old).path, lib.coverDestPath(old), "nobody knows better yet")
+            lib.works = lib.works.concat([{ id: "old-cover", title: "Old cover", author: "", kind: "book",
+                                            filename: "old.pdf", cid: "zDvOldCoverBook", cover: old, size: 9, addedAt: 1 }])
+            lib.readvertiseLocalCids()
+            tryVerify(function () { return lib.files.fileSize(lib.coverDestPath(old)) === picture.length }, 8000,
+                      "the damaged cover is replaced")
+            compare(fetch(old).path, lib.coverDestPath(old))
+        }
+
+        // The same for a book: a download that lost pieces is not "saved".
+        function test_a_book_that_lost_pieces_is_not_saved() {
+            var ana = install()
+            running(ana)
+            var lib = ana.shelf.library
+            var body = "%PDF-1.4 " + Array(2000).join("page ")
+            var run = String(Date.now())
+            var work = { id: "lossy" + run, title: "Lossy", author: "", kind: "book", filename: "lossy.pdf",
+                         cid: "zDvLossyBook" + run, size: body.length, addedAt: 1 }
+            var files = Object.assign({}, network.files)
+            files[work.cid] = body
+            network.files = files
+            lib.works = lib.works.concat([work])
+            var saved = ""
+            var failed = ""
+            lib.saveReady.connect(function (w, path) { saved = path })
+            lib.saveFailed.connect(function (w, why) { failed = why })
+            ana.basecamp.downloadsLosingPieces = 1
+            lib.saveCopy(work)
+            tryVerify(function () { return saved || failed }, 15000, "the download is answered")
+            compare(saved, "", "a damaged book is not reported as saved")
+            verify(failed.indexOf("incomplete") >= 0, "says why: " + failed)
+            failed = ""
+            lib.saveCopy(work)
+            tryVerify(function () { return saved || failed }, 15000, "the next download is answered")
+            compare(failed, "", "the next download is whole")
+            compare(Bytes.readFile(saved).length, body.length, saved)
+
+            // Storage knows the size; the one a sharer announced may be wrong.
+            var boasted = Object.assign({}, work, { id: "boasted" + run, cid: "zDvBoastedBook" + run, size: body.length + 500 })
+            files = Object.assign({}, network.files)
+            files[boasted.cid] = body
+            network.files = files
+            saved = ""
+            lib.saveCopy(boasted)
+            tryVerify(function () { return saved || failed }, 15000, "the wrongly announced book is answered")
+            compare(failed, "", "a whole book is saved whatever size was announced")
+        }
+
+        // A message may bring a damaged small cover of your own book. The one
+        // made here replaces it, so it is not passed on.
+        function test_your_own_small_cover_replaces_one_from_a_message() {
+            var ana = install()
+            running(ana)
+            var lib = ana.shelf.library
+            var good = "\x89PNG\r\n\x1a\n" + Array(30).join("good")
+            var work = { cid: "zDvSmallCoverBook", title: "Small", author: "", filename: "small.pdf", mine: true,
+                         coverPng: Bytes.base64("\x89PNG\r\n\x1a\n" + Array(30).join("half")) }
+            lib.files.coreDataDir = coreFolder(lib)
+            var written = false
+            lib.files.writeAll(lib.smallCoverPath(work.cid), good, function () { written = true })
+            tryVerify(function () { return written }, 5000, "the small cover made here is on disk")
+            var done = false
+            lib.attachInlineCovers([work], function () { done = true })
+            tryVerify(function () { return done }, 13000)
+            compare(work.coverPng, Bytes.base64(good))
+            var before = ana.basecamp.calls.length
+            done = false
+            lib.attachInlineCovers([work], function () { done = true })
+            tryVerify(function () { return done }, 1000)
+            compare(ana.basecamp.calls.length, before, "made once, then left alone")
+        }
+
         // 0.3.14 counted every opened book's memory copy (memory:<cid>)
         // against an 8-key cap, so from the 9th book on the copy was refused,
         // silently; and nothing read those copies back. Copies are now never

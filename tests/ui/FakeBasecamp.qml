@@ -22,6 +22,8 @@ Item {
     property var lnsRecords: ({})                   // optional test map: name -> resolve object or null
     property var lezBlobs: ({})                     // optional test map: cid -> { path?, base64?, sha256?, contentType?, content_type?, filename, source?, error? }
     property bool silentConnectionStatus: false     // getConnectionStatus never calls back (a stuck Delivery)
+    property int downloadsLosingPieces: 0           // the next downloadToUrl calls leave out the middle of the file
+    property bool downloadInParts: false            // downloadToUrl writes the file in two parts, 600 ms apart
     property bool hangDownloadToUrl: false          // downloadToUrl returns ok but never sends progress/done
     property string lastDownloadToUrlDest: ""       // dest path of the most recent downloadToUrl call
     property bool holdChainCalls: false             // hold names.resolve / fetchLezToDir until flushChainCalls()
@@ -1103,6 +1105,13 @@ Item {
         return ok()
     }
 
+    Timer {
+        id: partSoon
+        property var rest: null
+        interval: 600
+        onTriggered: rest()
+    }
+
     function downloadToUrl(cid, path, events) {
         var bytes = network.files[cid]
         cancelled[cid] = false
@@ -1149,8 +1158,25 @@ Item {
             storageEvent("storageDownloadProgress",
                          { success: true, sessionId: cid, bytes: half, total: bytes.length })
         })
+        var third = Math.floor(bytes.length / 3)
+        var written = bytes
+        if (fake.downloadsLosingPieces > 0) {
+            fake.downloadsLosingPieces--
+            written = bytes.slice(0, third) + bytes.slice(2 * third)
+        }
+        if (fake.downloadInParts) {
+            events.push(function () {
+                TestFileBytes.writePiece(path, 0, bytes.slice(0, third))
+                partSoon.rest = function () {
+                    TestFileBytes.writePiece(path, third, bytes.slice(third))
+                    storageEvent("storageDownloadDone", { success: true, sessionId: cid })
+                }
+                partSoon.start()
+            })
+            return ok(cid)
+        }
         events.push(function () {
-            TestFileBytes.writePiece(path, 0, bytes)
+            TestFileBytes.writePiece(path, 0, written)
             if (cancelled[cid]) return
             storageEvent("storageDownloadProgress",
                          { success: true, sessionId: cid, bytes: bytes.length - half, total: bytes.length })

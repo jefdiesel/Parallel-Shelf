@@ -592,6 +592,71 @@ Item {
             compare(restarted.basecamp.advertised[cid], true)
         }
 
+        // The Parallel Shelf heard last session is saved, and the next start
+        // shows it before Delivery (books hidden since stay hidden). A book
+        // opened or downloaded before Storage is up says it is being fetched,
+        // and opens or saves once Storage is up.
+        function test_last_parallel_shelf_shows_at_start_and_says_fetching() {
+            var ana = install()
+            var ben = install()
+            running(ana)
+            running(ben)
+            share(ana, "Last Time Book", "Ana", file("last-time.txt", "from last time"))
+            share(ana, "Hidden Since", "Ana", file("hidden-since.txt", "hidden since"))
+            tryVerify(function () { return ben.shelf.shownOthers.length === 2 }, 12000, "Ben hears both")
+            // Files go in the core's own folder (the test HOME is refused).
+            var hold = ""
+            ben.shelf.library.files.caller("parallel_shelf_core", "holdFile", ["zDvLastShelfDir"], function (r) {
+                hold = (r && r.ok) ? String(r.value || "") : "-"
+            }, 5000)
+            tryVerify(function () { return hold !== "" }, 5000)
+            var coreDir = Catalog.folderOf(hold)
+            ben.shelf.library.files.coreDataDir = coreDir
+            tryVerify(function () { return ben.shelf.library.historyAnswered }, 10000, "the Store answered")
+            ben.shelf.library.saveLastParallelShelf()
+            tryVerify(function () { return ben.shelf.library.lastShelfWritten.indexOf("Last Time Book") >= 0 }, 8000,
+                      "Ben saved the Parallel Shelf he heard")
+            var hidden = ben.shelf.shownOthers.filter(function (w) { return w.title === "Hidden Since" })[0]
+
+            // Next start (on Ben's machine): no Delivery at all. Installs in one
+            // test share their settings, so forget Ana's own shelf first.
+            forget()
+            var later = install({ deliveryInstalled: false })
+            var lib = later.shelf.library
+            lib.files.coreDataDir = coreDir
+            lib.rememberWithdrawn(hidden.cid)
+            lib.lastShelfLoaded = false
+            lib.loadLastParallelShelf()
+            tryVerify(function () {
+                return later.shelf.shownOthers.some(function (w) { return w.title === "Last Time Book" })
+            }, 8000, "last session's Parallel Shelf shows without Delivery")
+            verify(lib.deliveryState !== "running", "Delivery is not running")
+            verify(!later.shelf.shownOthers.some(function (w) { return w.title === "Hidden Since" }),
+                   "a book hidden since stays hidden")
+
+            // Storage still starting: open and Download say so, then finish.
+            var book = later.shelf.shownOthers.filter(function (w) { return w.title === "Last Time Book" })[0]
+            lib.storageState = "starting"
+            later.shelf.open(book)
+            tryVerify(function () { return later.shelf.readingNote === lib.storageWaitNote() }, 3000,
+                      "opening says the book is being fetched (note: " + later.shelf.readingNote + ")")
+            later.shelf.download(book)
+            tryVerify(function () { return later.shelf.notice === lib.storageWaitNote() }, 3000,
+                      "Download says the book is being fetched")
+            lib.storageReady()
+            tryVerify(function () {
+                return later.shelf.readingPages.length > 0 && later.shelf.readingPages[0].indexOf("from last time") >= 0
+            }, 15000, "the book opens once Storage is up")
+            tryVerify(function () { return String(later.shelf.notice).indexOf("Saved to") === 0 }, 15000,
+                      "the download finishes once Storage is up (notice: " + later.shelf.notice + ")")
+            // The download kept a copy, saved in the settings the next test
+            // file starts from: remove it the way the app does, then forget.
+            var removed = null
+            lib.removeKept(book, function (ok) { removed = ok })
+            tryVerify(function () { return removed !== null }, 5000, "the kept copy is removed")
+            forget()
+        }
+
         // A cover that comes in on its retry is announced for its own cover
         // CID (catalogCoverReady), so the right cards look again. The retry
         // callback used to read the loop variable after the loop, and every

@@ -280,6 +280,17 @@ Item {
             var oneEmits = stats.coverEmits - e1
             var oneCalls = stats.coverHandlerCalls - c1
 
+            // The last Parallel Shelf: building the saved list (screen
+            // thread), its size, and reading it back as a restart does.
+            var s0 = Date.now()
+            lib.saveLastParallelShelf()
+            var lastSaveMs = Date.now() - s0
+            var others = lib.works.filter(function (w) { return w && !w.mine })
+            var lastDoc = Catalog.catalogDocument(others)
+            var p0 = Date.now()
+            var lastBack = Catalog.readCatalog(lastDoc)
+            var lastParseMs = Date.now() - p0
+
             gc()
             wait(300)
             var rss = TestFileBytes.processRssBytes()
@@ -295,6 +306,8 @@ Item {
                 + " signedAnnouncements=" + bodies.length + " (signing " + signMs + " ms, not counted)"
                 + " annVerifies=" + annVerifies + " annVerifyMs=" + annVerifyMs
                 + " annMaxVerifyMs=" + annMaxVerify + " annBusyMs=" + annMs + " annMaxScreenGapMs=" + annMaxGap
+                + " lastShelfSaveMs=" + lastSaveMs + " lastShelfKB=" + Math.round(lastDoc.length / 1024)
+                + " lastShelfBooks=" + (lastBack ? lastBack.length : 0) + " lastShelfReadMs=" + lastParseMs
                 + " idleRefreshMs=" + oneRefreshMs
                 + " idleRefreshCoverEmits=" + oneEmits + " idleRefreshHandlerCalls=" + oneCalls
                 + " liveCards=" + stats.liveCards

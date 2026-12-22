@@ -2323,6 +2323,9 @@ Item {
         onFetchStatusChanged: function (work, note) {
             if (root.isOpen(root.reading, work))
                 root.readingNote = note
+            // A Save waiting for Storage says so too.
+            if (root.saving && work && root.saving.id === work.id)
+                root.notice = note
         }
 
         onTextReady: function (work, text) {

@@ -53,7 +53,12 @@ Item {
     visible: false
 
     property var works: []
-    onWorksChanged: saveShelf.restart()
+    onWorksChanged: {
+        saveShelf.restart()
+        // Screen tests share one folder across test files: they save and
+        // load it themselves (saveLastParallelShelf / loadLastParallelShelf).
+        if (historyAnswered && !isSettingsTestOrg()) lastShelfSave.restart()
+    }
     property string storageState: "starting"   // starting, running or down
     property string deliveryState: "starting"  // starting, running or down
     property bool sharing: false
@@ -672,7 +677,10 @@ Item {
             afterIdentityReady()
         })
         var statePath = signStatePath()
-        if (!statePath) return
+        if (!statePath) {
+            loadLastParallelShelf()
+            return
+        }
         files.readAll(statePath, 0, function () {}, function (stateBytes) {
             var state = Catalog.readSignState(stateBytes)
             Catalog.cryptoRememberSigned(state.signed)
@@ -683,6 +691,7 @@ Item {
             if (state.pending && state.pending !== "[]")
                 pendingRetractsJson = state.pending
             flushPendingRetracts()
+            loadLastParallelShelf()
         })
     }
 
@@ -1080,6 +1089,7 @@ Item {
     Timer { id: bgRetry; interval: 20000; repeat: true; onTriggered: lib.runBgRetry() }
     Timer { id: republish; onTriggered: if (!lib.sharing && !lib.stoppingShare && lib.works.length > lib.largestCatalog) lib.publishCatalog() }
     Timer { id: saveShelf; interval: 500; onTriggered: lib.persistShelf() }
+    Timer { id: lastShelfSave; interval: 5000; onTriggered: lib.saveLastParallelShelf() }
     Timer { id: openWatch; interval: 1800; onTriggered: lib.openTimedOut() }
     Timer { id: chainFallbackWatch; interval: Math.max(50, lib.chainFallbackMs); repeat: false; onTriggered: lib.onChainFallbackTimeout() }
     Timer { id: incomingPoll; interval: Math.max(50, lib.incomingPollMs); repeat: true; running: (lib.viewVisible || lib.visible) && !lib.addFormOpen && lib.bridge !== null; onTriggered: lib.pollIncoming() }
@@ -3721,15 +3731,23 @@ Item {
         return worksIndex
     }
 
-    function applyCatalogList(listed, cid, deliveredAt) {
+    // fromLastTime: the list saved last session (loadLastParallelShelf).
+    function applyCatalogList(listed, cid, deliveredAt, fromLastTime) {
         if (!listed) return
         if (Catalog.cleanText(cid, 200) === Catalog.CLEAN_CATALOG_CID)
             return
+        var h
+        if (!fromLastTime) {
+            for (h = 0; h < listed.length; h++) {
+                var heardCid = listed[h] && Catalog.cleanText(listed[h].cid, 200)
+                if (heardCid) heardCids.set(heardCid, true)
+            }
+        }
         // Store history repeats the same catalogs again and again. First,
         // before any filter or merge over the whole shelf: a catalog whose
         // every book is already here and brings nothing new changes nothing.
         if (Catalog.catalogChangesNothing(indexOfWorks(), listed, Catalog.stampAddedAt(deliveredAt))) {
-            var heard = Catalog.filterWithdrawn(listed, saved.withdrawn)
+            var heard = fromLastTime ? [] : Catalog.filterWithdrawn(listed, saved.withdrawn)
             if (heard.length && heard.length >= largestCatalog) {
                 largestCatalog = heard.length
                 if (cid) saved.catalog = cid
@@ -3743,7 +3761,7 @@ Item {
         // launch CID or later Share catalogs are harder to become current.
         if (!listed.length)
             return
-        if (listed.length >= largestCatalog) {
+        if (!fromLastTime && listed.length >= largestCatalog) {
             largestCatalog = listed.length
             if (cid) saved.catalog = cid
         }
@@ -3783,7 +3801,7 @@ Item {
         log("catalog " + (cid || "") + " listed=" + listed.length
             + " shelf=" + works.length + " added=" + (works.length - before)
             + (names.length ? (" titles=" + names.join(", ")) : ""))
-        if (!firstNonEmptyLogged && listed.length) {
+        if (!fromLastTime && !firstNonEmptyLogged && listed.length) {
             firstNonEmptyLogged = true
             stampLog("Heard a list of books from others"
                 + (names.length ? (": " + names.slice(0, 8).join(", ")) : "")
@@ -3994,6 +4012,71 @@ Item {
             return ""
         return Catalog.fileNameOf(root) === "parallel-shelf"
             ? root : (root + "/parallel-shelf")
+    }
+
+    // ---- Last Parallel Shelf --------------------------------------------
+    // Books heard from others are kept in a file, so a restart shows Parallel
+    // Shelf at once instead of after Delivery starts and the Store answers
+    // (10-20 s). Only books heard this session are written (one the Store no
+    // longer has drops off at the next save), in the catalog format without
+    // thumbnails, newest kept when it outgrows CATALOG_BYTES_MAX, a few
+    // seconds after the shelf stops changing, and only when it changed.
+    property var heardCids: new Map()
+    property bool lastShelfLoaded: false
+    property string lastShelfWritten: ""
+
+    function lastShelfPath() {
+        var dir = destFolder()
+        if (!dir) return ""
+        var path = dir + "/parallel-shelf-last-others.json"
+        return isForbiddenWritePath(path) ? "" : path
+    }
+
+    function saveLastParallelShelf() {
+        var path = lastShelfPath()
+        if (!historyAnswered || !path || !files || typeof files.writeAll !== "function")
+            return
+        var view = ownershipView()
+        var list = []
+        var i
+        for (i = 0; i < works.length; i++) {
+            var w = works[i]
+            if (w && w.cid && heardCids.has(String(w.cid)) && !view.isMine(w) && !view.isKept(w))
+                list.push(w)
+        }
+        var text = Catalog.catalogDocument(list)
+        while (text.length > Catalog.CATALOG_BYTES_MAX && list.length > 1) {
+            list = list.slice(Math.ceil(list.length / 4))      // oldest first out
+            text = Catalog.catalogDocument(list)
+        }
+        if (text === lastShelfWritten)
+            return
+        files.writeAll(path, text, function (ok) {
+            if (ok) lastShelfWritten = text
+        })
+    }
+
+    // Once, after the saved retracts are read (a book withdrawn since never
+    // shows). The same merge as a catalog from the network, so when the Store
+    // answers, books already here cost nothing.
+    function loadLastParallelShelf() {
+        if (lastShelfLoaded) return
+        lastShelfLoaded = true
+        var path = lastShelfPath()
+        if (!path || !files || typeof files.readAll !== "function")
+            return
+        // readAll's second argument is the least size accepted; big pieces
+        // keep the core calls few.
+        files.readAll(path, 0, function () {}, function (bytes) {
+            if (!bytes || bytes.length > Catalog.CATALOG_BYTES_MAX)
+                return
+            var listed = Catalog.readCatalog(bytes)
+            if (!listed || !listed.length)
+                return
+            lastShelfWritten = String(bytes)
+            applyCatalogList(listed, "", 0, true)
+            log("last Parallel Shelf: " + listed.length + " books from the last session")
+        }, Catalog.BLOCK)
     }
 
     function destsFilePath() {
@@ -5634,15 +5717,19 @@ Item {
                     return
                 }
                 var cid = Catalog.cleanText(work.cid, 200)
+                // Joining a fetch that waits for Storage: say so here too.
+                var waiting = storageState !== "running" && !Catalog.validChainCid(work.chain)
                 var existing = findInFlightJob(cid)
                 if (existing) {
                     joinSaveJob(existing, work, dest)
+                    if (waiting) fetchStatusChanged(work, storageWaitNote())
                     return
                 }
                 var pending = activeDestFetches[cid]
                 if (pending) {
                     if (!pending.saveWaiters) pending.saveWaiters = []
                     pending.saveWaiters.push({ work: work, dest: dest })
+                    if (waiting) fetchStatusChanged(work, storageWaitNote())
                     return
                 }
                 if (storageState !== "running") {
@@ -5650,9 +5737,15 @@ Item {
                         fetchFromChain(work, "save", dest)
                         return
                     }
-                    fail(storageState === "starting"
-                         ? "Logos Storage is still starting. Try again in a moment."
-                         : "Logos Storage is not running, so this file cannot be downloaded.")
+                    if (storageState === "starting") {
+                        // Saved as soon as Storage is up; said meanwhile.
+                        fetchStatusChanged(work, storageWaitNote())
+                        waitForStorage(fromStorage, function () {
+                            fail("Logos Storage did not start, so this file cannot be downloaded yet.")
+                        })
+                        return
+                    }
+                    fail("Logos Storage is not running, so this file cannot be downloaded.")
                     return
                 }
                 destFor(work, function (stagePath) {
@@ -5848,6 +5941,13 @@ Item {
         }, 4000)
     }
 
+    // Said in the book view while a book waits for Storage to come up.
+    function storageWaitNote() {
+        return storageState === "starting"
+            ? "Fetching this book — waiting for Logos Storage to start…"
+            : "Fetching this book — waiting for Logos Storage…"
+    }
+
     function queueMusterFetch(work, dest, saveWaiters) {
         holdLoading = false
         openWatch.stop()
@@ -5876,6 +5976,9 @@ Item {
             chainFallbackWatch.interval = Math.max(50, lib.chainFallbackMs)
             chainFallbackWatch.restart()
         }
+        // It starts on its own once Storage is up (storageReady -> next).
+        if (storageState !== "running")
+            fetchStatusChanged(work, storageWaitNote())
         next()
     }
 

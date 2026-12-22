@@ -223,7 +223,7 @@ Item {
             // Second immediate flick inside cooldown must not skip another screen
             mouseWheel(wheelArea, wheelArea.width / 2, wheelArea.height / 2, 0, -120)
             compare(reader.textReader.screenIndex, 1, "wheel cooldown blocks double-turn")
-            wait(reader.wheelCooldownMs + 60)
+            tryCompare(reader, "wheelLocked", false)
             mouseWheel(wheelArea, wheelArea.width / 2, wheelArea.height / 2, 0, 120)
             compare(reader.textReader.screenIndex, 0, "wheel up turns back one screen")
 

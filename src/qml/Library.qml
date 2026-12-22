@@ -4118,18 +4118,39 @@ Item {
     property var epubPrefetchQueue: []
 
     function wantsEpubPrefetch(work) {
-        if (!work || !work.cid || String(work.cid).indexOf("zBigShelfTest") === 0) return false
-        var ext = Catalog.extensionOf(work.filename)
-        if ((ext !== "epub" && ext !== "pdf") || work.kind === "audiobook") return false
-        if (isMine(work) || hasDrawnCover(work.cid) || epubPrefetchTried[work.cid]) return false
-        if (destLooksReady(work)) return false
-        var n = Number(work.size) || 0
-        return n > 0 && n <= epubPrefetchMaxBytes
+        return epubPrefetchBlock(work) === ""
     }
+
+    // Why a book's cover is not fetched from its file ("" when it is).
+    function epubPrefetchBlock(work) {
+        if (!work || !work.cid || String(work.cid).indexOf("zBigShelfTest") === 0) return "no book"
+        var ext = Catalog.extensionOf(work.filename)
+        if (work.kind === "audiobook") return "audiobook"
+        if (ext !== "epub" && ext !== "pdf") return "file type ." + (ext || "none")
+        if (isMine(work)) return "your own book"
+        if (hasDrawnCover(work.cid)) return "cover already saved"
+        if (epubPrefetchTried[work.cid]) return "already tried"
+        if (destLooksReady(work)) return "file already here"
+        var n = Number(work.size) || 0
+        if (n <= 0) return "size unknown"
+        if (n > epubPrefetchMaxBytes) return "file too big (" + Math.round(n / 1048576) + " MB)"
+        return ""
+    }
+    property var epubPrefetchSkipLogged: ({})
 
     function prefetchEpubCover(work, done) {
         if (typeof done !== "function") done = function () {}
-        if (!wantsEpubPrefetch(work)) { done(false); return }
+        var block = epubPrefetchBlock(work)
+        if (block) {
+            var cidKey = work && work.cid ? String(work.cid) : ""
+            if (cidKey && block !== "already tried" && !epubPrefetchSkipLogged[cidKey]) {
+                epubPrefetchSkipLogged[cidKey] = true
+                console.log("parallel-shelf: no cover from file for \""
+                            + Catalog.cleanText(work.title || work.filename, 60) + "\": " + block)
+            }
+            done(false)
+            return
+        }
         var tried = {}
         for (var k in epubPrefetchTried) tried[k] = true
         tried[work.cid] = true

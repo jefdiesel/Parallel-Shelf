@@ -846,7 +846,14 @@ Item {
                             id: coverArt
                             objectName: "cardCoverImage"
                             anchors.fill: parent
-                            fillMode: Image.PreserveAspectCrop
+                            // Fill the face when the picture's shape is close to it;
+                            // a much wider or taller picture is shown whole on the
+                            // cloth instead of losing its title or edges to the crop.
+                            readonly property real faceRatio: (width > 0 && height > 0) ? width / height : 0.7
+                            readonly property real picRatio: (implicitWidth > 0 && implicitHeight > 0)
+                                                             ? implicitWidth / implicitHeight : faceRatio
+                            readonly property bool showWhole: Math.abs(picRatio / faceRatio - 1) > 0.08
+                            fillMode: showWhole ? Image.PreserveAspectFit : Image.PreserveAspectCrop
                             sourceSize: bay.coverDecodeSize
                             // Synchronous on purpose: the preload already put
                             // this pixmap in the cache, so the card is Ready in
@@ -937,6 +944,11 @@ Item {
                                         if (was && was !== warmed
                                                 && typeof bay.app.releaseSandboxImageUrl === "function")
                                             bay.app.releaseSandboxImageUrl(was)
+                                        // A preloaded small thumbnail: ask for a sharp cover too.
+                                        if (card.modelData && !Catalog.cleanText(card.modelData.cover, 200)
+                                                && Catalog.cleanInlineCover(card.modelData.coverPng)
+                                                && bay.app && typeof bay.app.fetchCoverSource === "function")
+                                            bay.app.fetchCoverSource(card.modelData)
                                         return
                                     }
                                     var ext = card.modelData ? Catalog.extensionOf(card.modelData.filename) : ""
@@ -974,6 +986,11 @@ Item {
                                             if (prev && prev !== gotUrl && bay.app
                                                     && typeof bay.app.releaseSandboxImageUrl === "function")
                                                 bay.app.releaseSandboxImageUrl(prev)
+                                            // Only the sharer's small thumbnail: show it now, and
+                                            // draw a sharp cover from the book file when one can be
+                                            // had (same quiet one-at-a-time fetch as cover-less books).
+                                            if (res && res.small)
+                                                askForSource()
                                             return
                                         }
                                         if (coverArt.holdReadyCover())

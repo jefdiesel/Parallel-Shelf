@@ -561,7 +561,7 @@ Item {
             var inlineKey = Catalog.inlineCoverKey(inlinePng)
             var inlineHit = SandboxImg.lookupCachedSandboxImage(reg, inlineKey)
             if (inlineHit)
-                return { ok: true, source: inlineHit, code: "ok", reason: "" }
+                return { ok: true, source: inlineHit, code: "ok", reason: "", small: true }
             var dataUrl = Catalog.inlineCoverDataUrl(inlinePng)
             var inlineRes = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) {
                 return images.sourceFor(u)
@@ -571,7 +571,7 @@ Item {
                 + " -> " + (inlineRes.ok ? "ok" : ("failed " + (inlineRes.reason || inlineRes.code || ""))))
             if (inlineRes.ok && inlineRes.source) {
                 SandboxImg.registerSandboxImage(reg, inlineKey, inlineRes.source)
-                return { ok: true, source: inlineRes.source, code: "ok", reason: "" }
+                return { ok: true, source: inlineRes.source, code: "ok", reason: "", small: true }
             }
             return null
         }

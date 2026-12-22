@@ -1634,6 +1634,7 @@ Rectangle {
                         return "Page " + panel.textPageNumber() + " of " + panel.bookPageTotal
                     if (panel.showingEpub && panel.textChapters.length > 1)
                         return "Chapter " + (panel.textChapter + 1) + " · page " + (textReader.screenIndex + 1) + " of " + textReader.screenCount
+                            + (panel.chapterPageCounts.length ? " · counting pages…" : "")
                     return "Page " + (textReader.screenIndex + 1) + " of " + textReader.screenCount
                 }
                 return "Page " + (panel.page + 1) + " of " + panel.pages.length

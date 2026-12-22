@@ -1799,6 +1799,49 @@ inline QJsonObject parallelShelfEpubChapterJson(const ParallelShelfEpubBook &boo
     return obj;
 }
 
+// Several chapters from one parse of the book, for numbering pages across
+// it: from `first`, at most `maxCount` chapters and about `maxChars` of text
+// (at least one chapter). `next` is the first chapter not returned, or -1.
+inline QJsonObject parallelShelfEpubChaptersJson(const ParallelShelfEpubBook &book, int first,
+                                                 int maxCount, qint64 maxChars,
+                                                 QString *errorOut = nullptr)
+{
+    const int total = int(book.chapters.size());
+    if (first < 0 || first >= total) {
+        if (errorOut) *errorOut = QStringLiteral("Chapter index out of range.");
+        return QJsonObject();
+    }
+    maxCount = qBound(1, maxCount, 200);
+    maxChars = qBound<qint64>(4096, maxChars, qint64(4) * 1024 * 1024);
+    QJsonArray chapters;
+    qint64 chars = 0;
+    int i = first;
+    for (; i < total && chapters.size() < maxCount; ++i) {
+        qint64 size = 0;
+        for (const ParallelShelfEpubBlock &b : book.chapters.at(i).blocks)
+            size += b.text.size();
+        if (!chapters.isEmpty() && chars + size > maxChars)
+            break;
+        chars += size;
+        chapters.append(parallelShelfEpubChapterJson(book, i));
+    }
+    QJsonObject obj;
+    obj.insert(QStringLiteral("first"), first);
+    obj.insert(QStringLiteral("total"), total);
+    obj.insert(QStringLiteral("next"), i < total ? i : -1);
+    obj.insert(QStringLiteral("chapters"), chapters);
+    return obj;
+}
+
+inline QJsonObject parallelShelfEpubChapters(const QString &rawCid, int first, int maxCount,
+                                             qint64 maxChars, QString *errorOut = nullptr)
+{
+    ParallelShelfEpubBook book;
+    if (!parallelShelfLoadEpubForCid(rawCid, &book, errorOut))
+        return QJsonObject();
+    return parallelShelfEpubChaptersJson(book, first, maxCount, maxChars, errorOut);
+}
+
 inline QJsonObject parallelShelfEpubInfo(const QString &rawCid, QString *errorOut = nullptr)
 {
     ParallelShelfEpubBook book;

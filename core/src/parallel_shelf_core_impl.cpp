@@ -385,6 +385,17 @@ std::string ParallelShelfCoreImpl::epubChapter(const std::string& cid, int64_t i
     return reply(true, QJsonValue(ch), QString());
 }
 
+std::string ParallelShelfCoreImpl::epubChapters(const std::string& cid, int64_t first, int64_t maxCount)
+{
+    QString err;
+    // About 1.5 MB of text per answer keeps one reply small for the bridge.
+    const QJsonObject group = parallelShelfEpubChapters(QString::fromStdString(cid), int(first),
+                                                        int(maxCount), qint64(1536) * 1024, &err);
+    if (group.isEmpty())
+        return reply(false, QJsonValue(), err.isEmpty() ? QStringLiteral("Could not read chapters.") : err);
+    return reply(true, QJsonValue(group), QString());
+}
+
 std::string ParallelShelfCoreImpl::pdfText(const std::string& cid)
 {
     QString err;

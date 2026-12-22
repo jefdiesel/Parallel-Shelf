@@ -999,6 +999,37 @@ static void testRealPrideAndPrejudice(const QString &epubPath)
         check(parallelShelfEpubChapter(cid, -1, &oobErr).isEmpty(), "negative chapter index rejected");
         check(parallelShelfEpubChapter(cid, int(chapters.size()) + 5, &oobErr).isEmpty(),
               "out-of-range chapter index rejected");
+
+        // Grouped chapters (page numbering across the book): one parse per
+        // group, the same chapters as one-by-one, every chapter exactly once.
+        int calls = 0, seen = 0, at = 0;
+        bool sameAsSingle = true;
+        while (at >= 0 && calls < 200) {
+            const QJsonObject group = parallelShelfEpubChapters(cid, at, 40, qint64(1536) * 1024, &err);
+            ++calls;
+            const QJsonArray got = group.value(QStringLiteral("chapters")).toArray();
+            if (got.isEmpty()) { sameAsSingle = false; break; }
+            for (const QJsonValue &v : got) {
+                const QJsonObject o = v.toObject();
+                if (o.value(QStringLiteral("index")).toInt() != seen) sameAsSingle = false;
+                ++seen;
+            }
+            const int pick = at + got.size() / 2;
+            const QJsonObject single = parallelShelfEpubChapter(cid, pick, &err);
+            if (single.value(QStringLiteral("blocks")).toArray()
+                    != got.at(pick - at).toObject().value(QStringLiteral("blocks")).toArray())
+                sameAsSingle = false;
+            at = group.value(QStringLiteral("next")).toInt(-1);
+        }
+        check(seen == int(chapters.size()), "grouped calls return every chapter once");
+        check(sameAsSingle, "grouped chapters match single-chapter reads");
+        check(calls <= 4, "a novel takes a few grouped calls, not one per chapter");
+        check(parallelShelfEpubChapters(cid, int(chapters.size()), 10, 100000, &oobErr).isEmpty(),
+              "grouped read past the end rejected");
+        const QJsonObject tiny = parallelShelfEpubChapters(cid, 0, 10, 1, &err);
+        check(tiny.value(QStringLiteral("chapters")).toArray().size() >= 1,
+              "a group always holds at least one chapter");
+        std::printf("REAL_EPUB grouped chapters=%d calls=%d\n", seen, calls);
     }
 
     QFile::remove(hold);

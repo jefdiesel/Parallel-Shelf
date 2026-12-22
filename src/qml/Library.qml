@@ -246,7 +246,7 @@ Item {
     property var coreQueueSlow: []
     property int coreQueuePeak: 0
     readonly property var coreSlowMethods: ({ renderPageDataUrl: true, epubInfo: true,
-        countPdfPages: true, pageCount: true })
+        countPdfPages: true, pageCount: true, epubChapters: true })
 
     function pumpCoreQueue() {
         while (coreInFlight < coreMaxInFlight

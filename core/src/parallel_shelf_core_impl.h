@@ -37,6 +37,7 @@ public:
     std::string pdfPageCount(const std::string& cid, const std::string& path);
     std::string epubInfo(const std::string& cid);
     std::string epubChapter(const std::string& cid, int64_t index);
+    std::string epubChapters(const std::string& cid, int64_t first, int64_t maxCount);
     std::string pdfText(const std::string& cid);
     std::string fileMeta(const std::string& path);
     std::string forgetHold(const std::string& cid);

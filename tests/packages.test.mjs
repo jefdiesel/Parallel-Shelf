@@ -67,6 +67,7 @@ test("the view still calls logos.callModuleAsync on parallel_shelf_core", () => 
   assert.match(coreCpp, /keepHold\(const std::string& key/)
   assert.match(coreCpp, /discardPending\(const std::string& key\)/)
   assert.match(coreCpp, /newSeed\(\)/)
+  assert.match(coreCpp, /epubChapters\(const std::string& cid, int64_t first, int64_t maxCount\)/)
   assert.match(coreCpp, /stageShare\(const std::string& path\)/)
   assert.match(coreCpp, /rememberSource\(const std::string& cid/)
   assert.match(coreCpp, /readSource\(const std::string& cid\)/)

@@ -62,7 +62,9 @@ Item {
     // reader size changes.
     property var epubPageCounts: []
     property int epubCountGen: 0
-    property bool epubCountBusy: false
+    property bool epubCountAsking: false
+    property bool epubCountFailed: false
+    property double epubCountStarted: 0
     property var readingChapterCache: ({})
     property int epubLoadGen: 0
     property bool readingTextMode: false
@@ -1596,57 +1598,103 @@ Item {
 
     function restartEpubPageCount() {
         root.epubCountGen++
-        root.epubCountBusy = false
+        root.epubCountAsking = false
+        root.epubCountFailed = false
+        root.epubCountStarted = Date.now()
         var n = (root.readingEpub && root.readingEpubInfo && root.readingEpubInfo.chapters)
             ? root.readingEpubInfo.chapters.length : 0
         var counts = []
         for (var i = 0; i < n; i++) counts.push(-1)
         root.epubPageCounts = counts
-        if (n) epubCountTick.restart()
-        else epubCountTick.stop()
+        if (n) {
+            console.log("parallel-shelf: counting book pages: " + n + " chapters at " + reader.textLayoutKey)
+            epubCountTick.restart()
+        } else {
+            epubCountTick.stop()
+        }
     }
 
+    // One chapter is counted per tick (layout runs on this thread). Chapters
+    // not read yet come from the core in groups (epubChapters: one parse of
+    // the book per group), one request at a time, and only while the core has
+    // nothing else waiting, so covers, opening and sharing never queue behind.
     function countNextEpubChapter() {
         var work = root.reading
-        if (!work || !root.readingEpub || !root.readingEpubInfo || root.epubCountBusy) return
+        if (!work || !root.readingEpub || !root.readingEpubInfo) return
         var counts = root.epubPageCounts || []
-        var i = 0
-        while (i < counts.length && counts[i] >= 0) i++
-        if (i >= counts.length) return
-        var blocks = root.readingChapterCache[i]
-        if (blocks && blocks.length) {
-            var n = reader.countTextScreens(blocks)
-            if (n < 0) {           // the reader has no size yet
-                epubCountTick.restart()
+        var i
+        var missing = -1
+        for (i = 0; i < counts.length; i++) {
+            if (counts[i] >= 0) continue
+            var blocks = root.readingChapterCache[i]
+            if (blocks && blocks.length) {
+                var n = reader.countTextScreens(blocks)
+                if (n < 0) {           // the reader has no size yet
+                    epubCountTick.restart()
+                    return
+                }
+                var next = counts.slice()
+                next[i] = n
+                root.epubPageCounts = next
+                if (next.indexOf(-1) < 0) {
+                    var total = 0
+                    for (var t = 0; t < next.length; t++) total += next[t]
+                    console.log("parallel-shelf: counted book pages: " + total + " in " + next.length
+                                + " chapters, " + (Date.now() - root.epubCountStarted) + " ms")
+                } else {
+                    epubCountTick.restart()
+                }
                 return
             }
-            var next = counts.slice()
-            next[i] = n
-            root.epubPageCounts = next
-            epubCountTick.restart()
+            if (missing < 0) missing = i
+        }
+        if (missing < 0 || root.epubCountAsking || root.epubCountFailed) return
+        var coreBusy = library.coreInFlight > 0
+            || library.coreQueueFast.length > 0 || library.coreQueueSlow.length > 0
+        if (coreBusy) {
+            epubCountIdle.restart()
             return
         }
+        askEpubChaptersForCount(work, missing)
+    }
+
+    function askEpubChaptersForCount(work, first) {
         var gen = root.epubCountGen
-        root.epubCountBusy = true
-        disk.epubChapter(work.cid, i, function (ch, err) {
+        root.epubCountAsking = true
+        disk.epubChapters(work.cid, first, 200, function (group, err) {
             if (gen !== root.epubCountGen || !root.isOpen(root.reading, work))
                 return
-            root.epubCountBusy = false
-            var got = ch && ch.blocks ? ch.blocks : []
-            if (got.length) {
-                var cache = root.readingChapterCache || ({})
-                cache[i] = got
-                root.readingChapterCache = cache
-            } else {
-                // A chapter with no text (a picture-only page) has no pages.
-                var zero = (root.epubPageCounts || []).slice()
-                zero[i] = 0
-                root.epubPageCounts = zero
+            root.epubCountAsking = false
+            var list = group && group.chapters ? group.chapters : []
+            if (!list.length) {
+                // An older core, or a book it cannot read: keep the
+                // per-chapter page label instead.
+                root.epubCountFailed = true
+                console.log("parallel-shelf: counting pages stopped: " + (err || "no chapters"))
+                return
             }
+            var cache = root.readingChapterCache || ({})
+            var zero = (root.epubPageCounts || []).slice()
+            var zeroed = false
+            for (var k = 0; k < list.length; k++) {
+                var ch = list[k]
+                var idx = Math.floor(Number(ch && ch.index))
+                if (!(idx >= 0)) continue
+                var blocks = ch.blocks || []
+                if (blocks.length) {
+                    if (!cache[idx]) cache[idx] = blocks
+                } else if (idx < zero.length) {
+                    zero[idx] = 0    // a picture-only chapter has no text pages
+                    zeroed = true
+                }
+            }
+            root.readingChapterCache = cache
+            if (zeroed) root.epubPageCounts = zero
             epubCountTick.restart()
         })
     }
 
+    Timer { id: epubCountIdle; interval: 700; repeat: false; onTriggered: root.countNextEpubChapter() }
     Timer { id: epubCountTick; interval: 40; repeat: false; onTriggered: root.countNextEpubChapter() }
     Timer { id: epubRecountSoon; interval: 400; repeat: false; onTriggered: root.restartEpubPageCount() }
 

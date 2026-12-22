@@ -965,7 +965,10 @@ Item {
     Timer { id: deliveryProbe; interval: 1500; repeat: true; onTriggered: lib.probeDelivery() }
     Timer { id: historyFallback; interval: lib.historyFallbackMs; repeat: false; onTriggered: lib.onReconnectTimer() }
     Timer { id: reconnectTimer; interval: 5000; repeat: false; onTriggered: lib.onReconnectTimer() }
-    Timer { id: connectionPoll; interval: 2000; repeat: true; onTriggered: lib.pollConnection() }
+    // Every 2 s until Connected, then every 10 s; never a second question
+    // while Delivery has not answered the last one.
+    Timer { id: connectionPoll; interval: lib.deliveryConnected ? 10000 : 2000; repeat: true; onTriggered: lib.pollConnection() }
+    property bool connectionPollBusy: false
     Timer { id: connectedGiveUp; interval: 120000; repeat: false; onTriggered: lib.onConnectedGiveUp() }
     Timer { id: persistSyncLogTimer; interval: 800; repeat: false; onTriggered: lib.flushSyncLog() }
     Timer { id: delayTick; interval: 100; repeat: true; onTriggered: lib.flushDelayQ() }
@@ -2685,7 +2688,11 @@ Item {
     }
 
     function pollConnection() {
+        if (connectionPollBusy)
+            return
+        connectionPollBusy = true
         call("delivery_module", "getConnectionStatus", [], function (r) {
+            connectionPollBusy = false
             if (!r)
                 return
             if (r.ok)
@@ -7736,6 +7743,14 @@ Item {
         var existing = coverFetches[coverCid]
         if (existing && existing.waiters) {
             existing.waiters.push(done)
+            return
+        }
+        // Failed lately and waiting out its retry: answer at once. Cards and
+        // the shelf preload ask again often; only the retry schedule
+        // (15 s, 45 s, then every 2 min) downloads it again.
+        var dueAt = coverRetryDue ? Number(coverRetryDue[coverCid] || 0) : 0
+        if (dueAt > Date.now() && !(files.fileSize(dest) >= 24)) {
+            done("")
             return
         }
         var rec = { waiters: [done] }

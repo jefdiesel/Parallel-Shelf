@@ -409,12 +409,30 @@ Item {
         }
     }
 
+    // A cover the book file could not give (file not here, no picture in
+    // it) is not asked for again for a while: each try is core work.
+    property var shelfCoverMissUntil: ({})
+    readonly property int shelfCoverMissMs: 300000
+
+    // The file arrived: its cover can be read now.
+    function forgetShelfCoverMiss(cid) {
+        cid = Catalog.cleanText(cid, 200)
+        if (!cid) return
+        delete root.shelfCoverMissUntil["pdf:" + cid]
+        delete root.shelfCoverMissUntil["epub:" + cid]
+    }
+
     function requestShelfCover(work, kind, onDone) {
         var cid = Catalog.cleanText(work && work.cid, 200)
         var api = root.sandboxImagesApi()
         if (!cid || !api || (kind !== "pdf" && kind !== "epub")) {
             if (typeof onDone === "function")
                 onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+            return
+        }
+        if (Number(root.shelfCoverMissUntil[kind + ":" + cid] || 0) > Date.now()) {
+            if (typeof onDone === "function")
+                onDone({ ok: false, source: "", code: "not_found", reason: "cover not in the file (tried lately)" })
             return
         }
         var reg = root.ensureSandboxRegistry()
@@ -500,6 +518,8 @@ Item {
             settled = true
             root.coverJobsActive = Math.max(0, root.coverJobsActive - 1)
             if (job.kind === "pdf") root.pdfJobsActive = Math.max(0, root.pdfJobsActive - 1)
+            if (res && res.code === "not_found")
+                root.shelfCoverMissUntil[job.kind + ":" + job.cid] = Date.now() + root.shelfCoverMissMs
             var i
             for (i = 0; i < job.waiters.length; i++) {
                 try {
@@ -2024,6 +2044,8 @@ Item {
         onWorksChanged: root.refresh()
         onCoverFileRevChanged: root.refresh()
 
+        onCoverSourceFetched: function (cid) { root.forgetShelfCoverMiss(cid) }
+
         onCatalogCoverReady: function (coverCid) {
             coverCid = Catalog.cleanText(coverCid, 200)
             if (!coverCid)
@@ -2180,6 +2202,7 @@ Item {
         }
 
         onEpubReady: function (work, path) {
+            root.forgetShelfCoverMiss(work && work.cid)
             if (!root.isOpen(root.reading, work)) return
             root.readingPath = path || ""
             root.readingEpub = true
@@ -2187,6 +2210,7 @@ Item {
         }
 
         onFileReady: function (work, path) {
+            root.forgetShelfCoverMiss(work && work.cid)
             if (root.isOpen(root.listening, work)) {
                 root.listeningPath = path
                 if (root.player) {
@@ -2228,6 +2252,7 @@ Item {
         }
 
         onWorkAvailable: function (work) {
+            root.forgetShelfCoverMiss(work && work.cid)
             if (!work) return
             var shownWork = library.displayWork(work) || work
             if (root.isOpen(root.reading, work) && !(reader && reader.hasActiveContent)) {
@@ -2242,6 +2267,7 @@ Item {
         }
 
         onSaveReady: function (work, path) {
+            root.forgetShelfCoverMiss(work && work.cid)
             root.saving = null
             var name = Catalog.fileNameOf(path) || Catalog.saveName(work)
             var msg = "Saved to Downloads/Parallel Shelf/" + name

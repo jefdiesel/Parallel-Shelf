@@ -1188,17 +1188,23 @@ Item {
                             }
                         }
 
+                        // Look again later for a cover that is not here yet:
+                        // 20 s, then twice as long each time, at most 5 min.
                         Timer {
                             id: coverLater
                             objectName: "coverLaterTimer"
-                            interval: 20000
+                            property int waits: 0
+                            interval: Math.min(300000, 20000 * Math.pow(2, Math.min(4, waits)))
                             repeat: true
                             running: !!(card.modelData && card.modelData.cid)
                                      && coverArt.useSandboxImages
                                      && coverArt.status !== Image.Ready
                                      && !coverArt.everReady
                                      && !coverArt.coverWait
-                            onTriggered: coverArt.armCover()
+                            onTriggered: {
+                                waits++
+                                coverArt.armCover()
+                            }
                         }
 
                         Timer {

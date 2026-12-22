@@ -4,7 +4,7 @@ What changed in each version of Parallel Shelf, newest first.
 
 ## 0.3.16
 
-- **Both shelves show right away at start.** Parallel Shelf used to stay empty until Delivery had connected and the Store had answered. The books you heard from others are now saved, and the next start shows them at once; new ones are added when the Store answers. Books that were taken back or hidden in the meantime do not show.
+- **Both shelves show right away at start.** Parallel Shelf used to stay empty until Delivery had connected and the Store had answered. The books you heard from others are now saved, and the next start shows them at once; new ones are added when the Store answers. Books that were taken back or hidden in the meantime do not show. Until the new list arrives, a note at the foot of Parallel Shelf says it is showing last time's books and waiting for Delivery; if Delivery is not running, tap the note to try again.
 - **A book you ask for too early says so.** Opening or downloading a book before Logos Storage is up says it is being fetched, and it goes ahead by itself once Storage is ready. Before, opening waited without a word and a download failed.
 - **Covers are quicker and smaller.** The core draws a cover at the size a card shows it, not as a full page, and saves it itself. Saved covers are read in one go, and your own books use the cover saved here instead of being drawn again at every start.
 - **Room for many more books.** A shelf holds up to 20,000 books instead of 2,000. Cards far off screen are let go and come back when you scroll to them, a list that brings nothing new is skipped at once, and only what changed is updated.

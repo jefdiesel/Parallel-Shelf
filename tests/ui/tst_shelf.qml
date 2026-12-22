@@ -671,6 +671,27 @@ Item {
                 return later.shelf.shownOthers.some(function (w) { return w.title === "Last Time Book" })
             }, 8000, "last session's Parallel Shelf shows without Delivery")
             verify(lib.deliveryState !== "running", "Delivery is not running")
+
+            // The shelf says these are last time's books and what it waits for.
+            var bay = later.shelf.findNamed(later.shelf, "rightCase")
+            var pill = later.shelf.findNamed(bay, "shelfNote")
+            tryVerify(function () { return lib.deliveryState === "down" && pill.visible }, 8000, "the note shows")
+            verify(bay.note.indexOf("not running") > 0 && bay.note.indexOf("last time") > 0, bay.note)
+            lib.deliveryState = "starting"
+            verify(bay.note.indexOf("Waiting for Delivery") === 0, bay.note)
+            lib.deliveryState = "running"
+            lib.reconnectNeeded = true
+            verify(bay.note.indexOf("Could not get new books") === 0 && bay.canRetry, bay.note)
+            lib.reconnectNeeded = false
+            lib.deliveryConnected = true
+            verify(bay.note.indexOf("Getting new books") > 0, bay.note)
+            lib.historyAnswered = true
+            verify(!pill.visible, "gone once the Store has answered")
+            lib.historyAnswered = false
+            lib.deliveryConnected = false
+            lib.deliveryState = "down"
+            compare(ben.shelf.findNamed(ben.shelf.findNamed(ben.shelf, "rightCase"), "shelfNote").visible, false,
+                    "no note where the Store has answered")
             verify(!later.shelf.shownOthers.some(function (w) { return w.title === "Hidden Since" }),
                    "a book hidden since stays hidden")
 

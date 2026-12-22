@@ -11,6 +11,10 @@ Item {
     property string emptyLine: ""
     property bool syncing: false
     property bool canRetry: false
+    // What a shelf that already shows books is still waiting for (emptyLine
+    // is for an empty one). It lies over the foot of the shelf, so no card
+    // moves when it comes and goes. With canRetry, a tap retries.
+    property string note: ""
     signal retryRequested()
     // Retry shows it was heard: "Retrying…" (disabled) until the shelf is
     // reachable again or retryWaitMs passes, then a line says how it went.
@@ -655,6 +659,54 @@ Item {
         anchors.top: crown.bottom
         anchors.bottom: foot.top
         color: "#7a100806"
+    }
+
+    Rectangle {
+        id: notePill
+        objectName: "shelfNote"
+        visible: bay.note.length > 0 && bay.works.length > 0 && bay.fadedCount > 0
+        anchors.bottom: foot.top
+        anchors.bottomMargin: 8
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: noteText.width + 24 + (noteSpin.active ? noteSpin.width + 8 : 0)
+        height: noteText.height + 14
+        radius: 8
+        color: "#ee071018"
+        border.width: 1
+        border.color: "#66f5fbff"
+        z: 7
+
+        Loader {
+            id: noteSpin
+            anchors.left: parent.left
+            anchors.leftMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            width: 14
+            height: 14
+            active: notePill.visible && (bay.syncing || !bay.canRetry)
+            sourceComponent: cardSpinner
+        }
+
+        Text {
+            id: noteText
+            objectName: "shelfNoteText"
+            anchors.right: parent.right
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(implicitWidth, bay.width - 2 * bay.post - 62)
+            wrapMode: Text.WordWrap
+            color: "#f5fbff"
+            font.pixelSize: 12
+            font.family: "Avenir Next"
+            text: bay.note
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            enabled: bay.canRetry && !bay.retrying
+            cursorShape: Qt.PointingHandCursor
+            onClicked: bay.startRetry()
+        }
     }
 
     Text {

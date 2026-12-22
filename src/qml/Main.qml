@@ -1468,6 +1468,19 @@ Item {
         return "No books from others yet."
     }
 
+    // Parallel Shelf shows last session's books at once. Until the Store has
+    // answered in this one, say what new books are still waiting for.
+    function othersNote() {
+        if (!library || library.historyAnswered) return ""
+        if (library.deliveryState === "down")
+            return "Delivery is not running. Showing last time's books. Tap to retry."
+        if (library.reconnectNeeded && library.deliveryState !== "starting")
+            return "Could not get new books. Showing last time's. Tap to retry."
+        if (!library.deliveryConnected)
+            return "Waiting for Delivery… Showing last time's books."
+        return "Delivery is connected. Getting new books…"
+    }
+
     function retryShelf() {
         if (library && typeof library.reconnectNow === "function")
             library.reconnectNow(true)
@@ -2544,6 +2557,7 @@ Item {
             heading: "Parallel Shelf"
             loadingLine: "Looking for books from others…"
             emptyLine: root.othersEmptyLine()
+            note: root.othersNote()
             syncing: root.othersSyncing()
             canRetry: library.storageState === "down" || library.deliveryState === "down" || library.reconnectNeeded
             onRetryRequested: root.retryShelf()

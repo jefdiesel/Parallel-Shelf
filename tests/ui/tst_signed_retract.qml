@@ -122,6 +122,7 @@ Item {
             tryVerify(function () { return ben.shelf.shownOthers.length === 1 }, 5000,
                       "Ben sees Ana's book on Parallel Shelf")
             compare(ben.shelf.shownOthers[0].cid, anaCid)
+            tryVerify(function () { return Catalog.publisherOf(ben.shelf.library.publishersJson, anaCid) !== "" }, 8000, "Ben records Ana as the publisher once her signed claim is verified")
             compare(Catalog.publisherOf(ben.shelf.library.publishersJson, anaCid),
                     ana.shelf.library.publisher.pub)
 

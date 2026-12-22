@@ -3,6 +3,7 @@ import QtTest 1.2
 import TestFileBytes 1.0
 import "../../src/qml"
 import "../ui"
+import "../../src/qml/catalog.js" as Catalog
 
 // Scale bench, not a pass/fail test: run with tests/run-bench.sh. Feeds N
 // made-up books from M publishers through Library.applyCatalogList (the way
@@ -12,13 +13,30 @@ import "../ui"
 // ("CoverHandlerCalls"), built cards whose book object changed
 // (cardDataChanges), open-ready re-evaluations, destById reassignments,
 // live cards, memory; then the same M catalogs again (replayApplyMs), as
-// Store history repeats them.
+// Store history repeats them; then each publisher's announcement with one
+// signed claim: signature checks, their time, and the longest stretch the
+// screen thread could not run a 16 ms timer.
 Item {
     id: bench
     width: 960
     height: 680
 
     Component { id: networkMaker; FakeNetwork {} }
+
+    // Longest time the screen thread did not get to run a 16 ms timer.
+    property double lastTick: 0
+    property double maxGapMs: 0
+    Timer {
+        interval: 16
+        repeat: true
+        running: true
+        onTriggered: {
+            var now = Date.now()
+            if (bench.lastTick > 0 && now - bench.lastTick > bench.maxGapMs)
+                bench.maxGapMs = now - bench.lastTick
+            bench.lastTick = now
+        }
+    }
     Component { id: installMaker; Install {} }
 
     TestCase {
@@ -206,6 +224,52 @@ Item {
             settle(app, 1000, 60000)
             var replayRefreshes = stats.refreshes - replayRefreshes0
 
+            // The same books announced on Delivery by their M publishers,
+            // each announcement with one signed "I published this" claim.
+            var bodies = []
+            var signT0 = Date.now()
+            for (m = 0; m < M; m++) {
+                var seed = b64("bench-publisher-seed-" + String(10000000000 + m))   // 32 bytes
+                var ident = Catalog.identityFromSeed(seed)
+                var mine = []
+                for (i = m * per; i < Math.min(N, (m + 1) * per) && mine.length < 20; i++)
+                    mine.push(lib.works.filter(function (x) { return x.cid === "zBench" + String(1000000 + i) })[0])
+                mine = mine.filter(function (x) { return !!x })
+                if (!ident || !mine.length) continue
+                var claim = Catalog.authoredEntry(ident, mine[0])
+                bodies.push(JSON.stringify({ kind: "shelf", cid: "zBenchSigned" + String(1000 + m),
+                                             works: mine, pub: ident.pub, authored: claim ? [claim] : [] }))
+            }
+            var signMs = Date.now() - signT0
+            var counters = lib.benchCounters
+            var verifies0 = counters.verifies
+            var verifyMs0 = counters.verifyMs
+            counters.maxVerifyMs = 0
+            bench.maxGapMs = 0
+            bench.lastTick = 0
+            var annT0 = Date.now()
+            for (m = 0; m < bodies.length; m++) {
+                lib.applyDeliveryBody(bodies[m], Date.now(), "live")
+                wait(0)
+            }
+            // Until no signature check has run for 2 s (at most 3 min).
+            var seenVerifies = counters.verifies
+            var quietSince = Date.now()
+            while (Date.now() - annT0 < 180000) {
+                wait(100)
+                if (counters.verifies !== seenVerifies) {
+                    seenVerifies = counters.verifies
+                    quietSince = Date.now()
+                } else if (Date.now() - quietSince >= 2000) {
+                    break
+                }
+            }
+            var annMs = Math.max(0, quietSince - annT0)
+            var annVerifies = counters.verifies - verifies0
+            var annVerifyMs = counters.verifyMs - verifyMs0
+            var annMaxVerify = counters.maxVerifyMs
+            var annMaxGap = bench.maxGapMs
+
             // One more refresh with nothing changed: its cost on its own.
             var e1 = stats.coverEmits
             var c1 = stats.coverHandlerCalls
@@ -227,6 +291,9 @@ Item {
                 + " handlerCallsPerFeedRefresh=" + (feedRefreshes ? Math.round(feedCalls / feedRefreshes) : 0)
                 + " cardDataChanges=" + feedData + " openReadyEvals=" + feedReady + " destByIdSets=" + feedDest
                 + " replayApplyMs=" + replayMs + " replayRefreshes=" + replayRefreshes
+                + " signedAnnouncements=" + bodies.length + " (signing " + signMs + " ms, not counted)"
+                + " annVerifies=" + annVerifies + " annVerifyMs=" + annVerifyMs
+                + " annMaxVerifyMs=" + annMaxVerify + " annBusyMs=" + annMs + " annMaxScreenGapMs=" + annMaxGap
                 + " idleRefreshMs=" + oneRefreshMs
                 + " idleRefreshCoverEmits=" + oneEmits + " idleRefreshHandlerCalls=" + oneCalls
                 + " liveCards=" + stats.liveCards

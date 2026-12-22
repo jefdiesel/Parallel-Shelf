@@ -412,11 +412,15 @@ Item {
     property int identitySeedTries: 0
     property bool identityWantsSeed: false
     property string identityError: ""
-    // Authored claims waiting for their Ed25519 check (pumpClaims), and Store
-    // messages waiting to be applied (pumpHistory). Both drain a little per
-    // tick so the GUI thread keeps painting.
-    property var claimQueue: []
-    property var claimQueued: ({})
+    // Signature checks, for the scale bench: count, total and longest ms.
+    property var benchCounters: ({ verifies: 0, verifyMs: 0, maxVerifyMs: 0 })
+    // Unverified "pub published cid" claims heard in announcements, per CID
+    // in arrival order (at most a few per CID). Publishers are only needed
+    // to accept a retract, so a claim is checked (an Ed25519 verify, about
+    // 270 ms on the screen thread) only when a retract for its CID needs it.
+    property var claimsByCid: new Map()
+    property int claimsMaxCids: 20000
+    property int claimsPerCid: 4
     property var historyBacklog: []
     property bool signStateWriting: false
     property bool signStateAgain: false
@@ -774,56 +778,68 @@ Item {
         }
     }
 
+    // Keeps an announcement's claims, unverified. A claim for a CID with a
+    // retract waiting settles that retract now.
     function rememberVerifiedPublishers(ann) {
         var claims = Catalog.authoredClaims(ann, publishersJson)
+        var waiting = false
         var i
-        for (i = 0; i < claims.length && claimQueue.length < 2000; i++) {
-            var key = claims[i].cid + "|" + claims[i].pub + "|" + claims[i].sig
-            if (claimQueued[key]) continue
-            claimQueued[key] = true
-            claimQueue.push(claims[i])
+        for (i = 0; i < claims.length; i++) {
+            var c = claims[i]
+            var list = claimsByCid.get(c.cid)
+            if (!list) {
+                if (claimsByCid.size >= claimsMaxCids) continue
+                list = []
+                claimsByCid.set(c.cid, list)
+            }
+            var j
+            var seen = false
+            for (j = 0; j < list.length && !seen; j++)
+                seen = list[j].pub === c.pub && list[j].sig === c.sig
+            if (seen || list.length >= claimsPerCid) continue
+            list.push({ pub: c.pub, text: c.text, sig: c.sig })
+            waiting = true
         }
-        if (claimQueue.length && !claimPump.running)
-            claimPump.start()
-        flushPendingRetracts()
+        if (waiting)
+            flushPendingRetracts()
     }
 
-    // One Ed25519 verify per tick (~270 ms each in V4): a Store page of
-    // announcements used to verify hundreds in one go and freeze the app.
-    // Arrival order is kept, so the first verified publisher of a CID wins.
-    function pumpClaims() {
-        var known = Catalog.readPublishers(publishersJson)
-        var changed = false
-        var t0 = Date.now()
-        while (claimQueue.length && Date.now() - t0 < 12) {
-            var c = claimQueue.shift()
-            delete claimQueued[c.cid + "|" + c.pub + "|" + c.sig]
-            if (known[c.cid] || !Catalog.cryptoVerify(c.pub, c.text, c.sig))
-                continue
-            publishersJson = Catalog.rememberPublisher(publishersJson, c.cid, c.pub)
-            known[c.cid] = c.pub
-            changed = true
-        }
-        if (changed) {
-            flushPendingRetracts()
+    // The publisher of `cid`: known, or the first stored claim (arrival
+    // order) whose signature checks out, as before. "" when none does yet.
+    function publisherFor(cid) {
+        var known = Catalog.publisherOf(publishersJson, cid)
+        if (known) return known
+        var list = claimsByCid.get(cid)
+        if (!list) return ""
+        var i
+        for (i = 0; i < list.length; i++) {
+            var v0 = Date.now()
+            var good = Catalog.cryptoVerify(list[i].pub, list[i].text, list[i].sig)
+            var vms = Date.now() - v0
+            benchCounters.verifies++
+            benchCounters.verifyMs += vms
+            if (vms > benchCounters.maxVerifyMs) benchCounters.maxVerifyMs = vms
+            if (!good) continue
+            publishersJson = Catalog.rememberPublisher(publishersJson, cid, list[i].pub)
+            claimsByCid.delete(cid)
             persistSignState()
+            return list[i].pub
         }
-        if (claimQueue.length)
-            claimPump.restart()
+        claimsByCid.delete(cid)       // none checked out: forget them
+        return ""
     }
 
     function flushPendingRetracts() {
         if (!pendingRetractsJson || pendingRetractsJson === "[]") return
         var pending = Catalog.readRetracted(pendingRetractsJson)
         if (!pending.length) return
-        // Only a CID that now has a verified publisher can settle; the rest
-        // wait without another signature check.
-        var known = Catalog.readPublishers(publishersJson)
+        // Only a CID with a publisher (known, or from a stored claim that
+        // checks out now) can settle; the rest wait.
         var keep = []
         var settled = false
         var i
         for (i = 0; i < pending.length; i++) {
-            if (!known[pending[i].cid]) {
+            if (!publisherFor(pending[i].cid)) {
                 keep.push(pending[i])
                 continue
             }
@@ -902,6 +918,7 @@ Item {
             var ev = Catalog.readRetract(events[i])
             if (!ev || done[ev.cid] || waiting[ev.cid] === ev.sig)
                 continue
+            publisherFor(ev.cid)          // checks a stored claim only now
             var accepted = Catalog.acceptRetract(ev, publishersJson)
             if (accepted.ok) {
                 takeVerifiedRetract(accepted.event)
@@ -1009,7 +1026,6 @@ Item {
     Timer { id: connectedGiveUp; interval: 120000; repeat: false; onTriggered: lib.onConnectedGiveUp() }
     Timer { id: persistSyncLogTimer; interval: 800; repeat: false; onTriggered: lib.flushSyncLog() }
     Timer { id: delayTick; interval: 100; repeat: true; onTriggered: lib.flushDelayQ() }
-    Timer { id: claimPump; interval: 16; repeat: false; onTriggered: lib.pumpClaims() }
     Timer { id: historyPump; interval: 1; repeat: false; onTriggered: lib.pumpHistory() }
     Timer { id: signStateSave; interval: 400; repeat: false; onTriggered: lib.writeSignState() }
     Timer { id: coverRetryWatch; interval: 2000; repeat: true; onTriggered: lib.runCoverRetries() }

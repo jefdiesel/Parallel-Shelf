@@ -660,8 +660,11 @@ test("GUI thread: Ed25519 checks and Store history are paced, signatures and sma
   const library = readFileSync(new URL("../src/qml/Library.qml", import.meta.url), "utf8")
   assert.match(library, /Catalog\.authoredClaims\(ann, publishersJson\)/)
   assert.doesNotMatch(library, /Catalog\.verifiedPublishers\(/)
-  assert.match(library, /function pumpClaims/)
-  assert.match(library, /id: claimPump; interval: 16/)
+  // Claims are stored unverified and checked only when a retract needs
+  // the publisher of that CID: no queue of signature checks.
+  assert.match(library, /function publisherFor\(cid\)/)
+  assert.doesNotMatch(library, /function pumpClaims/)
+  assert.doesNotMatch(library, /id: claimPump/)
   assert.match(library, /function pumpHistory/)
   assert.match(library, /historyBacklog = historyBacklog\.concat\(list\)/)
   assert.match(library, /Date\.now\(\) - t0 < 30/)

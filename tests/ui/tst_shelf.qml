@@ -2320,6 +2320,8 @@ Item {
             compare(mine.canRetry, false)
             var add = late.shelf.findNamed(mine, "shelfActionButton")
             verify(add && add.visible, "Your Shelf still offers Add a book")
+            // The button has only just appeared: click it once it is in place.
+            waitForItemPolished(pill.parent)
             mouseClick(pill)
             tryVerify(function () {
                 return (network.storeQueryPeers || []).length > 6

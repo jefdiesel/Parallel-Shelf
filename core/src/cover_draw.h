@@ -63,13 +63,12 @@ inline QString parallelShelfRenderCoverPng(const QString &cid, int width)
         const QString bin = parallelShelfPreparePdftoppm(raw);
         if (bin.isEmpty())
             continue;
-        ran = parallelShelfRunTool(bin, QStringList()
-                   << QStringLiteral("-png") << QStringLiteral("-singlefile")
+        ran = parallelShelfDrawPng(bin, QStringList()
                    << QStringLiteral("-f") << QStringLiteral("1")
                    << QStringLiteral("-l") << QStringLiteral("1")
                    << QStringLiteral("-scale-to-x") << QString::number(w)
                    << QStringLiteral("-scale-to-y") << QStringLiteral("-1")
-                   << resolvedPdf << prefix) && QFile::exists(got);
+                   << resolvedPdf, prefix) && QFile::exists(got);
         if (ran)
             break;
         QFile::remove(got);

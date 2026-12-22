@@ -40,6 +40,36 @@ static QByteArray makeMinimalValidPdf()
     return out;
 }
 
+// The app packs pdftoppm's plain picture into a PNG itself. A PNG reader must
+// see the same pixels, for a picture of one packed piece and of many.
+static bool packedPngIsTheSame(const QString &dir, int width, int height)
+{
+    QByteArray pixels(width * height * 3, '\0');
+    unsigned seed = 7;
+    for (char &c : pixels) {
+        seed = seed * 1103515245u + 12345u;
+        c = char(seed >> 16);
+    }
+    const QString ppm = dir + QStringLiteral("/packed.ppm");
+    const QString png = dir + QStringLiteral("/packed.png");
+    QFile out(ppm);
+    if (!out.open(QIODevice::WriteOnly))
+        return false;
+    out.write("P6\n" + QByteArray::number(width) + " " + QByteArray::number(height) + "\n255\n" + pixels);
+    out.close();
+    if (!parallelShelfPpmToPng(ppm, png))
+        return false;
+    const QImage got = QImage(png).convertToFormat(QImage::Format_RGB888);
+    if (got.width() != width || got.height() != height)
+        return false;
+    for (int y = 0; y < height; ++y) {
+        if (std::memcmp(got.constScanLine(y), pixels.constData() + y * width * 3, size_t(width) * 3) != 0)
+            return false;
+    }
+    // One cut short is refused.
+    return QFile::resize(ppm, QFileInfo(ppm).size() - 1) && !parallelShelfPpmToPng(ppm, png);
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -51,6 +81,11 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "RENDER_FAIL could not create temporary HOME\n");
         return 1;
     }
+    if (!packedPngIsTheSame(tmpHome.path(), 5, 3) || !packedPngIsTheSame(tmpHome.path(), 601, 407)) {
+        std::fprintf(stderr, "PACK_FAIL the packed picture is not the same\n");
+        return 1;
+    }
+    std::printf("PACK_OK the packed picture is the same\n");
     qputenv("HOME", tmpHome.path().toLocal8Bit());
     qunsetenv("XDG_CACHE_HOME");
     qunsetenv("XDG_DATA_HOME");

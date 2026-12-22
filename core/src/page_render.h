@@ -15,6 +15,8 @@
 #include <QStandardPaths>
 #include <QStringList>
 
+#include <zlib.h>
+
 #include <atomic>
 #include <cstring>
 
@@ -477,6 +479,79 @@ inline bool parallelShelfRunTool(const QString &bin, const QStringList &args)
     return proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
 }
 
+// The biggest picture the view shows.
+inline constexpr qint64 kParallelShelfMaxSandboxImageBytes = qint64(6) * 1024 * 1024;
+
+// pdftoppm's plain picture (P6: size, then three bytes per pixel) as a PNG,
+// packed lightly.
+inline bool parallelShelfPpmToPng(const QString &ppm, const QString &png)
+{
+    QFile in(ppm);
+    QFile out(png);
+    if (!in.open(QIODevice::ReadOnly) || in.readLine(8) != "P6\n")
+        return false;
+    const QList<QByteArray> size = in.readLine(32).trimmed().split(' ');
+    const quint32 width = size.value(0).toUInt();
+    const quint32 height = size.value(1).toUInt();
+    const qint64 rowBytes = qint64(width) * 3;
+    if (!width || !height || in.readLine(8) != "255\n"
+            || in.size() - in.pos() != rowBytes * height
+            || !out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    const auto number = [](quint32 n) {
+        return QByteArray(1, char(n >> 24)) + char(n >> 16) + char(n >> 8) + char(n);
+    };
+    const auto chunk = [&](const QByteArray &named) {
+        const uLong crc = crc32(0L, reinterpret_cast<const Bytef *>(named.constData()), uInt(named.size()));
+        return out.write(number(quint32(named.size() - 4)) + named + number(quint32(crc))) == named.size() + 8;
+    };
+    z_stream z = {};
+    if (deflateInit(&z, Z_BEST_SPEED) != Z_OK)
+        return false;
+    bool ok = out.write("\x89PNG\r\n\x1a\n", 8) == 8
+        && chunk("IHDR" + number(width) + number(height) + QByteArray("\x08\x02\0\0\0", 5));
+    QByteArray above(rowBytes, '\0');
+    QByteArray packed(65536, '\0');
+    for (quint32 y = 0; ok && y < height; ++y) {
+        const QByteArray row = in.read(rowBytes);
+        ok = row.size() == rowBytes;
+        // Each row as its difference from the one above ("Up"): photos pack
+        // a quarter smaller that way.
+        QByteArray line(1 + rowBytes, '\x02');
+        char *to = line.data() + 1;
+        for (qint64 x = 0; ok && x < rowBytes; ++x)
+            to[x] = char(row.at(x) - above.at(x));
+        above = row;
+        z.next_in = reinterpret_cast<Bytef *>(line.data());
+        z.avail_in = uInt(line.size());
+        do {
+            z.next_out = reinterpret_cast<Bytef *>(packed.data());
+            z.avail_out = uInt(packed.size());
+            deflate(&z, y + 1 == height ? Z_FINISH : Z_NO_FLUSH);
+            const qsizetype got = packed.size() - z.avail_out;
+            ok = ok && (got == 0 || chunk("IDAT" + packed.left(got)));
+        } while (ok && z.avail_out == 0);
+    }
+    deflateEnd(&z);
+    return ok && chunk("IEND") && out.flush();
+}
+
+// Draws one page into `prefix`.png. pdftoppm can write the PNG itself, but it
+// packs it as tightly as it can: that took ten times as long as the drawing,
+// over 5 seconds for some pages. It still does so for a picture that would
+// otherwise be too big for the view.
+inline bool parallelShelfDrawPng(const QString &bin, const QStringList &args, const QString &prefix)
+{
+    const QString ppm = prefix + QStringLiteral(".ppm");
+    const QString png = prefix + QStringLiteral(".png");
+    const QStringList all = QStringList(QStringLiteral("-singlefile")) + args + QStringList(prefix);
+    const bool ran = parallelShelfRunTool(bin, all);
+    const bool light = ran && parallelShelfPpmToPng(ppm, png)
+        && QFileInfo(png).size() <= kParallelShelfMaxSandboxImageBytes;
+    QFile::remove(ppm);
+    return light || (ran && parallelShelfRunTool(bin, QStringList(QStringLiteral("-png")) + all));
+}
+
 // Runs a tool and takes what it writes, at most maxBytes (*tooBig when it
 // writes more) and for at most timeoutMs.
 inline bool parallelShelfReadTool(const QString &bin, const QStringList &args, qint64 timeoutMs,
@@ -603,17 +678,14 @@ inline QString parallelShelfRasterPng(const QString &cid, const QString &pdf, in
         if (bin.isEmpty())
             return false;
         QStringList args;
-        args << QStringLiteral("-png");
-        if (single)
-            args << QStringLiteral("-singlefile");
         args << QStringLiteral("-f") << QString::number(page + 1)
              << QStringLiteral("-l") << QString::number(page + 1)
              << QStringLiteral("-r") << QString::number(dpi);
         if (dpi > 150)
             args << QStringLiteral("-scale-to-x") << QString::number(wantWidth);
-        args << resolvedPdf
-             << prefix;
-        return parallelShelfRunTool(bin, args);
+        args << resolvedPdf;
+        return single ? parallelShelfDrawPng(bin, args, prefix)
+                      : parallelShelfRunTool(bin, QStringList(QStringLiteral("-png")) + args + QStringList(prefix));
     };
     bool ran = false;
     for (const QString &raw : present) {
@@ -661,8 +733,6 @@ inline QString parallelShelfRasterPng(const QString &cid, const QString &pdf, in
     parallelShelfKeepPngCopy(dest, live);
     return parallelShelfPngReady(sized) ? sized : dest;
 }
-
-inline constexpr qint64 kParallelShelfMaxSandboxImageBytes = qint64(6) * 1024 * 1024;
 
 inline QString parallelShelfRenderPage(const QString &rawCid, int page, int width,
                                       const QString &destHint = QString())

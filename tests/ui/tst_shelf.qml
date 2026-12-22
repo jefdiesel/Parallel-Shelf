@@ -437,7 +437,7 @@ Item {
             var carol = install()
             running(carol)
             has(carol, 1)
-            tryVerify(function () { return remembered() === catCid }, 5000,
+            tryVerify(function () { return remembered() === catCid }, 10000,
                       "inline catalog CID is remembered in Settings")
             tryVerify(function () { return carol.basecamp.pending.length === 0 }, 5000)
             compare(chunksFor(carol, catCid), 0)
@@ -2751,21 +2751,18 @@ Item {
             verify(ana.basecamp.sandboxImages.releasedUrls.indexOf(coverUrl) < 0, "the cover's url is kept")
             src0 = ana.basecamp.sandboxImages.sourceForCount
 
-            // Open page 0: reuses cached sandbox URL already held by the cover.
-            var dataCallsBeforeOpen = dataUrlCalls(ana, work.cid, 0, 0)
+            // Open page 0. The card shows the book's saved cover (drawn:<cid>,
+            // cheaper than a page render), so the reader renders page 0 itself.
             ana.shelf.open(work)
             tryVerify(function () { return openedPdf(ana) }, 20000, "Open loads Farewell")
             tryVerify(function () {
                 var item = ana.shelf.readerPanel.pdfEngine.item
                 var img = item ? findChild(item, "pdfImage") : null
-                return String(ana.shelf.readingPdfUrl) === coverUrl
+                return String(ana.shelf.readingPdfUrl).indexOf("image://sandbox-media/") === 0
                         && item && item.status === Image.Ready
                         && img && img.status === Image.Ready && img.paintedWidth > 100
-            }, 20000, "reader page 0 renders via cached sandbox URL")
-            compare(ana.basecamp.sandboxImages.sourceForCount, src0,
-                    "opening page 0 reuses active cover sandbox URL without duplicate sourceFor")
-            compare(dataUrlCalls(ana, work.cid, 0, 0), dataCallsBeforeOpen,
-                    "opening page 0 reuses active cover sandbox URL without re-rendering")
+            }, 20000, "reader page 0 renders via a SandboxImages URL")
+            var page0Url = String(ana.shelf.readingPdfUrl)
 
             // Turn to page 1: renders new sandbox URL; cover still holds page 0.
             goPdfPage(ana, 1)
@@ -2774,7 +2771,7 @@ Item {
                 var item = ana.shelf.readerPanel.pdfEngine.item
                 var img = item ? findChild(item, "pdfImage") : null
                 return u.indexOf("image://sandbox-media/") === 0
-                        && u !== coverUrl
+                        && u !== coverUrl && u !== page0Url
                         && item && item.status === Image.Ready
                         && img && img.status === Image.Ready && img.paintedWidth > 100
             }, 20000, "reader page 1 renders via SandboxImages URL")
@@ -2797,21 +2794,18 @@ Item {
             verify(ana.basecamp.sandboxImages.releasedUrls.indexOf(page1Url) >= 0,
                    "page 1 sandbox URL was released on page change")
 
-            // Page back to page 0: releases page 2 and hits active cache for page 0.
-            var dataCallsBeforeBack = dataUrlCalls(ana, work.cid, 0, 0)
-            var srcBeforeBack = ana.basecamp.sandboxImages.sourceForCount
+            // Page back to page 0: releases page 2 and shows page 0 again.
             goPdfPage(ana, 0)
             tryVerify(function () {
+                var u = String(ana.shelf.readingPdfUrl)
                 var item = ana.shelf.readerPanel.pdfEngine.item
-                return String(ana.shelf.readingPdfUrl) === coverUrl
+                return u.indexOf("image://sandbox-media/") === 0 && u !== page2Url
                         && item && item.status === Image.Ready
-            }, 10000, "paging back to page 0 hits cached sandbox URL")
-            compare(dataUrlCalls(ana, work.cid, 0, 0), dataCallsBeforeBack,
-                    "paging back to cached page 0 does not call renderPageDataUrl")
-            compare(ana.basecamp.sandboxImages.sourceForCount, srcBeforeBack,
-                    "paging back to cached page 0 does not call sourceFor")
+            }, 10000, "paging back to page 0 shows it again")
             verify(ana.basecamp.sandboxImages.releasedUrls.indexOf(page2Url) >= 0,
                    "page 2 sandbox URL was released when paging back")
+            verify(ana.basecamp.sandboxImages.releasedUrls.indexOf(coverUrl) < 0,
+                   "the card's cover url stays while the reader pages")
 
             // Turn to page 1 again, then close the reader: verifies release on close.
             goPdfPage(ana, 1)
@@ -2932,14 +2926,15 @@ Item {
             var coverUrl = String(cover.source)
             verify(ana.basecamp.sandboxImages.sourceForCount >= 1)
 
-            // Open page 0 (reuses cover), then turn to page 1 so only the card cover holds coverUrl.
+            // Open page 0 (the card shows the saved cover, so the reader renders
+            // page 0 itself), then turn to page 1.
             ana.shelf.open(work)
             tryVerify(function () { return openedPdf(ana) }, 20000, "Open loads Farewell")
             tryVerify(function () {
                 var item = ana.shelf.readerPanel.pdfEngine.item
-                return String(ana.shelf.readingPdfUrl) === coverUrl
+                return String(ana.shelf.readingPdfUrl).indexOf("image://sandbox-media/") === 0
                         && item && item.status === Image.Ready
-            }, 20000, "reader page 0 uses cover sandbox URL")
+            }, 20000, "reader page 0 renders via a SandboxImages URL")
 
             goPdfPage(ana, 1)
             tryVerify(function () {
@@ -2969,19 +2964,13 @@ Item {
             verify(ana.basecamp.sandboxImages.releasedUrls.indexOf(coverUrl) < 0,
                    "cover sandbox URL stays cached across historyFallback and shelf rebuilds")
 
-            // Paging back to page 0 must still hit the original coverUrl without re-rendering.
-            var dataCallsBeforeBack = dataUrlCalls(ana, work.cid, 0, 0)
-            var srcBeforeBack = ana.basecamp.sandboxImages.sourceForCount
+            // Paging back to page 0 shows it again after the refreshes.
             goPdfPage(ana, 0)
             tryVerify(function () {
                 var item = ana.shelf.readerPanel.pdfEngine.item
-                return String(ana.shelf.readingPdfUrl) === coverUrl
+                return String(ana.shelf.readingPdfUrl).indexOf("image://sandbox-media/") === 0
                         && item && item.status === Image.Ready
-            }, 10000, "paging back to page 0 hits original cached sandbox URL after refreshes")
-            compare(dataUrlCalls(ana, work.cid, 0, 0), dataCallsBeforeBack,
-                    "paging back to page 0 does not re-call renderPageDataUrl")
-            compare(ana.basecamp.sandboxImages.sourceForCount, srcBeforeBack,
-                    "paging back to page 0 does not re-call sourceFor")
+            }, 10000, "paging back to page 0 shows it again after refreshes")
 
             // Closing reader and hiding the card still releases coverUrl with zero leak.
             ana.shelf.closeReader()

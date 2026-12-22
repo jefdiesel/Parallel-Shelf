@@ -26,7 +26,7 @@ test("core is its own type:core package at the same version as the view", () => 
   assert.equal(core.interface, "universal")
   assert.equal(core.main, "parallel_shelf_core_plugin")
   assert.equal(core.version, view.version)
-  assert.equal(view.version, "0.3.14")
+  assert.equal(view.version, "0.3.15")
 })
 
 test("every version string agrees: both metadata.json, flake.nix, the core constant and User-Agent", () => {
@@ -135,9 +135,12 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   assert.match(library, /fetchFromStorage/)
   assert.match(library, /shareHold/)
   assert.match(library, /fileParts/)
-  assert.match(library, /fetch ram/)
+  // A book whose file is gone opens from the core's memory copy before
+  // Storage (readLocal, which never had a caller, is gone).
+  assert.match(library, /function openFromCoreMemory/)
+  assert.match(library, /open memory cid=/)
   assert.match(library, /fetch hold/)
-  assert.match(library, /readLocal/)
+  assert.doesNotMatch(library, /function readLocal\(/)
   assert.match(library, /lastLocalMiss/)
   assert.match(library, /saved\.shelf/)
   assert.match(library, /lastShareBytes/)
@@ -732,7 +735,8 @@ test("release QML is 0.3.6 cover/load plus signed retract, Keep-seeder, AMS Stor
   assert.match(library, /Catalog\.cleanText\(work\.cover, 200\) \|\| Catalog\.cleanInlineCover\(work\.coverPng\)/)
   assert.match(library, /function checkCoverFile/)
   assert.match(library, /if \(!destFileReady\(work, n\)\)/)
-  assert.match(main, /library\.hasPreview\(w\)/)
+  // Books with no cover source are shown with a title card, not hidden.
+  assert.doesNotMatch(main, /listedWorks\.filter\(function \(w\) \{ return library\.hasPreview\(w\) \}\)/)
   assert.match(main, /onCoverFileRevChanged: root\.refresh\(\)/)
   assert.match(main, /function noteCoverReady\(cid\)/)
   assert.match(main, /function coverReadyFirst\(list\)/)

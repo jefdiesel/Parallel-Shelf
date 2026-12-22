@@ -80,10 +80,17 @@ Item {
         function share(person, title, author, path) {
             var library = person.shelf.library
             var before = library.works.length
+            var beforeCids = library.works.map(function (w) { return w.cid })
             library.share(title, author, path)
             tryVerify(function () {
                 return !library.sharing && library.works.length === before + 1
             }, 8000, "share completed")
+            // The shelf is rebuilt a moment after the works change (refresh is
+            // debounced): wait for the card, as a person would see it.
+            var fresh = library.works.filter(function (w) { return beforeCids.indexOf(w.cid) < 0 })[0]
+            tryVerify(function () {
+                return !!fresh && person.shelf.shown.some(function (w) { return w && w.cid === fresh.cid })
+            }, 5000, "the shared book is on Your Shelf")
             tryVerify(function () { return !library.catalogBusy }, 5000, "catalog published")
         }
 
@@ -115,6 +122,7 @@ Item {
             tryVerify(function () { return ben.shelf.shownOthers.length === 1 }, 5000,
                       "Ben sees Ana's book on Parallel Shelf")
             compare(ben.shelf.shownOthers[0].cid, anaCid)
+            tryVerify(function () { return Catalog.publisherOf(ben.shelf.library.publishersJson, anaCid) !== "" }, 8000, "Ben records Ana as the publisher once her signed claim is verified")
             compare(Catalog.publisherOf(ben.shelf.library.publishersJson, anaCid),
                     ana.shelf.library.publisher.pub)
 
@@ -224,9 +232,10 @@ Item {
             compare(ben.shelf.shownMine.length, 1, "Keep copy stays on Your Shelf")
             compare(ben.shelf.shownMine[0].cid, cid)
             compare(ben.shelf.shownOthers.length, 0, "keeper sees it on Your Shelf, not Parallel")
-            tryVerify(function () { return carol.shelf.shownOthers.length === 1 }, 5000,
-                      "others can still find it on Parallel Shelf while a Keep seeder exists")
-            compare(carol.shelf.shownOthers[0].cid, cid)
+            // Since 0d00652 (0.3.12) a signed retract hides the book from
+            // everyone who did not keep it, even when a keeper still lists it.
+            wait(2500)
+            compare(carol.shelf.shownOthers.length, 0, "a signed Stop sharing hides it from others")
         }
 
         function test_retroactive_claim_signs_mine_not_keep() {

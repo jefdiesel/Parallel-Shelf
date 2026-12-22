@@ -63,6 +63,14 @@ Item {
             return made
         }
 
+        // Core calls go out on the next tick (core call queue): wait until the
+        // held call has reached the fake before letting it answer.
+        function flushFree(person, count) {
+            tryVerify(function () { return person.basecamp.heldFreeBookSteps.length >= (count || 1) }, 5000,
+                      "the free-book call reached the core")
+            person.basecamp.flushFreeBookCalls(count)
+        }
+
         function openFreeBooks(person) {
             waitForRendering(person.shelf.gutenbergButton)
             mouseClick(person.shelf.gutenbergButton)
@@ -108,14 +116,14 @@ Item {
             compare(fb.bookStatusLabel.text, Catalog.FREE_CATALOG_UPDATING)
 
             // Complete freeCatalogUpdate -> starts freeCatalogSearch
-            ana.basecamp.flushFreeBookCalls(1)
+            flushFree(ana, 1)
             tryVerify(function () { return fb.bookStatusLabel.text === "Searching…" }, 3000,
                       "catalog update finishes and search begins")
             compare(fb.busy, true)
             compare(fb.bookSearchButton.enabled, false)
 
             // Complete freeCatalogSearch -> shows row
-            ana.basecamp.flushFreeBookCalls(1)
+            flushFree(ana, 1)
             tryVerify(function () { return !fb.busy && fb.bookRows.length === 1 }, 3000,
                       "search shows matching row")
             compare(fb.bookRows[0].title, "Pride and Prejudice")
@@ -136,7 +144,7 @@ Item {
             compare(getBtn.text, "Downloading…")
 
             // Complete fetchGutenbergToDir -> verifies SHA-256, closes FreeBooks, fills Add form
-            ana.basecamp.flushFreeBookCalls(1)
+            flushFree(ana, 1)
             tryVerify(function () {
                 return !up.picking && !up.fetchingChain && up.pathInput.text.length > 0
             }, 10000, "FreeBooks closes and Add form is filled")
@@ -154,8 +162,12 @@ Item {
             verify(dataDir.indexOf("parallel-shelf-stage-") < 0,
                    "the staging folder is not remembered as the data folder: " + dataDir)
 
-            // Empty search result shows plain message.
+            // Empty search result shows plain message. The Add form covers the
+            // shelf's Gutenberg button: close it first, as a person would.
             ana.basecamp.holdFreeBookCalls = false
+            waitForRendering(up.cancelButton)
+            mouseClick(up.cancelButton)
+            tryVerify(function () { return !ana.shelf.adding }, 3000, "Add form closed")
             fb = openFreeBooks(ana)
             fb.bookSearchInput.text = "zzzz-no-such-book"
             mouseClick(fb.bookSearchButton)
@@ -326,7 +338,7 @@ Item {
             compare(ana.shelf.library.fetchingChain, false)
 
             // Late response arrives after cancel -> must be ignored completely
-            ana.basecamp.flushFreeBookCalls()
+            flushFree(ana)
             wait(80)
             compare(up.pathInput.text, "")
             compare(up.titleInput.text, "")

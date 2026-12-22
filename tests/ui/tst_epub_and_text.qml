@@ -71,10 +71,17 @@ Item {
         function share(person, title, author, path) {
             var library = person.shelf.library
             var before = library.works.length
+            var beforeCids = library.works.map(function (w) { return w.cid })
             library.share(title, author, path)
             tryVerify(function () {
                 return !library.sharing && library.works.length === before + 1
             }, 20000, "the work is added")
+            // The shelf is rebuilt a moment after the works change (refresh is
+            // debounced): wait for the card, as a person would see it.
+            var fresh = library.works.filter(function (w) { return beforeCids.indexOf(w.cid) < 0 })[0]
+            tryVerify(function () {
+                return !!fresh && person.shelf.shown.some(function (w) { return w && w.cid === fresh.cid })
+            }, 5000, "the shared book is on Your Shelf")
         }
 
         function countCoreCalls(person, method) {
@@ -221,9 +228,7 @@ Item {
                    "full screen keeps first visible block on screen")
             reader.fullScreen = false
 
-            // Close and reopen restores chapter + block position
-            var savedChapter = reader.textChapter
-            var savedBlock = reader.textReader.currentBlockIndex
+            // Since 0.3.14 every book opens on page 1; the font size is kept.
             ana.shelf.closeReader()
             compare(ana.shelf.reading, null)
 
@@ -232,11 +237,9 @@ Item {
                 return reader.visible
                         && reader.showingEpub
                         && reader.textReader.screenCount > 0
-                        && reader.textChapter === savedChapter
-            }, 20000, "reopening EPUB restores saved chapter")
-            verify(reader.textReader.currentScreen.firstBlock <= savedBlock
-                   && savedBlock <= reader.textReader.currentScreen.lastBlock,
-                   "reopening EPUB restores saved block on screen")
+                        && reader.textChapter === 0
+            }, 20000, "reopening EPUB starts at the first chapter")
+            compare(reader.textReader.screenIndex, 0, "reopening EPUB starts on page 1")
             compare(reader.textFontSize, 19, "reopening restores remembered font size")
             ana.shelf.closeReader()
 

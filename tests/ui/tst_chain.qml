@@ -474,10 +474,12 @@ Item {
                 size: 500000,
                 addedAt: 1,
                 chain: epubCid,
-                name: "pride-and-prejudice-epub"
+                name: "pride-and-prejudice-epub",
+                // Someone else's EPUB needs a cover source to be shown (0.3.9).
+                cover: "zDvStalledEpubCoverCid"
             }
             ben.shelf.library.works = [stalledWork]
-            ben.shelf.refresh()
+            ben.shelf.refreshNow()
 
             ben.shelf.open(ben.shelf.shownOthers[0])
             tryVerify(function () {
@@ -516,7 +518,7 @@ Item {
                 chain: badChainCid
             }
             carol.shelf.library.works = [badWork]
-            carol.shelf.refresh()
+            carol.shelf.refreshNow()
             carol.shelf.open(carol.shelf.shownOthers[0])
             tryVerify(function () {
                 return carol.shelf.readingNote.indexOf("SHA-256") >= 0

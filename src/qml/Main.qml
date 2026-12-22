@@ -1034,8 +1034,11 @@ Item {
         onTriggered: root.refreshNow()
     }
 
+    // A change shows at once; more changes within refreshSoon.interval of it
+    // are merged into one rebuild at the end (catalog bursts on big shelves).
+    property double lastRefreshAt: 0
     function refresh() {
-        if (root.refreshCount === 0) {
+        if (!refreshSoon.running && Date.now() - root.lastRefreshAt >= refreshSoon.interval) {
             root.refreshNow()
             return
         }
@@ -1044,7 +1047,9 @@ Item {
 
     function refreshNow() {
         root.refreshCount++
+        refreshSoon.stop()
         var t0 = Date.now()
+        root.lastRefreshAt = t0
         root.refreshBody()
         var took = Date.now() - t0
         if (took >= 100)
@@ -1087,11 +1092,11 @@ Item {
     function refreshBody() {
         var listedWorks = Catalog.filterWithdrawn(library.works, library.savedWithdrawn)
         listedWorks = listedWorks.concat(root.bigShelfTestWorks(listedWorks))
-        // A book with nothing to draw a cover from stays off both shelves.
-        if (typeof library.checkCoverFiles === "function") {
+        // Every listed book is shown. One with no cover source shows its title
+        // card; once on screen it can get its cover from the file (the card's
+        // last-resort fetch). Hiding it (0.3.9) hid real books for good.
+        if (typeof library.checkCoverFiles === "function")
             library.checkCoverFiles(listedWorks)
-            listedWorks = listedWorks.filter(function (w) { return library.hasPreview(w) })
-        }
         var visibleWorks = library.displayWorks(listedWorks)
         var ownMine = []
         var keptMine = []

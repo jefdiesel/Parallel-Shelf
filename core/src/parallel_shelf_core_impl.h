@@ -19,6 +19,7 @@ public:
     std::string holdRead(const std::string& path, int64_t offset, int64_t size, const std::string& key);
     std::string keepHold(const std::string& key, const std::string& cid);
     std::string discardPending(const std::string& key);
+    std::string takeHeldNotes();
     std::string newSeed();
     std::string stageShare(const std::string& path);
     // Delete a download staged by the core (Add from LEZ / free books) that was not shared.

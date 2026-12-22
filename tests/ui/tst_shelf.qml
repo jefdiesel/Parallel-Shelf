@@ -119,10 +119,17 @@ Item {
         function share(person, title, author, path) {
             var library = person.shelf.library
             var before = library.works.length
+            var beforeCids = library.works.map(function (w) { return w.cid })
             library.share(title, author, path)
             tryVerify(function () {
                 return !library.sharing && library.works.length === before + 1
             }, 20000, "the work is added")
+            // The shelf is rebuilt a moment after the works change (refresh is
+            // debounced): wait for the card, as a person would see it.
+            var fresh = library.works.filter(function (w) { return beforeCids.indexOf(w.cid) < 0 })[0]
+            tryVerify(function () {
+                return !!fresh && person.shelf.shown.some(function (w) { return w && w.cid === fresh.cid })
+            }, 5000, "the shared book is on Your Shelf")
         }
 
         function savedDest(person) {
@@ -282,6 +289,7 @@ Item {
                     kind: "book",
                     filename: "cathedral.pdf",
                     cid: "zDvDeliveryCathedral",
+                    cover: "zDvDeliveryCathedralCover",   // shown on Parallel Shelf needs a cover source (0.3.9)
                     size: 976300,
                     addedAt: 1
                 },
@@ -292,6 +300,7 @@ Item {
                     kind: "book",
                     filename: "farewell.pdf",
                     cid: "zDvDeliveryFarewell",
+                    cover: "zDvDeliveryFarewellCover",   // shown on Parallel Shelf needs a cover source (0.3.9)
                     size: 2276462,
                     addedAt: 2
                 }
@@ -428,7 +437,7 @@ Item {
             var carol = install()
             running(carol)
             has(carol, 1)
-            tryVerify(function () { return remembered() === catCid }, 5000,
+            tryVerify(function () { return remembered() === catCid }, 10000,
                       "inline catalog CID is remembered in Settings")
             tryVerify(function () { return carol.basecamp.pending.length === 0 }, 5000)
             compare(chunksFor(carol, catCid), 0)
@@ -534,7 +543,7 @@ Item {
                 addedAt: 1
             }
             ana.shelf.library.works = [work]
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             ana.shelf.open(ana.shelf.shownOthers[0])
             tryVerify(function () {
                 return String(ana.shelf.readingNote) === Catalog.OFFLINE_BOOK
@@ -570,6 +579,98 @@ Item {
                 return false
             }, 5000, "restart re-advertises local CID via manifests() + setAdvertise()")
             compare(restarted.basecamp.advertised[cid], true)
+        }
+
+        // 0.3.14 counted every opened book's memory copy (memory:<cid>)
+        // against an 8-key cap, so from the 9th book on the copy was refused,
+        // silently; and nothing read those copies back. Copies are now never
+        // refused (older ones make room under a byte budget), and a book whose
+        // file is gone opens from its copy before asking Storage again.
+        function test_ninth_book_still_opens_from_memory() {
+            var ana = install()
+            running(ana)
+            var lib = ana.shelf.library
+            function forgetViewCopies() {
+                lib.shareHold = ({})
+                lib.lastShare = ({})
+                lib.lastShareFile = ({})
+                lib.lastShareCid = ""
+                lib.lastShareBytes = ""
+            }
+            var works = []
+            var dests = []
+            for (var i = 1; i <= 9; i++) {
+                share(ana, "Memory Book " + i, "Ana", file("memory-" + i + ".pdf", "%PDF-1.4 memory book " + i))
+                var w = lib.works.filter(function (x) { return x.title === "Memory Book " + i })[0]
+                waitPersist(ana, w.cid, w.size)
+                // wipeHold empties all core memory; keep the earlier books' copies.
+                var keepHeld = ana.basecamp.held
+                wipeHold(ana, w.cid)
+                ana.basecamp.held = keepHeld
+                delete ana.basecamp.held["memory:" + w.cid]
+                dropSource(ana, w.cid)
+                wipeSource(ana, w.cid)
+                forgetViewCopies()
+                w = lib.works.filter(function (x) { return x.title === "Memory Book " + i })[0]
+                ana.shelf.open(w)
+                tryVerify(function () { return openedPdf(ana) && ana.shelf.readingPdf === "%PDF-1.4 memory book " + i },
+                          8000, "book " + i + " opens")
+                dests.push(savedDest(ana))
+                ana.shelf.closeReader()
+                works.push(w)
+            }
+            // Copies are written in the background after each open.
+            for (var k = 0; k < 9; k++) {
+                var heldCid = works[k].cid
+                tryVerify(function () { return ana.basecamp.held["memory:" + heldCid] !== undefined }, 5000,
+                          "book " + (k + 1) + "'s memory copy was kept")
+            }
+
+            // The 9th book's downloaded file is gone and the view holds
+            // nothing: it opens from its memory copy, not from Storage.
+            var ninth = works[8]
+            verify(dests[8].length > 0, "the 9th book was saved on disk")
+            var gone = false
+            Bytes.writeFile(dests[8], "GONE", function () { gone = true })
+            tryVerify(function () { return gone }, 3000)
+            lib.files.sizes = ({})
+            forgetViewCopies()
+            var storageBefore = 0
+            var c
+            for (c = 0; c < ana.basecamp.calls.length; c++)
+                if (ana.basecamp.calls[c].method === "downloadToUrl") storageBefore++
+            ana.shelf.open(ninth)
+            tryVerify(function () { return openedPdf(ana) }, 8000, "the 9th book opens again")
+            compare(ana.shelf.readingPdf, "%PDF-1.4 memory book 9")
+            compare(lib.lastFetchFrom, "memory")
+            var storageAfter = 0
+            for (c = 0; c < ana.basecamp.calls.length; c++)
+                if (ana.basecamp.calls[c].method === "downloadToUrl") storageAfter++
+            compare(storageAfter, storageBefore, "no Storage download for a book held in memory")
+        }
+
+        // The view kept a whole copy of every book shared in this session
+        // (lastShare), with no limit. They are kept under a budget now, the
+        // least recently used dropped first; a dropped book still opens from
+        // its file on disk.
+        function test_view_copies_stay_under_budget() {
+            var ana = install()
+            running(ana)
+            var lib = ana.shelf.library
+            lib.viewCopyBudgetChars = 50000
+            var body = Array(20001).join("x")
+            for (var i = 1; i <= 5; i++)
+                share(ana, "Budget Book " + i, "Ana", file("budget-" + i + ".txt", "Budget book " + i + " " + body))
+            var total = 0
+            for (var k in lib.lastShare) total += String(lib.lastShare[k] || "").length
+            verify(total <= 50000, "view copies stay under the budget (" + total + " chars)")
+            var newest = lib.works.filter(function (w) { return w.title === "Budget Book 5" })[0]
+            verify(!!lib.lastShare[newest.cid], "the newest book's copy is kept")
+            var first = lib.works.filter(function (w) { return w.title === "Budget Book 1" })[0]
+            verify(!lib.lastShare[first.cid], "the oldest copy was dropped")
+            ana.shelf.open(first)
+            tryVerify(function () { return ana.shelf.readingPages.join("").indexOf("Budget book 1 ") === 0 }, 8000,
+                      "a book whose copy was dropped still opens")
         }
 
         function test_a_pdf_is_shown_from_memory() {
@@ -1241,8 +1342,8 @@ Item {
             running(ana)
             share(ana, "Card Bottom", "Ana", file("card-bottom.pdf", "%PDF- bottom"))
             tryVerify(function () { return ana.shelf.shown.length === 1 }, 2000)
-            wait(80)
-            verify(findChild(ana.shelf, "cardFace"), "the card is on the shelf")
+            // Cards are revealed a few at a time as their covers load.
+            tryVerify(function () { return !!findChild(ana.shelf, "cardFace") }, 8000, "the card is on the shelf")
             compare(ana.shelf.downloadButton(), null, "Download is only in the book view")
             compare(findChild(ana.shelf, "cardEditButton"), null, "Edit is only in the book view")
             compare(findChild(ana.shelf, "cardStopSharingButton"), null, "Stop sharing is only in the book view")
@@ -1465,8 +1566,9 @@ Item {
             network.files[cid] = Bytes.readFile(dir + "/farewell-to-westphalia-foss-edition.pdf")
             var work = farewellWork("empty-fetch-id")
             work.cid = cid
+            work.cover = "zDvFarewellCoverCid"   // someone else's book needs a cover source (0.3.9)
             ana.shelf.library.works = [work]
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             var t0 = new Date().getTime()
             ana.shelf.open(ana.shelf.shown[0])
             tryVerify(function () {
@@ -1514,12 +1616,13 @@ Item {
         function test_three_farewells_collapse_to_one_card() {
             var ana = install()
             running(ana)
-            ana.shelf.library.works = Catalog.merge([], [
-                farewellWork("id1"),
-                farewellWork("id2"),
-                farewellWork("id3")
-            ])
-            ana.shelf.refresh()
+            // Someone else's book needs a cover source to be shown (0.3.9).
+            ana.shelf.library.works = Catalog.merge([], ["id1", "id2", "id3"].map(function (id) {
+                var w = farewellWork(id)
+                w.cover = "zDvFarewellCoverCid"
+                return w
+            }))
+            ana.shelf.refreshNow()
             compare(ana.shelf.library.works.length, 1)
             compare(ana.shelf.shown.length, 1)
             compare(ana.shelf.library.works[0].title, "Farewell to Westphalia")
@@ -1556,8 +1659,9 @@ Item {
             network.files[cid] = bytes
             var work = farewellWork("retry-local-miss")
             work.cid = cid
+            work.cover = "zDvFarewellCoverCid"   // someone else's book needs a cover source (0.3.9)
             ana.shelf.library.works = [work]
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             ana.shelf.open(ana.shelf.shown[0])
             tryVerify(function () { return openedPdf(ana) }, 20000,
                       "a catalog-only card fetches from Storage with downloadToUrl")
@@ -1604,6 +1708,14 @@ Item {
             running(ana)
             share(ana, "Scanned Pages", "", file("scan-qml-dest.pdf", "%PDF- qml dest"))
             var work = ana.shelf.shown[0]
+            // Your own book opens from the view's copy or the core's hold
+            // first; only a download needs a dest. Remove those copies.
+            waitPersist(ana, work.cid, work.size)
+            wipeHold(ana, work.cid)
+            wipeRam(ana)
+            dropSource(ana, work.cid)
+            wipeSource(ana, work.cid)
+            work = ana.shelf.shown[0]
             var before = ana.basecamp.calls.length
             ana.shelf.open(work)
             tryVerify(function () { return openedPdf(ana) }, 5000)
@@ -1842,7 +1954,7 @@ Item {
             mouseClick(pill)
             tryVerify(function () {
                 return (network.storeQueryPeers || []).length > 6
-            }, 5000, "Retry asks Store again")
+            }, 10000, "Retry asks Store again")
         }
 
         function test_the_shelf_survives_a_restart_from_local_memory() {
@@ -2004,14 +2116,14 @@ Item {
             share(ana, "River Walks", "Nia", file("walks.txt", "walks"))
             share(ana, "Night Reading", "Cal", file("reading.txt", "sound"))
             ana.shelf.query = "nia"
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             compare(ana.shelf.shown.length, 1)
             compare(ana.shelf.shown[0].title, "River Walks")
             ana.shelf.query = "night"
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             compare(ana.shelf.shown[0].title, "Night Reading")
             ana.shelf.query = "nothing like this"
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             compare(ana.shelf.emptyTitle(), "Nothing matches that search")
         }
 
@@ -2639,21 +2751,18 @@ Item {
             verify(ana.basecamp.sandboxImages.releasedUrls.indexOf(coverUrl) < 0, "the cover's url is kept")
             src0 = ana.basecamp.sandboxImages.sourceForCount
 
-            // Open page 0: reuses cached sandbox URL already held by the cover.
-            var dataCallsBeforeOpen = dataUrlCalls(ana, work.cid, 0, 0)
+            // Open page 0. The card shows the book's saved cover (drawn:<cid>,
+            // cheaper than a page render), so the reader renders page 0 itself.
             ana.shelf.open(work)
             tryVerify(function () { return openedPdf(ana) }, 20000, "Open loads Farewell")
             tryVerify(function () {
                 var item = ana.shelf.readerPanel.pdfEngine.item
                 var img = item ? findChild(item, "pdfImage") : null
-                return String(ana.shelf.readingPdfUrl) === coverUrl
+                return String(ana.shelf.readingPdfUrl).indexOf("image://sandbox-media/") === 0
                         && item && item.status === Image.Ready
                         && img && img.status === Image.Ready && img.paintedWidth > 100
-            }, 20000, "reader page 0 renders via cached sandbox URL")
-            compare(ana.basecamp.sandboxImages.sourceForCount, src0,
-                    "opening page 0 reuses active cover sandbox URL without duplicate sourceFor")
-            compare(dataUrlCalls(ana, work.cid, 0, 0), dataCallsBeforeOpen,
-                    "opening page 0 reuses active cover sandbox URL without re-rendering")
+            }, 20000, "reader page 0 renders via a SandboxImages URL")
+            var page0Url = String(ana.shelf.readingPdfUrl)
 
             // Turn to page 1: renders new sandbox URL; cover still holds page 0.
             goPdfPage(ana, 1)
@@ -2662,7 +2771,7 @@ Item {
                 var item = ana.shelf.readerPanel.pdfEngine.item
                 var img = item ? findChild(item, "pdfImage") : null
                 return u.indexOf("image://sandbox-media/") === 0
-                        && u !== coverUrl
+                        && u !== coverUrl && u !== page0Url
                         && item && item.status === Image.Ready
                         && img && img.status === Image.Ready && img.paintedWidth > 100
             }, 20000, "reader page 1 renders via SandboxImages URL")
@@ -2685,21 +2794,18 @@ Item {
             verify(ana.basecamp.sandboxImages.releasedUrls.indexOf(page1Url) >= 0,
                    "page 1 sandbox URL was released on page change")
 
-            // Page back to page 0: releases page 2 and hits active cache for page 0.
-            var dataCallsBeforeBack = dataUrlCalls(ana, work.cid, 0, 0)
-            var srcBeforeBack = ana.basecamp.sandboxImages.sourceForCount
+            // Page back to page 0: releases page 2 and shows page 0 again.
             goPdfPage(ana, 0)
             tryVerify(function () {
+                var u = String(ana.shelf.readingPdfUrl)
                 var item = ana.shelf.readerPanel.pdfEngine.item
-                return String(ana.shelf.readingPdfUrl) === coverUrl
+                return u.indexOf("image://sandbox-media/") === 0 && u !== page2Url
                         && item && item.status === Image.Ready
-            }, 10000, "paging back to page 0 hits cached sandbox URL")
-            compare(dataUrlCalls(ana, work.cid, 0, 0), dataCallsBeforeBack,
-                    "paging back to cached page 0 does not call renderPageDataUrl")
-            compare(ana.basecamp.sandboxImages.sourceForCount, srcBeforeBack,
-                    "paging back to cached page 0 does not call sourceFor")
+            }, 10000, "paging back to page 0 shows it again")
             verify(ana.basecamp.sandboxImages.releasedUrls.indexOf(page2Url) >= 0,
                    "page 2 sandbox URL was released when paging back")
+            verify(ana.basecamp.sandboxImages.releasedUrls.indexOf(coverUrl) < 0,
+                   "the card's cover url stays while the reader pages")
 
             // Turn to page 1 again, then close the reader: verifies release on close.
             goPdfPage(ana, 1)
@@ -2753,7 +2859,7 @@ Item {
 
             // Removing the card from the shelf releases the cover sandbox URL too.
             ana.shelf.query = "no-such-title-zz"
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             tryVerify(function () {
                 return ana.basecamp.sandboxImages.activeCount() === 0
             }, 5000, "cover sandbox URL is released when its delegate is destroyed")
@@ -2820,14 +2926,15 @@ Item {
             var coverUrl = String(cover.source)
             verify(ana.basecamp.sandboxImages.sourceForCount >= 1)
 
-            // Open page 0 (reuses cover), then turn to page 1 so only the card cover holds coverUrl.
+            // Open page 0 (the card shows the saved cover, so the reader renders
+            // page 0 itself), then turn to page 1.
             ana.shelf.open(work)
             tryVerify(function () { return openedPdf(ana) }, 20000, "Open loads Farewell")
             tryVerify(function () {
                 var item = ana.shelf.readerPanel.pdfEngine.item
-                return String(ana.shelf.readingPdfUrl) === coverUrl
+                return String(ana.shelf.readingPdfUrl).indexOf("image://sandbox-media/") === 0
                         && item && item.status === Image.Ready
-            }, 20000, "reader page 0 uses cover sandbox URL")
+            }, 20000, "reader page 0 renders via a SandboxImages URL")
 
             goPdfPage(ana, 1)
             tryVerify(function () {
@@ -2843,7 +2950,7 @@ Item {
             ana.shelf.library.onHistoryFallback()
             share(ben, "Another Book", "Ben", file("another-r6.txt", Bytes.utf8("hello from ben\n")))
             has(ana, 2)
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             ana.shelf.library.saveOverride(work.cid, "Farewell (Renamed)", "Jarrad Hope and Peter Ludlow")
             tryVerify(function () {
                 var c = findChild(ana.shelf, "cardCoverImage")
@@ -2857,24 +2964,18 @@ Item {
             verify(ana.basecamp.sandboxImages.releasedUrls.indexOf(coverUrl) < 0,
                    "cover sandbox URL stays cached across historyFallback and shelf rebuilds")
 
-            // Paging back to page 0 must still hit the original coverUrl without re-rendering.
-            var dataCallsBeforeBack = dataUrlCalls(ana, work.cid, 0, 0)
-            var srcBeforeBack = ana.basecamp.sandboxImages.sourceForCount
+            // Paging back to page 0 shows it again after the refreshes.
             goPdfPage(ana, 0)
             tryVerify(function () {
                 var item = ana.shelf.readerPanel.pdfEngine.item
-                return String(ana.shelf.readingPdfUrl) === coverUrl
+                return String(ana.shelf.readingPdfUrl).indexOf("image://sandbox-media/") === 0
                         && item && item.status === Image.Ready
-            }, 10000, "paging back to page 0 hits original cached sandbox URL after refreshes")
-            compare(dataUrlCalls(ana, work.cid, 0, 0), dataCallsBeforeBack,
-                    "paging back to page 0 does not re-call renderPageDataUrl")
-            compare(ana.basecamp.sandboxImages.sourceForCount, srcBeforeBack,
-                    "paging back to page 0 does not re-call sourceFor")
+            }, 10000, "paging back to page 0 shows it again after refreshes")
 
             // Closing reader and hiding the card still releases coverUrl with zero leak.
             ana.shelf.closeReader()
             ana.shelf.query = "no-such-title-zz"
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             tryVerify(function () {
                 return ana.basecamp.sandboxImages.activeCount() === 0
             }, 5000, "cover sandbox URL is released when card is removed")

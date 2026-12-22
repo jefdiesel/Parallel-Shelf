@@ -327,7 +327,9 @@ Item {
         if (isBook && (ext === "pdf" || ext === "epub")
                 && library && typeof library.destLooksReady === "function"
                 && (library.destLooksReady(work)
-                    || (ext === "epub" && typeof library.isMine === "function" && library.isMine(work))
+                    // Your own book is here (core finds it by CID): draw its
+                    // cover from the file, not the small shared thumbnail.
+                    || (typeof library.isMine === "function" && library.isMine(work))
                     || (ext === "epub" && typeof library.destKnownPath === "function"
                         && String(library.destKnownPath(work) || "").charAt(0) === "/"))
                 && typeof app.requestShelfCover === "function") {
@@ -1092,12 +1094,12 @@ Item {
                                     }
                                     // Dest raster only when the dest file is already here.
                                     // Parallel cards without a dest fetch work.cover instead.
-                                    // An EPUB of your own is on disk (shared from here) even
+                                    // A book of your own is on disk (shared from here) even
                                     // without a downloaded copy: core finds it by CID.
                                     if ((isPdf || isEpub)
                                             && library && typeof library.destLooksReady === "function"
                                             && (library.destLooksReady(card.modelData)
-                                                || (isEpub && typeof library.isMine === "function"
+                                                || (typeof library.isMine === "function"
                                                     && library.isMine(card.modelData))
                                                 // A known path is only a guess that the file is here:
                                                 // a book with its own shared cover uses that first.

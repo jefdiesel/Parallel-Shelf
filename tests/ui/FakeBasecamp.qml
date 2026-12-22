@@ -21,6 +21,7 @@ Item {
     property bool lnsBrowserCoreInstalled: true
     property var lnsRecords: ({})                   // optional test map: name -> resolve object or null
     property var lezBlobs: ({})                     // optional test map: cid -> { path?, base64?, sha256?, contentType?, content_type?, filename, source?, error? }
+    property bool silentConnectionStatus: false     // getConnectionStatus never calls back (a stuck Delivery)
     property bool hangDownloadToUrl: false          // downloadToUrl returns ok but never sends progress/done
     property string lastDownloadToUrlDest: ""       // dest path of the most recent downloadToUrl call
     property bool holdChainCalls: false             // hold names.resolve / fetchLezToDir until flushChainCalls()
@@ -51,6 +52,14 @@ Item {
     property bool writeDestFails: false             // dest file stays empty; Open uses jobBytes
     property bool localChunksMiss: false            // downloadChunks local=true misses; local=false hits
     property var held: ({})                         // core memory:<cid> buffer
+    // Same rules as core/src/file_read.h: mirrors (memory:<cid>) are never
+    // refused and kept under heldBudgetBytes, least recently used dropped
+    // first; partial downloads (memory:partial:<cid>) capped at heldInFlightCap.
+    property real heldBudgetBytes: 600 * 1024 * 1024
+    property int heldInFlightCap: 4
+    property var heldUsed: ({})
+    property int heldTick: 0
+    property var heldNotes: []
     property var holdMap: ({})                      // core cid → holdPath, next to the hold
     property var sourceMap: ({})                    // core cid → Choose-file path
     property bool readPieceFails: false             // disk readPiece fails; Open must not hang
@@ -228,8 +237,42 @@ Item {
         pending = pending.concat(take)
     }
 
+    function heldName(key) {
+        return String(key).replace(/^memory:(partial:)?/, "").substring(0, 16)
+    }
+    function noteHeld(line) {
+        fake.heldNotes = fake.heldNotes.concat([line]).slice(-50)
+    }
+    function touchHeld(key) {
+        fake.heldUsed[key] = ++fake.heldTick
+    }
+    function inFlightHeld() {
+        var n = 0
+        for (var k in fake.held)
+            if (k.indexOf("memory:partial:") === 0) n++
+        return n
+    }
+    function evictHeld(keep) {
+        while (true) {
+            var total = 0
+            var oldest = ""
+            for (var k in fake.held) {
+                if (k.indexOf("memory:partial:") === 0) continue
+                total += String(fake.held[k]).length
+                if (k !== keep && (!oldest || (fake.heldUsed[k] || 0) < (fake.heldUsed[oldest] || 0)))
+                    oldest = k
+            }
+            if (total <= fake.heldBudgetBytes || !oldest) return
+            noteHeld("Freed the memory copy of " + heldName(oldest) + " to stay under the budget.")
+            delete fake.held[oldest]
+            delete fake.heldUsed[oldest]
+        }
+    }
+
     function callModuleAsync(module, method, args, callback, timeoutMs) {
         calls = calls.concat([{ module: module, method: method, args: args }])
+        if (module === "delivery_module" && method === "getConnectionStatus" && fake.silentConnectionStatus)
+            return
         if (((module === "names") || (module === "parallel_shelf_core" && method === "fetchLezToDir"))
                 && fake.holdChainCalls) {
             heldChainSteps = heldChainSteps.concat([function () {
@@ -333,7 +376,7 @@ Item {
     // the same QFile helper the core module ships (tests/TestFileBytes). The
     // view never imports that plugin; it only calls callModuleAsync.
     function shelfCore(method, args) {
-        if (method === "snapshot") return ok('{"version":"0.3.14"}')
+        if (method === "snapshot") return ok('{"version":"0.3.15"}')
         // The real core reads QRandomGenerator::system(). Tests need distinct,
         // well-formed seeds, not secret ones: 32 bytes counted up per call.
         if (method === "newSeed") {
@@ -346,7 +389,22 @@ Item {
         }
         if (method === "discardPending") {
             discarded.push(String(args[0] || ""))
-            return ok(0)
+            var dk = String(args[0] || "").replace(/^memory:/, "")
+            var freed = 0
+            var keys = ["memory:" + dk, "memory:partial:" + dk]
+            for (var di = 0; di < keys.length; di++) {
+                if (fake.held[keys[di]] !== undefined) {
+                    freed += String(fake.held[keys[di]]).length
+                    delete fake.held[keys[di]]
+                    delete fake.heldUsed[keys[di]]
+                }
+            }
+            return ok(freed)
+        }
+        if (method === "takeHeldNotes") {
+            var out = fake.heldNotes
+            fake.heldNotes = []
+            return ok(out)
         }
         if (method === "fetchDest") {
             if (wrong(method, args, ["string", "string"])) return failed("bad arguments")
@@ -370,6 +428,7 @@ Item {
             if (path.indexOf("memory:") === 0) {
                 var held = String(fake.held[path] || "")
                 if (!(held.length > 0)) return failed("File not found.")
+                touchHeld(path)
                 return ok(held.length)
             }
             var n = TestFileBytes.fileSize(args[0])
@@ -382,6 +441,7 @@ Item {
             var piece
             if (from.indexOf("memory:") === 0) {
                 piece = String(fake.held[from] || "").substring(args[1], args[1] + args[2])
+                if (piece.length) touchHeld(from)
             } else if (fake.readPieceFails) {
                 return failed("Could not read the file.")
             } else {
@@ -398,10 +458,18 @@ Item {
             if (dest.indexOf("memory:") === 0) {
                 var at = args[1]
                 var chunk = String(args[2] || "")
+                var partial = dest.indexOf("memory:partial:") === 0
+                if (partial && fake.held[dest] === undefined && inFlightHeld() >= fake.heldInFlightCap) {
+                    noteHeld("Refused to hold " + heldName(dest) + " in memory: "
+                             + fake.heldInFlightCap + " downloads or shares already are.")
+                    return failed("Too many downloads or shares are in memory at once. Wait for one to finish.")
+                }
                 var cur = String(fake.held[dest] || "")
                 if (at === 0) cur = chunk
                 else cur = cur.substring(0, at) + chunk
                 fake.held[dest] = cur
+                touchHeld(dest)
+                if (!partial) evictHeld(dest)
                 return ok(at + chunk.length)
             }
             if (fake.writeDestFails)
@@ -557,6 +625,10 @@ Item {
         if (method === "epubChapter") {
             if (wrong(method, args, ["string", "number"])) return failed("bad arguments")
             return JSON.parse(TestFileBytes.epubChapter(args[0], args[1]))
+        }
+        if (method === "epubChapters") {
+            if (wrong(method, args, ["string", "number", "number"])) return failed("bad arguments")
+            return JSON.parse(TestFileBytes.epubChapters(args[0], args[1], args[2]))
         }
         if (method === "pdfText") {
             if (wrong(method, args, ["string"])) return failed("bad arguments")

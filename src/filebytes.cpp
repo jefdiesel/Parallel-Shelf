@@ -179,6 +179,15 @@ QString FileBytes::epubInfo(const QString &cid) const
     return fileBytesCoreReply(true, QJsonValue(info), QString());
 }
 
+QString FileBytes::epubChapters(const QString &cid, int first, int maxCount) const
+{
+    QString err;
+    const QJsonObject group = parallelShelfEpubChapters(cid, first, maxCount, qint64(1536) * 1024, &err);
+    if (group.isEmpty())
+        return fileBytesCoreReply(false, QJsonValue(), err.isEmpty() ? QStringLiteral("Could not read chapters.") : err);
+    return fileBytesCoreReply(true, QJsonValue(group), QString());
+}
+
 QString FileBytes::epubChapter(const QString &cid, int index) const
 {
     QString err;

@@ -98,6 +98,20 @@ Item {
             return work
         }
 
+        // Someone else's EPUB listed with no cover picture (a Calibre book
+        // shared without one) was hidden on Parallel Shelf for everyone
+        // (0.3.9); it shows with its title card now.
+        function test_other_book_without_cover_is_shown() {
+            var ben = install()
+            running(ben)
+            var work = publishRemoteBook("f9-no-cover", "Radical Candor", "Kim Malone Scott",
+                                         "radical-candor.epub", "not a real epub, no cover")
+            compare(!!work.cover || !!work.coverPng, false, "listed without any cover")
+            tryVerify(function () {
+                return ben.shelf.shownOthers.length === 1 && ben.shelf.shownOthers[0].cid === work.cid
+            }, 5000, "the book shows on Parallel Shelf")
+        }
+
         function test_open_other_book_keeps_it_survives_restart_offline_and_removes() {
             var ben = install()
             running(ben)

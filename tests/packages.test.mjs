@@ -3,7 +3,7 @@
 // inside the view .lgx.
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 
 const view = JSON.parse(readFileSync(new URL("../metadata.json", import.meta.url), "utf8"))
 const core = JSON.parse(readFileSync(new URL("../core/metadata.json", import.meta.url), "utf8"))
@@ -835,4 +835,13 @@ test("the Logos fonts the app loads are in the package, with their licenses", ()
   assert.equal(fonts.length, 4)
   for (const f of fonts) assert.equal(at(f).readUInt32BE(0), 0x00010000, f + " is a TrueType font")
   for (const n of ["PublicSans", "FiraCode"]) assert.match(String(at("fonts/" + n + "-OFL.txt")), /SIL OPEN FONT LICENSE/i)
+})
+
+// See without() in catalog.js. sandbox_images.js keeps Maps instead.
+test("no kept table uses delete: Qt 6.8 and 6.9 crash on it", () => {
+  const dir = new URL("../src/qml/", import.meta.url)
+  const files = readdirSync(dir).filter((n) => /\.(qml|js)$/.test(n) && n !== "sandbox_images.js")
+    .map((n) => new URL(n, dir)).concat(new URL("ui/FakeBasecamp.qml", import.meta.url))
+  for (const f of files)
+    assert.doesNotMatch(readFileSync(f, "utf8"), /^[^/\n]*\bdelete [\w.]+\[/m, String(f))
 })

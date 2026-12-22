@@ -252,6 +252,11 @@ Item {
             if (k.indexOf("memory:partial:") === 0) n++
         return n
     }
+    function dropHeld(key) {
+        fake.held = Catalog.without(fake.held, key)
+        fake.heldUsed = Catalog.without(fake.heldUsed, key)
+    }
+
     function evictHeld(keep) {
         while (true) {
             var total = 0
@@ -264,8 +269,7 @@ Item {
             }
             if (total <= fake.heldBudgetBytes || !oldest) return
             noteHeld("Freed the memory copy of " + heldName(oldest) + " to stay under the budget.")
-            delete fake.held[oldest]
-            delete fake.heldUsed[oldest]
+            dropHeld(oldest)
         }
     }
 
@@ -396,8 +400,7 @@ Item {
             for (var di = 0; di < keys.length; di++) {
                 if (fake.held[keys[di]] !== undefined) {
                     freed += String(fake.held[keys[di]]).length
-                    delete fake.held[keys[di]]
-                    delete fake.heldUsed[keys[di]]
+                    dropHeld(keys[di])
                 }
             }
             return ok(freed)
@@ -663,9 +666,9 @@ Item {
         if (method === "forgetHold") {
             if (wrong(method, args, ["string"])) return failed("bad arguments")
             var fcid = String(args[0] || "")
-            delete fake.holdMap[fcid]
-            delete fake.sourceMap[fcid]
-            delete fake.held["memory:" + fcid]
+            fake.holdMap = Catalog.without(fake.holdMap, fcid)
+            fake.sourceMap = Catalog.without(fake.sourceMap, fcid)
+            dropHeld("memory:" + fcid)
             return JSON.parse(TestFileBytes.forgetHold(fcid))
         }
         if (method === "setLegacyViewWrite") {
@@ -892,7 +895,7 @@ Item {
             if (wrong(method, args, ["string"])) return failed("bad arguments")
             if (uploads[args[0]] === undefined) return failed("no such session")
             var cid = network.put(uploads[args[0]])
-            delete uploads[args[0]]
+            uploads = Catalog.without(uploads, args[0])
             return ok(cid)
         }
         if (method === "uploadCancel" || method === "downloadCancel") {
@@ -945,9 +948,9 @@ Item {
         if (method === "remove") {
             if (wrong(method, args, ["string"])) return failed("bad arguments")
             var rcid = args[0]
-            delete advertised[rcid]
+            advertised[rcid] = false
             if (!fake.failRemoveDone && network && network.files)
-                delete network.files[rcid]
+                network.files = Catalog.without(network.files, rcid)
             if (!fake.hangRemoveDone) {
                 events.push(function () {
                     storageEvent("storageRemoveDone", {
@@ -1039,7 +1042,7 @@ Item {
     function downloadChunks(cid, chunkSize, events, local) {
         downloads++
         var bytes = network.files[cid]
-        delete cancelled[cid]
+        cancelled[cid] = false
         if (fake.localChunksMiss && local === true) {
             events.push(function () {
                 storageEvent("storageDownloadDone",
@@ -1102,7 +1105,7 @@ Item {
 
     function downloadToUrl(cid, path, events) {
         var bytes = network.files[cid]
-        delete cancelled[cid]
+        cancelled[cid] = false
         if (path.charAt(0) !== "/") {
             network.mistake("downloadToUrl needs an absolute path, got " + path)
             return failed("not an absolute path")

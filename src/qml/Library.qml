@@ -1927,9 +1927,7 @@ Item {
     function forgetLocal(cid) {
         cid = Catalog.cleanText(cid, 200)
         if (!cid) return
-        var map = readLocals()
-        delete map[cid]
-        saved.locals = JSON.stringify(map)
+        saved.locals = JSON.stringify(Catalog.without(readLocals(), cid))
         var next = {}
         var k
         var rec
@@ -1998,10 +1996,8 @@ Item {
         cid = Catalog.cleanText(cid, 200)
         if (!cid) return
         var map = readHolds()
-        if (Object.prototype.hasOwnProperty.call(map, cid)) {
-            delete map[cid]
-            saved.holds = JSON.stringify(map)
-        }
+        if (Object.prototype.hasOwnProperty.call(map, cid))
+            saved.holds = JSON.stringify(Catalog.without(map, cid))
     }
 
     function holdSaved(cid) {
@@ -2313,14 +2309,20 @@ Item {
 
     // ---- Logos Delivery ---------------------------------------------------
 
+    // { key: true } for the newest seenCap keys of `order`.
+    function newestSeen(order) {
+        var table = {}
+        order.splice(0, order.length - seenCap)
+        order.forEach(function (key) { table[key] = true })
+        return table
+    }
+
     function rememberSeenMessage(hash) {
         if (!hash || seenMessages[hash]) return
         seenMessages[hash] = true
         seenMessageOrder.push(hash)
-        while (seenMessageOrder.length > seenCap) {
-            var oldest = seenMessageOrder.shift()
-            delete seenMessages[oldest]
-        }
+        if (seenMessageOrder.length > seenCap + 200)
+            seenMessages = newestSeen(seenMessageOrder)
     }
 
     function rememberFetchedCatalog(cid) {
@@ -2328,16 +2330,14 @@ Item {
         if (!cid || fetchedCatalogs[cid]) return
         fetchedCatalogs[cid] = true
         fetchedCatalogOrder.push(cid)
-        while (fetchedCatalogOrder.length > seenCap) {
-            var oldest = fetchedCatalogOrder.shift()
-            delete fetchedCatalogs[oldest]
-        }
+        if (fetchedCatalogOrder.length > seenCap + 200)
+            fetchedCatalogs = newestSeen(fetchedCatalogOrder)
     }
 
     function forgetFetchedCatalog(cid) {
         cid = Catalog.cleanText(cid, 200)
         if (!cid || !fetchedCatalogs[cid]) return
-        delete fetchedCatalogs[cid]
+        fetchedCatalogs[cid] = false
         var idx = fetchedCatalogOrder.indexOf(cid)
         if (idx >= 0) fetchedCatalogOrder.splice(idx, 1)
     }
@@ -2474,9 +2474,9 @@ Item {
         if (!coverCid)
             return
         if (coverRetryDue && coverRetryDue[coverCid])
-            delete coverRetryDue[coverCid]
+            coverRetryDue[coverCid] = 0
         if (coverRetryStep && coverRetryStep[coverCid])
-            delete coverRetryStep[coverCid]
+            coverRetryStep[coverCid] = 0
     }
 
     function scheduleCoverRetry(coverCid) {
@@ -4348,7 +4348,7 @@ Item {
         var q = [{ work: work, done: done }].concat(epubPrefetchQueue)
         while (q.length > 24) {
             var dropped = q.pop()
-            delete epubPrefetchTried[dropped.work.cid]
+            epubPrefetchTried = Catalog.without(epubPrefetchTried, dropped.work.cid)
         }
         epubPrefetchQueue = q
         pumpEpubPrefetch()
@@ -4428,9 +4428,9 @@ Item {
 
     function recheckCoverFile(cid) {
         cid = Catalog.cleanText(cid, 200)
-        if (cid) delete coverCheckSeen[cid]
+        if (cid) coverCheckSeen[cid] = ""
         if (!cid || coverFileOk[cid] || !coverFileChecked[cid]) return
-        delete coverFileChecked[cid]
+        coverFileChecked[cid] = false
         checkCoverFile(workByCid(cid))
     }
 
@@ -4632,7 +4632,7 @@ Item {
             if (!oldest) return
             var size = String(lastShare[oldest] || "").length
             dropCachedBytes(oldest)
-            delete viewCopyUsed[oldest]
+            viewCopyUsed[oldest] = 0
             total -= size
             log("view copy of " + oldest + " freed (" + Math.round(size / 1048576) + " M chars) to stay under "
                 + Math.round(viewCopyBudgetChars / 1048576) + " M")
@@ -5108,7 +5108,7 @@ Item {
         destFor(work, function (dest) {
             var entry = cid ? activeDestFetches[cid] : null
             if (cid && activeDestFetches[cid] === entry)
-                delete activeDestFetches[cid]
+                activeDestFetches[cid] = null
             var targetWork = (entry && entry.work) ? entry.work : work
             var waiters = (entry && entry.saveWaiters) ? entry.saveWaiters : []
             var stillOpening = !!(openingWork && targetWork && openingWork.cid === targetWork.cid)

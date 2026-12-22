@@ -796,7 +796,7 @@ Item {
         files.coverInFlight[key] = list
         files.caller("parallel_shelf_core", "drawCover", [cid, w, String(dest || "")], function (r) {
             var mine = files.coverInFlight[key] || list
-            delete files.coverInFlight[key]
+            files.coverInFlight = Catalog.without(files.coverInFlight, key)
             var cover = (r && r.ok && r.value && typeof r.value === "object"
                          && typeof r.value.dataUrl === "string") ? r.value : null
             var err = cover ? "" : ((r && r.error) ? String(r.error) : "Could not draw this cover.")
@@ -951,7 +951,7 @@ Item {
             entry.done = true
             entry.deadline = 0
             if (files.renderInFlight[key] === entry)
-                delete files.renderInFlight[key]
+                files.renderInFlight = Catalog.without(files.renderInFlight, key)
             var waiters = entry.waiters.slice(0)
             entry.waiters = []
             var i
@@ -1077,7 +1077,7 @@ Item {
             entry.done = true
             entry.deadline = 0
             if (files.renderInFlight[key] === entry)
-                delete files.renderInFlight[key]
+                files.renderInFlight = Catalog.without(files.renderInFlight, key)
             var waiters = entry.waiters.slice(0)
             entry.waiters = []
             var i

@@ -218,9 +218,9 @@ Item {
             var cid = String(workModel.get(i).cid || "")
             if (!live[cid]) {
                 workModel.remove(i)
-                delete bay.revealed[cid]
-                delete bay.cardReady[cid]
-                delete bay.warmReady[cid]
+                bay.revealed[cid] = false
+                bay.cardReady[cid] = false
+                bay.warmReady[cid] = false
             }
         }
         var keepQueue = []
@@ -228,11 +228,11 @@ Item {
             if (live[bay.staggerQueue[i]])
                 keepQueue.push(bay.staggerQueue[i])
             else
-                delete bay.revealed[bay.staggerQueue[i]]
+                bay.revealed[bay.staggerQueue[i]] = false
         }
         bay.staggerQueue = keepQueue
         for (var k in bay.warmReady) {
-            if (!live[k]) delete bay.warmReady[k]
+            if (!live[k]) bay.warmReady[k] = false
         }
         bay.pumpWarm()
         Qt.callLater(bay.revealNow)
@@ -319,7 +319,7 @@ Item {
 
     function forgetWarmUrl(cid, url) {
         cid = String(cid || "")
-        if (cid && bay.warmUrls[cid] === url) delete bay.warmUrls[cid]
+        if (cid && bay.warmUrls[cid] === url) bay.warmUrls[cid] = ""
     }
 
     function noteWarmFailed(cid) {

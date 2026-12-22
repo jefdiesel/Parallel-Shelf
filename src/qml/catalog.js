@@ -728,6 +728,24 @@ function readPublishers(raw) {
     return out
 }
 
+// A copy of `table` without `key`. A table that is kept never uses `delete`:
+// Qt 6.8 and 6.9 (Basecamp ships 6.9.2) crash in QV4::Object::insertMember
+// when about nine or more keys keep going and coming back. Small tables are
+// copied with this; in big ones the entry is set to "nothing" (null, 0, "").
+function without(table, key) {
+    var next = {}
+    for (var k in table) if (k !== key) next[k] = table[k]
+    return next
+}
+
+// The table with only the last `max` of `keys`.
+function lastKeys(table, keys, max) {
+    if (keys.length <= max) return table
+    var next = {}
+    keys.slice(-max).forEach(function (k) { next[k] = table[k] })
+    return next
+}
+
 function rememberPublisher(raw, cid, pub) {
     cid = cleanText(cid, 200)
     pub = cleanText(pub, 88)
@@ -735,13 +753,7 @@ function rememberPublisher(raw, cid, pub) {
     if (!cid || !pub) return JSON.stringify(map)
     if (map[cid]) return JSON.stringify(map)
     map[cid] = pub
-    var keys = Object.keys(map)
-    if (keys.length > PUBLISHERS_MAX) {
-        var drop = keys.length - PUBLISHERS_MAX
-        var i
-        for (i = 0; i < drop; i++) delete map[keys[i]]
-    }
-    return JSON.stringify(map)
+    return JSON.stringify(lastKeys(map, Object.keys(map), PUBLISHERS_MAX))
 }
 
 function publisherOf(raw, cid) {
@@ -3032,19 +3044,13 @@ function savePosition(raw, cid, chapter, block, nowMs, part, screen, width) {
         keys.sort(function (a, b) {
             return (map[a].updatedAt || 0) - (map[b].updatedAt || 0)
         })
-        var drop = keys.length - POSITIONS_MAX
-        var i
-        for (i = 0; i < drop; i++) delete map[keys[i]]
     }
-    return JSON.stringify(map)
+    return JSON.stringify(lastKeys(map, keys, POSITIONS_MAX))
 }
 
 function removePosition(raw, cid) {
     var key = cleanText(cid, 200)
-    var map = readPositions(raw)
-    if (key && Object.prototype.hasOwnProperty.call(map, key))
-        delete map[key]
-    return JSON.stringify(map)
+    return JSON.stringify(without(readPositions(raw), key))
 }
 
 // Filename fallback for the Add form: drop extension, turn _ / - runs into
@@ -3105,12 +3111,7 @@ function readOverrides(raw) {
         if (hasAuthor) entry.author = author
         out[cid] = entry
     }
-    var outKeys = Object.keys(out)
-    if (outKeys.length > OVERRIDES_MAX) {
-        var drop = outKeys.length - OVERRIDES_MAX
-        for (i = 0; i < drop; i++) delete out[outKeys[i]]
-    }
-    return out
+    return lastKeys(out, Object.keys(out), OVERRIDES_MAX)
 }
 
 function setOverride(raw, cid, title, author) {
@@ -3119,26 +3120,16 @@ function setOverride(raw, cid, title, author) {
     if (!key) return JSON.stringify(map)
     var t = cleanText(title, TITLE_MAX)
     var a = cleanText(author, AUTHOR_MAX)
-    if (Object.prototype.hasOwnProperty.call(map, key))
-        delete map[key]
+    map = without(map, key)
     if (!t && !a)
         return JSON.stringify(map)
     map[key] = { title: t, author: a }
-    var keys = Object.keys(map)
-    if (keys.length > OVERRIDES_MAX) {
-        var drop = keys.length - OVERRIDES_MAX
-        var i
-        for (i = 0; i < drop; i++) delete map[keys[i]]
-    }
-    return JSON.stringify(map)
+    return JSON.stringify(lastKeys(map, Object.keys(map), OVERRIDES_MAX))
 }
 
 function removeOverride(raw, cid) {
     var key = cleanText(cid, 200)
-    var map = readOverrides(raw)
-    if (key && Object.prototype.hasOwnProperty.call(map, key))
-        delete map[key]
-    return JSON.stringify(map)
+    return JSON.stringify(without(readOverrides(raw), key))
 }
 
 function _applyOverrideMap(work, map) {

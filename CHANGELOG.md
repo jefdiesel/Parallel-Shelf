@@ -2,11 +2,6 @@
 
 What changed in each version of Parallel Shelf, newest first.
 
-## Unreleased
-
-- **No more near-empty pages in EPUB books.** A long paragraph that did not fit under a chapter title moved to the next page as a whole and left the title alone. Now it starts on the same page and goes on on the next one, and a heading always stays with its text. Books have fewer pages.
-- **Text size in TXT and MD books.** **A−** and **A+** change it, as in an EPUB. The zoom buttons that were there did nothing.
-
 ## 0.3.16
 
 - **Both shelves show right away at start.** Parallel Shelf used to stay empty until Delivery had connected and the Store had answered. The books you heard from others are now saved, and the next start shows them at once; new ones are added when the Store answers. Books that were taken back or hidden in the meantime do not show. Until the new list arrives, a note at the foot of Parallel Shelf says it is showing last time's books and waiting for Delivery; if Delivery is not running, tap the note to try again.
@@ -15,6 +10,9 @@ What changed in each version of Parallel Shelf, newest first.
 - **Room for many more books.** A shelf holds up to 20,000 books instead of 2,000. Cards far off screen are let go and come back when you scroll to them, a list that brings nothing new is skipped at once, and only what changed is updated.
 - **No more freezes from signature checks.** Every signed book in every announcement used to be checked, about a quarter of a second each. A signature is now checked only when someone takes a book back, which is the only time it matters.
 - **Covers that arrive late reach the right book.** When several covers came in on a second try, only the last one was announced, so the other cards kept waiting.
+- **A rare crash is gone.** In Basecamp, the app could crash, or a cover or page could never arrive, when nine or more of them were being drawn at the same time. The cause is a fault in the version of Qt that Basecamp comes with; Parallel Shelf no longer does what sets it off.
+- **No more near-empty pages in EPUB books.** A long paragraph that did not fit under a chapter title moved to the next page as a whole and left the title alone. Now it starts on the same page and goes on on the next one, and a heading always stays with its text. Books have fewer pages.
+- **Text size in TXT and MD books.** **A−** and **A+** change it, as in an EPUB. The zoom buttons that were there did nothing.
 - **Logos fonts and buttons.** Text is in Public Sans and the logs in Fira Code, the fonts Logos uses; both come with the app. Headings stay in Georgia. Buttons have the shape and orange of the Logos design system.
 - Less work on disk: files that did not change are not written again.
 - Unused code was removed.

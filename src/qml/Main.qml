@@ -417,8 +417,8 @@ Item {
     function forgetShelfCoverMiss(cid) {
         cid = Catalog.cleanText(cid, 200)
         if (!cid) return
-        delete root.shelfCoverMissUntil["pdf:" + cid]
-        delete root.shelfCoverMissUntil["epub:" + cid]
+        root.shelfCoverMissUntil["pdf:" + cid] = 0
+        root.shelfCoverMissUntil["epub:" + cid] = 0
     }
 
     function requestShelfCover(work, kind, onDone) {

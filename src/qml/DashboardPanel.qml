@@ -380,8 +380,7 @@ Item {
                                     var id = logRow.modelData.id
                                     var next = {}
                                     for (var k in panel.openLogRows) next[k] = panel.openLogRows[k]
-                                    if (next[id]) delete next[id]
-                                    else next[id] = true
+                                    next[id] = !next[id]
                                     panel.openLogRows = next
                                 }
                             }

@@ -1,17 +1,34 @@
 # Parallel Shelf
 
-A public library in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). You add books you have the right to share; other people can open and keep them.
+A public library in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). You add books you have the right to share, and anyone else with Parallel Shelf can open and keep them. There is no account and no central server: books travel between people's computers over Logos Storage and Logos Delivery.
 
 ![Parallel Shelf: Your Shelf on the left, Parallel Shelf on the right](docs/shelf.png)
 
 There are two shelves:
 
-- **Your Shelf** (left): books you added on this computer.
-- **Parallel Shelf** (right): books other people shared.
+- **Your Shelf** (left): books you added, and books you kept from other people.
+- **Parallel Shelf** (right): books other people share.
 
-You need **Logos Basecamp 0.4.1 or newer**. What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+**Contents:** [What's new](#whats-new-in-0316) · [Install](#install) · [Use](#use) · [What gets shared](#what-gets-shared) · [Limits](#limits) · [Troubleshooting](#troubleshooting) · [Build and test](#build-and-test) · [License](#license)
+
+## What's new in 0.3.16
+
+- **Both shelves show right away at start.** The books you last heard from others are saved, so you no longer wait for Delivery to see them. A note at the foot of Parallel Shelf says when newer ones are still on their way.
+- **Quicker, sharper covers**, drawn once at the size a card shows them and then saved.
+- **Up to 20,000 books** on a shelf instead of 2,000.
+- **Logos fonts and buttons.**
+
+Every version is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
+
+You need **Logos Basecamp 0.4.1 or newer**.
+
+| Computer | Works |
+| --- | --- |
+| Mac with Apple Silicon (M1 or newer) | Yes |
+| Linux, Intel/AMD or ARM (64-bit) | Yes |
+| Mac with Intel, Windows | No package yet |
 
 1. Open Basecamp. Go to **Settings → Repositories**.
 2. Add this catalog:
@@ -20,47 +37,149 @@ You need **Logos Basecamp 0.4.1 or newer**. What changed in each version is in [
    https://raw.githubusercontent.com/uNexpectedR/Parallel-Shelf/main/logos-repo.json
    ```
 
-3. Leave the built-in Logos repository on. Logos Storage and Logos Delivery have to be installed for the shelf to work.
+3. Leave the built-in Logos repository on. Parallel Shelf needs Logos Storage and Logos Delivery from it.
 4. In Package Manager, install **Parallel Shelf**. Accept **Parallel Shelf Core** and the other packages it asks for.
 5. Open it from your apps. Restart Basecamp if it does not appear yet.
 
-Mac: Apple Silicon (M1 or newer) with the Basecamp `.dmg`. Linux: Intel/AMD with the `.AppImage`. There is no Intel Mac build.
-
 ## Use
 
-**Add a book.** Click **Add a book**, choose a file (PDF, EPUB, TXT or MD) or type a Logos name, add a title and author, then **Share**. It appears on Your Shelf, and other people see it on Parallel Shelf. Only add work you have the right to share.
+### Add a book
 
-**Find a free book.** **Gutenberg Shelf** searches Project Gutenberg's public-domain books, and open-access papers by DOI.
+<img src="docs/add.png" alt="The Add to the shelf window" width="420">
 
-**Open.** Click a book to read it.
+1. Click **Add a book**.
+2. Choose a PDF, EPUB, TXT or MD file, or drop one on the window.
+3. Check the title and author. They are filled in from the file when it has them.
+4. Click **Share**.
 
-**Keep.** Taking a book from Parallel Shelf puts a copy on Your Shelf, and you help share it.
+The book goes on Your Shelf, and other people see it on Parallel Shelf. Only add work you have the right to share.
 
-**Download.** **Download** on a book saves a copy to `Downloads/Parallel Shelf/`.
+**More ways to add** takes a file path, a Logos name (LNS), or a content ID.
 
-**Stop sharing.** Your computer stops offering the file and sends a signed message, so other people's apps hide the book. If someone kept a copy, they keep sharing it. Copies people already downloaded stay with them.
+### Find a free book
 
-**Dashboard.** **Dashboard** in the status bar lists your books and others' with their state, and has a log you can search, expand and copy.
+**Gutenberg Shelf** searches Project Gutenberg's public-domain books by title or author, and finds open-access papers by DOI. What you pick fills in the **Add to the shelf** window, so you can check it before you share it.
+
+Project Gutenberg's books are in the public domain in the USA. Check the law where you live.
+
+### Open and read
+
+<img src="docs/reader.png" alt="The reader, open on a page of Pride and Prejudice" width="560">
+
+Click a book to read it. EPUB books have a chapter list and page numbers for the whole book. You can change the text size in EPUB books and zoom in on PDFs.
+
+| Key | What it does |
+| --- | --- |
+| `→`, `Page Down` or `Space` | Next page |
+| `←`, `Page Up` or `Shift`+`Space` | Previous page |
+| `↑` `↓` | Scroll |
+| `Home` `End` | First or last page |
+| `Ctrl`/`Cmd` with `+` or `−` | Text size (EPUB) |
+| `Esc` | Leave full screen, or close the book |
+
+### Keep
+
+**Opening or downloading someone's book also keeps it.** It moves to Your Shelf with a green **kept** tag, a copy stays on your computer, and your computer helps share it. That is how a book stays available when the person who added it is offline.
+
+To undo it, open the book and click **Remove from my shelf**. The book goes back to Parallel Shelf.
+
+### Download
+
+**Download** saves a copy to `Downloads/Parallel Shelf/`. It never overwrites a file that is already there.
+
+### Edit
+
+Open a book you added and click **Edit** to change its title and author. The change shows only on your computer; other people still see the title it was shared with.
+
+### Stop sharing
+
+Open a book you added and click **Stop sharing**, or use the Dashboard. Your computer stops offering the file and sends a signed message, so other people's apps hide the book. If someone kept a copy, they keep sharing it, and others can still get it. Copies people already downloaded stay with them.
+
+### Dashboard
+
+<img src="docs/dashboard.png" alt="The Dashboard, listing your books and other people's" width="560">
+
+**Dashboard**, in the bar at the bottom, lists your books and other people's with their state. Its **Logs** tab has a log you can search and copy.
 
 ## What gets shared
 
-When you share a book, these go out to everyone over **Logos Delivery**:
+When you share or keep a book, these go out to everyone over **Logos Delivery**:
 
 - its title and author
-- the book's content ID (the address that finds the file)
-- a small cover picture
+- its content ID (the address that finds the file)
+- a small cover picture, if it has one
 - your public signing key, and signatures made with it
 
-The file itself is served from **Logos Storage** by your computer while you share it. Your name, files you did not share, and anything else on your computer are not sent.
+Your computer serves the file itself over **Logos Storage** for as long as you share it. Your name, files you did not share, and anything else on your computer are not sent.
+
+A few features contact a website directly, and only when you use them:
+
+| When you | Parallel Shelf contacts |
+| --- | --- |
+| Search or get a Project Gutenberg book | `gutenberg.org` |
+| Look up a paper by DOI | `openalex.org`, then the site that hosts the PDF |
+| Add a book stored on the Logos chain | `testnet.lez.logos.co` |
+
+Your signing key is made on your computer from its secure random source. It stays in Basecamp's data folder, next to your shelf and saved covers.
+
+## Limits
+
+| | |
+| --- | --- |
+| Books on a shelf | 20,000 |
+| EPUB file | 70 MB |
+| TXT or MD file from someone else | 4 MB |
+| Book from Project Gutenberg, or paper by DOI | 300 MB |
+| Title, and author | 80 characters each |
+
+Audiobooks cannot be played in Basecamp yet. If someone shares one, you can download it.
 
 ## Troubleshooting
 
 - **The app does not appear after install.** Restart Basecamp.
 - **"Couldn't load app".** Quit Basecamp fully and open it again. If it persists, reinstall Parallel Shelf from Package Manager.
-- **Parallel Shelf stays empty or shows Retry.** Logos Delivery is still connecting or no node answered. Wait a moment, then click **Retry**.
-- **A book will not open.** Nobody who has it is online right now. Try again later.
-- **Something else.** Open **Dashboard → Logs**, click an entry to see its details, and copy the log into your report.
+- **"Waiting for Delivery…"** You are looking at last time's books while Logos Delivery connects. New ones appear by themselves.
+- **"Delivery is not running" or "Could not get new books".** Tap the note, or click **Retry**.
+- **A book says it is being fetched.** Logos Storage is still starting. The book opens by itself once Storage is ready.
+- **A book will not open.** Probably nobody who has it is online right now. Try again later.
+- **A book shows only its title.** It was shared without a cover. It still opens.
+- **Something else.** Open **Dashboard → Logs**, copy the log, and add it to [a new issue](https://github.com/uNexpectedR/Parallel-Shelf/issues).
+
+## Build and test
+
+Parallel Shelf is two packages:
+
+| Package | Folder | What it does |
+| --- | --- | --- |
+| `parallel_shelf` | `src/qml` | The app you see, in QML |
+| `parallel_shelf_core` | `core` | Reads files, draws covers and pages, and fetches free books, in C++ |
+
+Build both with [Nix](https://nixos.org/download/). Each command makes an `.lgx` package for the computer you run it on:
+
+```bash
+nix build '.#lgx-portable' -o result-view
+```
+
+```bash
+nix build '.#core-lgx-portable' -o result-core
+```
+
+Run the tests:
+
+```bash
+node --test
+```
+
+```bash
+tests/run-ui.sh
+```
+
+The first runs the catalog and package tests and needs only Node. The second runs the C++ and screen tests and needs Qt 6.5 or newer (6.8 recommended), a C++ compiler and Poppler. [tests.yml](.github/workflows/tests.yml) shows the full setup on Ubuntu.
+
+To measure speed with a big shelf, run `tests/run-bench.sh 10000`.
 
 ## License
 
 [Apache 2.0](LICENSE).
+
+The bundled fonts, Public Sans and Fira Code, are under the SIL Open Font License. Their licenses are in [src/qml/fonts](src/qml/fonts).

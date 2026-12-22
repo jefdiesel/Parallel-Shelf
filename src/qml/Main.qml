@@ -765,21 +765,7 @@ Item {
     }
 
     function pathFor(name) {
-        name = String(name || "")
-        if (!name || name.indexOf("/") >= 0 || name.indexOf(":") >= 0
-                || name.indexOf("..") >= 0 || name.indexOf("file") === 0
-                || name.indexOf("data") === 0)
-            return ""
-        var u = String(Qt.resolvedUrl(name) || "")
-        if (u.indexOf("file:") === 0) {
-            u = u.replace(/^file:\/\//i, "")
-            if (u.indexOf("localhost/") === 0)
-                u = u.substring("localhost".length)
-            try { u = decodeURIComponent(u) } catch (e) {}
-        }
-        if (u.charAt(0) === "/" && u.indexOf(".png") > 0 && u.indexOf(":") < 0)
-            return u
-        return ""
+        return Catalog.viewPngPath(name, Qt.resolvedUrl(String(name || "")))
     }
 
     function paintCover(cid) {
@@ -1376,16 +1362,7 @@ Item {
                 var msg = String((res && res.reason) || "")
                 if (Catalog.isTimeoutError(msg) && paintWatch.running)
                     return
-                paintWatch.stop()
-                root.paintFailed = true
-                if (msg.indexOf("Could not draw") === 0)
-                    root.readingNote = msg
-                else if (msg.indexOf("No local copy") >= 0)
-                    root.readingNote = "Could not draw this page."
-                else if (msg)
-                    root.readingNote = "Could not draw this page. " + msg
-                else
-                    root.readingNote = "Could not draw this page."
+                root.pageNotDrawn(msg)
             })
             return
         }
@@ -1412,16 +1389,7 @@ Item {
             var msg = String(err || "")
             if (Catalog.isTimeoutError(msg) && paintWatch.running)
                 return
-            paintWatch.stop()
-            root.paintFailed = true
-            if (msg.indexOf("Could not draw") === 0)
-                root.readingNote = msg
-            else if (msg.indexOf("No local copy") >= 0)
-                root.readingNote = "Could not draw this page."
-            else if (msg)
-                root.readingNote = "Could not draw this page. " + msg
-            else
-                root.readingNote = "Could not draw this page."
+            root.pageNotDrawn(msg)
         }, item, function (coreErr) {
             if (gen !== root.paintGen) return
             if (!root || !root.isOpen(root.reading, work)) return
@@ -1432,15 +1400,16 @@ Item {
                           && root.readerPanel.pdfEngine.item
             if (curItem && curItem.status === Image.Ready)
                 return
-            paintWatch.stop()
-            root.paintFailed = true
-            if (msg.indexOf("Could not draw") === 0)
-                root.readingNote = msg
-            else if (msg.indexOf("No local copy") >= 0)
-                root.readingNote = "Could not draw this page."
-            else
-                root.readingNote = "Could not draw this page. " + msg
+            root.pageNotDrawn(msg)
         })
+    }
+
+    function pageNotDrawn(msg) {
+        paintWatch.stop()
+        root.paintFailed = true
+        if (msg.indexOf("Could not draw") !== 0)
+            msg = "Could not draw this page." + (msg && msg.indexOf("No local copy") < 0 ? " " + msg : "")
+        root.readingNote = msg
     }
 
     function paintCorePage(work, page) {

@@ -1864,21 +1864,30 @@ function matches(work, query) {
     return blob.indexOf(q) >= 0
 }
 
-// The catalog is written as plain ASCII, so one character is one byte and it
-// can be cut into upload pieces anywhere.
+// The list everyone gets. It never carries dest, source, holdPath or mine.
 function catalogDocument(works) {
+    return bookListText(works, false)
+}
+
+// The list saved here: with mine, and the file name as it is.
+function shelfDocument(works) {
+    return bookListText(works, true)
+}
+
+// Plain ASCII, so one character is one byte and it can be cut into upload
+// pieces anywhere.
+function bookListText(works, own) {
     var list = []
     var i
     for (i = 0; i < (works || []).length; i++) {
         var w = works[i]
         if (!w) continue
-        // Delivery never carries dest, source, holdPath, or mine.
         var item = {
             id: w.id,
             title: w.title,
             author: w.author,
             kind: w.kind,
-            filename: fileNameOf(w.filename) || w.filename,
+            filename: own ? w.filename : (fileNameOf(w.filename) || w.filename),
             cid: w.cid,
             size: w.size,
             addedAt: w.addedAt
@@ -1889,6 +1898,7 @@ function catalogDocument(works) {
         if (name) item.name = name
         var cover = cleanText(w.cover, 200)
         if (cover) item.cover = cover
+        if (own && w.mine) item.mine = true
         list.push(item)
     }
     var text = JSON.stringify({ kind: "parallel-shelf", version: 1, works: list })
@@ -1897,35 +1907,22 @@ function catalogDocument(works) {
     })
 }
 
-function shelfDocument(works) {
-    var list = []
-    var i
-    for (i = 0; i < (works || []).length; i++) {
-        var w = works[i]
-        if (!w) continue
-        var item = {
-            id: w.id,
-            title: w.title,
-            author: w.author,
-            kind: w.kind,
-            filename: w.filename,
-            cid: w.cid,
-            size: w.size,
-            addedAt: w.addedAt
-        }
-        var chain = validChainCid(w.chain)
-        if (chain) item.chain = chain
-        var name = isValidLnsName(w.name) ? w.name : ""
-        if (name) item.name = name
-        var cover = cleanText(w.cover, 200)
-        if (cover) item.cover = cover
-        if (w.mine) item.mine = true
-        list.push(item)
+// The path of a PNG next to the view's files; "" for any other name.
+// `url` is what Qt.resolvedUrl(name) gave.
+function viewPngPath(name, url) {
+    name = String(name || "")
+    if (!name || name.indexOf("/") >= 0 || name.indexOf(":") >= 0
+            || name.indexOf("..") >= 0 || name.indexOf("file") === 0
+            || name.indexOf("data") === 0)
+        return ""
+    var u = String(url || "")
+    if (u.indexOf("file:") === 0) {
+        u = u.replace(/^file:\/\//i, "")
+        if (u.indexOf("localhost/") === 0)
+            u = u.substring("localhost".length)
+        try { u = decodeURIComponent(u) } catch (e) {}
     }
-    var text = JSON.stringify({ kind: "parallel-shelf", version: 1, works: list })
-    return text.replace(/[\u007f-\uffff]/g, function (ch) {
-        return "\\u" + ("0000" + ch.charCodeAt(0).toString(16)).slice(-4)
-    })
+    return u.charAt(0) === "/" && u.indexOf(".png") > 0 && u.indexOf(":") < 0 ? u : ""
 }
 
 function split(text, size) {

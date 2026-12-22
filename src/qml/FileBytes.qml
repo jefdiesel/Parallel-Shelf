@@ -915,6 +915,19 @@ Item {
         }, 15000)
     }
 
+    // Tells core which file this book's pages come from, then calls then().
+    function bindPaintPdf(cid, then) {
+        var pdf = (files.paintPdfCid && files.paintPdfCid !== cid)
+                  ? ""
+                  : Catalog.safeSource(files.paintPdfPath)
+        if (!pdf || pdf.charAt(0) !== "/" || Catalog.isGlobalTmp(pdf)
+                || pdf.indexOf("/Downloads/") >= 0) {
+            then()
+            return
+        }
+        files.rememberSource(cid, pdf, function () { then() })
+    }
+
     function renderPageDataUrl(cid, page, width, done) {
         function fail(err) {
             if (typeof done === "function") done("", err || "")
@@ -982,25 +995,11 @@ Item {
             }
         }
 
-        function bindPdf(then) {
-            var pdf = (files.paintPdfCid && files.paintPdfCid !== cid)
-                      ? ""
-                      : Catalog.safeSource(files.paintPdfPath)
-            if (!pdf || pdf.charAt(0) !== "/" || Catalog.isGlobalTmp(pdf)
-                    || pdf.indexOf("/Downloads/") >= 0) {
-                if (typeof then === "function") then()
-                return
-            }
-            files.rememberSource(cid, pdf, function () {
-                if (typeof then === "function") then()
-            })
-        }
-
         files.watchRender(entry, timeoutMs, function () {
             settleEntry("", "Could not draw this page.")
         })
 
-        bindPdf(fireCore)
+        files.bindPaintPdf(cid, fireCore)
     }
 
     function renderPage(cid, page, width, done, pagesItem, onError) {
@@ -1143,25 +1142,11 @@ Item {
             }
         }
 
-        function bindPdf(then) {
-            var pdf = (files.paintPdfCid && files.paintPdfCid !== cid)
-                      ? ""
-                      : Catalog.safeSource(files.paintPdfPath)
-            if (!pdf || pdf.charAt(0) !== "/" || Catalog.isGlobalTmp(pdf)
-                    || pdf.indexOf("/Downloads/") >= 0) {
-                if (typeof then === "function") then()
-                return
-            }
-            files.rememberSource(cid, pdf, function () {
-                if (typeof then === "function") then()
-            })
-        }
-
         files.watchRender(entry, timeoutMs, function () {
             settleEntry("", entry.dest ? "timeout" : "Could not draw this page.")
         })
 
-        bindPdf(fireCore)
+        files.bindPaintPdf(cid, fireCore)
         if (dest) {
             // Do not wait on hung QtRO. Return the relative name so Image
             // retries until the PNG exists or the 30 s budget expires.

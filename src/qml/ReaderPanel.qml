@@ -1100,40 +1100,10 @@ Rectangle {
         visible: panel.fetching
                  || (panel.showingPdf && !panel.textMode && !panel.pdfReady
                      && String(panel.note).indexOf("Could not draw") !== 0)
-        rotation: 0
 
-        NumberAnimation on rotation {
-            running: readerLoad.visible
-            from: 0
-            to: 360
-            duration: 900
-            loops: Animation.Infinite
-        }
-
-        Canvas {
-            width: 32
-            height: 32
+        Spinner {
             anchors.centerIn: parent
-            onPaint: {
-                var ctx = getContext("2d")
-                var w = width
-                var h = height
-                if (!ctx || w < 4 || h < 4)
-                    return
-                ctx.reset()
-                var cx = w / 2
-                var cy = h / 2
-                var r = Math.min(w, h) / 2 - 2
-                ctx.lineWidth = 2.5
-                ctx.strokeStyle = panel.pal.ink
-                ctx.lineCap = "round"
-                ctx.beginPath()
-                ctx.arc(cx, cy, r, -Math.PI / 2, Math.PI)
-                ctx.stroke()
-            }
-            Component.onCompleted: requestPaint()
-            onWidthChanged: requestPaint()
-            onHeightChanged: requestPaint()
+            ink: panel.pal.ink
         }
     }
 

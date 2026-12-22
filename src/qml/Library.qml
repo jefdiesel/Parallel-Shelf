@@ -7209,10 +7209,7 @@ Item {
         return s || fallback || "The upload failed."
     }
 
-    function shareTimedOut() {
-        if (!sharing) return
-        var stage = shareStage
-        log("share timeout stage=" + stage)
+    function cancelUploads() {
         if (fileSession) call("storage_module", "uploadCancel", [fileSession], function () {})
         if (coverSession) call("storage_module", "uploadCancel", [coverSession], function () {})
         if (catalogBusy && catalogShareGen > 0 && catalogShareGen === shareGen) {
@@ -7225,6 +7222,13 @@ Item {
             catalogWatch.stop()
             catalogChunkWatch.stop()
         }
+    }
+
+    function shareTimedOut() {
+        if (!sharing) return
+        var stage = shareStage
+        log("share timeout stage=" + stage)
+        cancelUploads()
         var msg = (stage === "stage" || stage === "stat")
                   ? "Could not prepare the file in time. Try again."
                   : "Logos Storage did not answer. Try again."
@@ -7574,18 +7578,7 @@ Item {
     }
 
     function cancelShare() {
-        if (fileSession) call("storage_module", "uploadCancel", [fileSession], function () {})
-        if (coverSession) call("storage_module", "uploadCancel", [coverSession], function () {})
-        if (catalogBusy && catalogShareGen > 0 && catalogShareGen === shareGen) {
-            if (catalogSession) call("storage_module", "uploadCancel", [catalogSession], function () {})
-            catalogBusy = false
-            catalogSession = ""
-            catalogGen++
-            catalogChunkGen = 0
-            catalogShareGen = 0
-            catalogWatch.stop()
-            catalogChunkWatch.stop()
-        }
+        cancelUploads()
         shareProgress = 0
         endShare()
     }

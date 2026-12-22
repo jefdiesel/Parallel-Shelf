@@ -110,39 +110,7 @@ Item {
     ListModel { id: warmModel }
 
     // A card's loading circle; a card builds one only while it loads.
-    Component {
-        id: cardSpinner
-        Item {
-            NumberAnimation on rotation {
-                running: true
-                from: 0
-                to: 360
-                duration: 900
-                loops: Animation.Infinite
-            }
-            Canvas {
-                anchors.fill: parent
-                onPaint: {
-                    var ctx = getContext("2d")
-                    var w = width
-                    var h = height
-                    if (!ctx || w < 4 || h < 4)
-                        return
-                    ctx.reset()
-                    var r = Math.min(w, h) / 2 - 2
-                    ctx.lineWidth = 2.5
-                    ctx.strokeStyle = "#f5fbff"
-                    ctx.lineCap = "round"
-                    ctx.beginPath()
-                    ctx.arc(w / 2, h / 2, r, -Math.PI / 2, Math.PI)
-                    ctx.stroke()
-                }
-                Component.onCompleted: requestPaint()
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
-            }
-        }
-    }
+    Component { id: cardSpinner; Spinner {} }
 
     // cid -> card delegate, kept by the cards themselves (added when built,
     // removed when destroyed). A cover refresh for one book reaches only its
@@ -1648,45 +1616,10 @@ Item {
                                                     || bay.actionText.length > 0))
             z: 2
 
-            Item {
+            Spinner {
                 objectName: "shelfLoadCircle"
-                width: 32
-                height: 32
                 anchors.horizontalCenter: parent.horizontalCenter
                 visible: bay.syncing || parent.holding
-                rotation: 0
-
-                NumberAnimation on rotation {
-                    running: visible
-                    from: 0
-                    to: 360
-                    duration: 900
-                    loops: Animation.Infinite
-                }
-
-                Canvas {
-                    anchors.fill: parent
-                    onPaint: {
-                        var ctx = getContext("2d")
-                        var w = width
-                        var h = height
-                        if (!ctx || w < 4 || h < 4)
-                            return
-                        ctx.reset()
-                        var cx = w / 2
-                        var cy = h / 2
-                        var r = Math.min(w, h) / 2 - 2
-                        ctx.lineWidth = 2.5
-                        ctx.strokeStyle = "#f5fbff"
-                        ctx.lineCap = "round"
-                        ctx.beginPath()
-                        ctx.arc(cx, cy, r, -Math.PI / 2, Math.PI)
-                        ctx.stroke()
-                    }
-                    Component.onCompleted: requestPaint()
-                    onWidthChanged: requestPaint()
-                    onHeightChanged: requestPaint()
-                }
             }
 
             Text {

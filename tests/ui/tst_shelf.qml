@@ -914,6 +914,17 @@ Item {
             lib.attachInlineCovers([work], function () { done = true })
             tryVerify(function () { return done }, 1000)
             compare(ana.basecamp.calls.length, before, "made once, then left alone")
+
+            // Three at a time left a damaged one going out for hours.
+            var many = []
+            for (var i = 0; i < 8; i++) many.push(Object.assign({}, work, { cid: "zDvSmallCoverBook" + i }))
+            var saved = 0
+            many.forEach(function (w) { lib.files.writeAll(lib.smallCoverPath(w.cid), good, function () { saved++ }) })
+            tryVerify(function () { return saved === 8 }, 5000)
+            done = false
+            lib.attachInlineCovers(many, function () { done = true })
+            tryVerify(function () { return done }, 13000)
+            compare(many.filter(function (w) { return w.coverPng === Bytes.base64(good) }).length, 8)
         }
 
         // 0.3.14 counted every opened book's memory copy (memory:<cid>)

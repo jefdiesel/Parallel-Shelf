@@ -3462,8 +3462,8 @@ Item {
             if (list[i] && (isMine(list[i]) || isKept(list[i])) && !(smallCoverTries[list[i].cid] >= 3))
                 mine.push(list[i])
         }
-        if (mine.length > 3)
-            mine = mine.slice(0, 3)
+        // One after the other, and 12 seconds at most (below).
+        mine = mine.slice(0, 20)
         if (!mine.length) {
             done()
             return

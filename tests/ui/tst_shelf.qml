@@ -648,6 +648,53 @@ Item {
             compare(storageAfter, storageBefore, "no Storage download for a book held in memory")
         }
 
+        // Opening and closing the PDF reader quickly, also while a page is
+        // still being drawn, must leave the reader working. CI (Qt 6.8.3)
+        // once crashed when the 9-book test opened and closed the reader
+        // nine times in a row, so PR #40 had to avoid that.
+        function test_pdf_reader_survives_rapid_open_and_close() {
+            var pdf = dir + "/farewell-to-westphalia-foss-edition.pdf"
+            var ana = install()
+            running(ana)
+            share(ana, "Farewell to Westphalia", "Jarrad Hope and Peter Ludlow", pdf)
+            share(ana, "Rapid Small Book", "Ana", file("rapid-small.pdf", "%PDF-1.4 rapid small book"))
+            var lib = ana.shelf.library
+            var big = lib.works.filter(function (w) { return w.title === "Farewell to Westphalia" })[0]
+            var small = lib.works.filter(function (w) { return w.title === "Rapid Small Book" })[0]
+            waitPersist(ana, big.cid, 2276462)
+
+            // Close at different moments: at once, while the file is still
+            // being fetched, while page 1 is being drawn, after it shows.
+            var waits = [0, 0, 20, 60, 150, 400, 0, 900]
+            for (var round = 0; round < waits.length; round++) {
+                var work = (round % 3 === 2) ? small : big
+                ana.shelf.open(work)
+                if (waits[round] > 0)
+                    wait(waits[round])
+                if (round === waits.length - 1)
+                    tryVerify(function () { return openedPdf(ana) }, 60000, "round " + round + " opens")
+                if (round % 2 === 1)
+                    ana.shelf.readerPanel.page = 1     // a page turn in flight too
+                ana.shelf.closeReader()
+                compare(ana.shelf.reading, null, "round " + round + " closed")
+                compare(ana.shelf.readingPdf, "", "round " + round + " left no book in the reader")
+            }
+            // Let every late answer from those rounds arrive.
+            wait(1500)
+            compare(ana.shelf.reading, null, "a late answer did not reopen a closed book")
+            compare(ana.shelf.readingPdfUrl, "", "a late page did not paint into the closed reader")
+
+            // The reader still opens and paints a page afterwards.
+            ana.shelf.open(big)
+            tryVerify(function () { return openedPdf(ana) }, 60000, "Farewell opens after the rapid rounds")
+            compare(ana.shelf.readingPages.length, 381)
+            tryVerify(function () {
+                var item = ana.shelf.readerPanel.pdfEngine.item
+                return !!item && item.status === Image.Ready
+            }, 30000, "page 1 is drawn after the rapid rounds")
+            ana.shelf.closeReader()
+        }
+
         // The view kept a whole copy of every book shared in this session
         // (lastShare), with no limit. They are kept under a budget now, the
         // least recently used dropped first; a dropped book still opens from

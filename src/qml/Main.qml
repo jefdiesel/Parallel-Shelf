@@ -65,6 +65,9 @@ Item {
     property bool epubCountAsking: false
     property bool epubCountFailed: false
     property double epubCountStarted: 0
+    // The layout the counts were made for. A size that flickers (a note
+    // shown while a chapter loads) and settles back keeps them.
+    property string epubCountKey: ""
     property var readingChapterCache: ({})
     property int epubLoadGen: 0
     property bool readingTextMode: false
@@ -1596,7 +1599,16 @@ Item {
         })
     }
 
+    // After the layout settles: count again only if pages split differently.
+    function maybeRecountEpubPages() {
+        if (!root.readingEpub || !root.readingEpubInfo) return
+        if (reader.textLayoutKey === root.epubCountKey && (root.epubPageCounts || []).length)
+            return
+        root.restartEpubPageCount()
+    }
+
     function restartEpubPageCount() {
+        root.epubCountKey = reader.textLayoutKey
         root.epubCountGen++
         root.epubCountAsking = false
         root.epubCountFailed = false
@@ -1624,29 +1636,40 @@ Item {
         var counts = root.epubPageCounts || []
         var i
         var missing = -1
+        // Count chapters already read for about 12 ms per tick, then yield
+        // so scrolling and page turns stay smooth.
+        var next = null
+        var t0 = Date.now()
         for (i = 0; i < counts.length; i++) {
-            if (counts[i] >= 0) continue
+            if ((next ? next[i] : counts[i]) >= 0) continue
             var blocks = root.readingChapterCache[i]
             if (blocks && blocks.length) {
-                var n = reader.countTextScreens(blocks)
-                if (n < 0) {           // the reader has no size yet
+                if (Date.now() - t0 > 12) {
+                    if (next) root.epubPageCounts = next
                     epubCountTick.restart()
                     return
                 }
-                var next = counts.slice()
-                next[i] = n
-                root.epubPageCounts = next
-                if (next.indexOf(-1) < 0) {
-                    var total = 0
-                    for (var t = 0; t < next.length; t++) total += next[t]
-                    console.log("parallel-shelf: counted book pages: " + total + " in " + next.length
-                                + " chapters, " + (Date.now() - root.epubCountStarted) + " ms")
-                } else {
+                var n = reader.countTextScreens(blocks)
+                if (n < 0) {           // the reader has no size yet
+                    if (next) root.epubPageCounts = next
                     epubCountTick.restart()
+                    return
                 }
-                return
+                if (!next) next = counts.slice()
+                next[i] = n
+                continue
             }
             if (missing < 0) missing = i
+        }
+        if (next) {
+            root.epubPageCounts = next
+            if (next.indexOf(-1) < 0) {
+                var total = 0
+                for (var t = 0; t < next.length; t++) total += next[t]
+                console.log("parallel-shelf: counted book pages: " + total + " in " + next.length
+                            + " chapters, " + (Date.now() - root.epubCountStarted) + " ms")
+                return
+            }
         }
         if (missing < 0 || root.epubCountAsking || root.epubCountFailed) return
         var coreBusy = library.coreInFlight > 0
@@ -1696,7 +1719,7 @@ Item {
 
     Timer { id: epubCountIdle; interval: 700; repeat: false; onTriggered: root.countNextEpubChapter() }
     Timer { id: epubCountTick; interval: 40; repeat: false; onTriggered: root.countNextEpubChapter() }
-    Timer { id: epubRecountSoon; interval: 400; repeat: false; onTriggered: root.restartEpubPageCount() }
+    Timer { id: epubRecountSoon; interval: 400; repeat: false; onTriggered: root.maybeRecountEpubPages() }
 
     function loadEpubChapter(work, chapterIdx, targetBlock, goToEnd, targetPart, targetScreen, targetWidth) {
         if (!work || !root.isOpen(root.reading, work) || !root.readingEpubInfo) return

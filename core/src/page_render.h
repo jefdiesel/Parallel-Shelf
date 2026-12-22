@@ -456,12 +456,20 @@ inline void parallelShelfKillProc(QProcess *proc)
     proc->waitForFinished(1000);
 }
 
+// `dest` already is a ready PNG of `src`'s size (the same render).
+inline bool parallelShelfSamePngThere(const QString &src, const QString &dest)
+{
+    return parallelShelfPngReady(dest) && QFileInfo(dest).size() == QFileInfo(src).size();
+}
+
 inline bool parallelShelfKeepPngCopy(const QString &src, const QString &dest)
 {
     if (src.isEmpty() || dest.isEmpty() || src == dest)
         return parallelShelfPngReady(dest);
     if (!parallelShelfAllowDiskWrite(dest) || !parallelShelfPngReady(src))
         return false;
+    if (parallelShelfSamePngThere(src, dest))
+        return true;                     // nothing to copy
     QFile::remove(dest);
     if (!QFile::copy(src, dest))
         return false;
@@ -678,6 +686,9 @@ inline QString parallelShelfRenderPage(const QString &rawCid, int page, int widt
 
     if (targetDest.isEmpty() || targetDest == readyCache)
         return readyCache;
+    // The page is already there (asked for again): no copy.
+    if (!targetIsView && parallelShelfSamePngThere(readyCache, targetDest))
+        return targetDest;
 
     if (targetIsView) {
         if (!parallelShelfCopyNewFile(readyCache, targetDest))

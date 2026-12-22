@@ -515,6 +515,74 @@ inline bool parallelShelfWriteJsonAtomic(const QString &resolved, const QByteArr
     return false;
 }
 
+// Parsed index files, kept until the file changes (size or modification
+// time) or this core writes it. A big Parallel Shelf looks up thousands of
+// CIDs that are in no index; each used to read and parse the whole file.
+struct ParallelShelfIndexCacheEntry {
+    qint64 size = -1;
+    qint64 mtimeMs = -1;
+    QJsonObject map;
+};
+
+inline QMutex &parallelShelfIndexCacheLock()
+{
+    static QMutex lock;
+    return lock;
+}
+
+inline QHash<QString, ParallelShelfIndexCacheEntry> &parallelShelfIndexCache()
+{
+    static QHash<QString, ParallelShelfIndexCacheEntry> cache;
+    return cache;
+}
+
+inline void parallelShelfForgetIndexCache(const QString &resolved)
+{
+    QMutexLocker lock(&parallelShelfIndexCacheLock());
+    parallelShelfIndexCache().remove(resolved);
+}
+
+// The index at `resolved` as a JSON object ({} when missing or unreadable).
+inline QJsonObject parallelShelfReadIndexCached(const QString &resolved)
+{
+    const QFileInfo fi(resolved);
+    if (!fi.isFile())
+        return QJsonObject();
+    const qint64 size = fi.size();
+    const qint64 mtime = fi.lastModified().toMSecsSinceEpoch();
+    {
+        QMutexLocker lock(&parallelShelfIndexCacheLock());
+        const auto it = parallelShelfIndexCache().constFind(resolved);
+        if (it != parallelShelfIndexCache().constEnd() && it->size == size && it->mtimeMs == mtime)
+            return it->map;
+    }
+    QFile index(resolved);
+    if (!index.open(QIODevice::ReadOnly))
+        return QJsonObject();
+    ParallelShelfIndexCacheEntry entry;
+    entry.size = size;
+    entry.mtimeMs = mtime;
+    entry.map = QJsonDocument::fromJson(index.readAll()).object();
+    QMutexLocker lock(&parallelShelfIndexCacheLock());
+    if (parallelShelfIndexCache().size() > 64)
+        parallelShelfIndexCache().clear();
+    parallelShelfIndexCache().insert(resolved, entry);
+    return entry.map;
+}
+
+// Writes `map` to the index at `resolved` unless the file already holds it.
+inline bool parallelShelfWriteIndexIfChanged(const QString &resolved, const QJsonObject &map)
+{
+    if (resolved.isEmpty())
+        return false;
+    if (QFileInfo(resolved).isFile() && parallelShelfReadIndexCached(resolved) == map)
+        return true;
+    parallelShelfForgetIndexCache(resolved);
+    const bool ok = parallelShelfWriteJsonAtomic(resolved, QJsonDocument(map).toJson(QJsonDocument::Compact));
+    parallelShelfForgetIndexCache(resolved);
+    return ok;
+}
+
 inline void parallelShelfWriteIndex(const QString &indexPath, const QHash<QString, QString> &map)
 {
     if (indexPath.isEmpty() || !parallelShelfAllowDiskWrite(indexPath))
@@ -525,7 +593,7 @@ inline void parallelShelfWriteIndex(const QString &indexPath, const QHash<QStrin
     QJsonObject obj;
     for (auto it = map.constBegin(); it != map.constEnd(); ++it)
         obj.insert(it.key(), it.value());
-    parallelShelfWriteJsonAtomic(resolved, QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    parallelShelfWriteIndexIfChanged(resolved, obj);
 }
 
 inline void parallelShelfLoadIndexInto(const QString &indexPath, QHash<QString, QString> *map)
@@ -535,11 +603,7 @@ inline void parallelShelfLoadIndexInto(const QString &indexPath, QHash<QString, 
     const QString resolved = parallelShelfResolvePath(indexPath);
     if (resolved.isEmpty() || !parallelShelfAllowDiskRead(resolved))
         return;
-    QFile existing(resolved);
-    if (!existing.open(QIODevice::ReadOnly))
-        return;
-    const QJsonObject obj = QJsonDocument::fromJson(existing.readAll()).object();
-    existing.close();
+    const QJsonObject obj = parallelShelfReadIndexCached(resolved);
     for (auto it = obj.begin(); it != obj.end(); ++it) {
         const QString key = it.key();
         const QString path = parallelShelfPath(it.value().toString());
@@ -561,19 +625,14 @@ inline bool parallelShelfUpdateHoldsIndexLocked(const QString &indexPath,
     const QString resolved = parallelShelfResolvePath(indexPath);
     if (resolved.isEmpty())
         return false;
-    QJsonObject map;
-    QFile existing(resolved);
-    if (existing.open(QIODevice::ReadOnly)) {
-        map = QJsonDocument::fromJson(existing.readAll()).object();
-        existing.close();
-    }
+    QJsonObject map = parallelShelfReadIndexCached(resolved);
     if (memMap) {
         for (auto it = memMap->constBegin(); it != memMap->constEnd(); ++it)
             map.insert(it.key(), it.value());
     }
     if (!cid.isEmpty() && !path.isEmpty())
         map.insert(cid, path);
-    return parallelShelfWriteJsonAtomic(resolved, QJsonDocument(map).toJson(QJsonDocument::Compact));
+    return parallelShelfWriteIndexIfChanged(resolved, map);
 }
 
 inline QString parallelShelfIndexLookup(const QString &indexPath, const QString &cid)
@@ -583,11 +642,7 @@ inline QString parallelShelfIndexLookup(const QString &indexPath, const QString 
     const QString resolved = parallelShelfResolvePath(indexPath);
     if (resolved.isEmpty())
         return QString();
-    QFile index(resolved);
-    if (!index.open(QIODevice::ReadOnly))
-        return QString();
-    const QJsonObject map = QJsonDocument::fromJson(index.readAll()).object();
-    return parallelShelfPath(map.value(cid).toString());
+    return parallelShelfPath(parallelShelfReadIndexCached(resolved).value(cid).toString());
 }
 
 inline QString parallelShelfHoldFile(const QString &cid)
@@ -737,6 +792,8 @@ inline bool parallelShelfRememberSource(const QString &rawCid, const QString &ra
     {
         QMutexLocker lock(&parallelShelfHoldLock());
         parallelShelfLoadIndexInto(sourcesIdx, &parallelShelfSourcePaths());
+        if (parallelShelfSourcePaths().value(cid) == resolved)
+            return true;                 // known already: no index write
         parallelShelfSourcePaths().insert(cid, resolved);
         parallelShelfWriteIndex(sourcesIdx, parallelShelfSourcePaths());
     }
@@ -782,17 +839,15 @@ inline bool parallelShelfRemoveFromIndexLocked(const QString &indexPath,
     const QString resolved = parallelShelfResolvePath(indexPath);
     if (resolved.isEmpty())
         return false;
-    QFile existing(resolved);
-    if (!existing.open(QIODevice::ReadOnly))
+    if (!QFileInfo(resolved).isFile())
         return false;
-    QJsonObject map = QJsonDocument::fromJson(existing.readAll()).object();
-    existing.close();
+    QJsonObject map = parallelShelfReadIndexCached(resolved);
     if (!map.contains(cid))
         return false;
     if (previousPathOut)
         *previousPathOut = parallelShelfPath(map.value(cid).toString());
     map.remove(cid);
-    parallelShelfWriteJsonAtomic(resolved, QJsonDocument(map).toJson(QJsonDocument::Compact));
+    parallelShelfWriteIndexIfChanged(resolved, map);
     return true;
 }
 

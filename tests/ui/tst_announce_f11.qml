@@ -151,8 +151,9 @@ Item {
             }, 3000, "second NotPropagated triggered second retry")
             compare(lib.lastAnnounceHash, network.history[2].hash)
 
-            // No further messageError -> no spurious extra sends.
-            wait(300)
+            // No further messageError -> no spurious extra sends, also not from
+            // the re-announce that was waiting (1.5 s) when these went out.
+            wait(2000)
             compare(network.history.length, 3, "retries stop once delivery succeeds")
         }
 

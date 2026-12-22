@@ -3339,6 +3339,8 @@ Item {
         var cid = unannounced || (announcePending ? (lastAnnounceCid || Catalog.cleanText(saved.catalog, 200)) : "")
         if (!cid && !(announcePending && hasAnnounceWorks)) return
         lastAnnounceAt = Date.now()
+        // This sends the whole list, so one waiting to be sent is not needed.
+        reannounceSoon.stop()
         if (resetBackoff) {
             announceBackoffStep = 0
             announceRetry.stop()

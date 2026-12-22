@@ -2,12 +2,18 @@
 
 What changed in each version of Parallel Shelf, newest first.
 
-## Next release (not released yet)
+## 0.3.14
 
 - **Safer signing keys.** Each install signs the books it shares, so other people can tell a "stop sharing" message really came from you. Until now the key was made from the clock and a weak random number, which someone could have guessed. New keys now come from your computer's secure random source. On the first start of this version, Parallel Shelf makes a new key and announces your books again, signed with it. The old key is kept only so **Stop sharing** still works for books you shared before. If a new key cannot be made, the app says so and does not make a weak one.
 - **Less memory left behind.** A share or download that was cancelled or failed could leave a whole book in memory. That memory is now freed, and one book held in memory is limited to 300 MB.
 - **Add a book.** The **Add to Shelf** button is now called **Add a book**. It takes PDF, EPUB, TXT and MD files.
 - The version shown by the app and sent to free-book sites now always matches the installed version.
+- **Page numbers across the whole EPUB.** An EPUB now shows **Page X of N** for the whole book, and **Go to** takes a page of the whole book. While the pages are being counted the label says **Counting pages…**. Counting reads the chapters in a few large batches, only while nothing else is waiting.
+- **Every book opens on page 1.**
+- **Up and Down arrows scroll** the reader, the shelves and the Dashboard.
+- Paging no longer skips a chapter while the next one is still loading.
+- **Cleaner covers.** A cover much taller or wider than the card is shown whole instead of cut off. A book shared with only a small, blurry thumbnail gets a sharp cover from its file when the file can be fetched.
+- **No more clogs.** A cover that had already arrived could start a loop of thousands of repeated requests. Some "try again shortly" steps were silently lost, which left some covers stuck. Every repeating check now waits for its answer, stops after a limit, or waits longer each time.
 
 ## 0.3.13
 

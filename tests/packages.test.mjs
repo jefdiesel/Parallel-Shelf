@@ -749,8 +749,9 @@ test("release QML is 0.3.6 cover/load plus signed retract, Keep-seeder, AMS Stor
   assert.match(main, /Catalog\.freezeWorkList\(shownOthers, Catalog\.epubsLast\(nextOthers\)\)/)
   // paintAllCovers paints only books new since the last refresh, and a
   // cover refresh reaches only that book's card (no per-card Connections).
-  assert.match(main, /if \(root\.paintedCids\.has\(cid\)\)/)
-  assert.match(main, /if \(root\.coverShown && root\.coverShown\[cid\]\)/)
+  assert.match(main, /var painted = root\.paintedCids/)
+  assert.match(main, /if \(painted\.has\(cid\)\)/)
+  assert.match(main, /if \(shownCovers\[cid\]\)/)
   assert.match(bookcase, /property var cardByCid: new Map\(\)/)
   assert.doesNotMatch(bookcase, /function onCoverRefreshRequested/)
   assert.match(catalog, /function freezeCidOrder/)

@@ -450,17 +450,31 @@ Item {
         saved.readingPositions = Catalog.removePosition(saved.readingPositions, cid)
     }
 
+    // saved.overrides read once per change of its text, not once per book
+    // (dashboard rows, cards, the shelf rebuild all ask per book).
+    property var _overridesParsed: ({ text: null, map: {} })
+    function overridesMap() {
+        var text = String(saved.overrides || "")
+        if (_overridesParsed.text !== text)
+            _overridesParsed = { text: text, map: Catalog.readOverrides(text) }
+        return _overridesParsed.map
+    }
+
     function readOverridesMap() {
-        return Catalog.readOverrides(saved.overrides)
+        return overridesMap()
     }
 
     function displayWork(work) {
         if (!work) return work
-        return Catalog.applyOverride(work, saved.overrides)
+        return Catalog.applyOverrideParsed(work, overridesMap())
     }
 
     function displayWorks(list) {
-        return Catalog.uniqueCards(Catalog.applyOverrides(list || [], saved.overrides))
+        return Catalog.uniqueCards(Catalog.applyOverridesParsed(list || [], overridesMap()))
+    }
+
+    function hiddenCardsText() {
+        return String(saved.hiddenCards || "")
     }
 
     function hasOverride(cid) {
@@ -2048,6 +2062,28 @@ Item {
         }
         if (changed) works = next
         persistShelf()
+    }
+
+    // isMine / isKept for a whole shelf rebuild: the Settings values and
+    // the owned map are read once, not once per book (10,000 books).
+    function ownershipView() {
+        var owned = shelfOwned || {}
+        var locals = parsedSaved("locals", saved.locals || "{}", {})
+        var keptText = String(saved.kept || "")
+        function mine(w) {
+            if (!w) return false
+            if (w.mine) return true
+            var cid = Catalog.cleanText(w.cid, 200)
+            if (!cid) return false
+            return !!owned[cid] || !!Catalog.safeSource(locals[cid])
+        }
+        return {
+            isMine: mine,
+            isKept: function (w) {
+                if (!w || !w.cid || mine(w)) return false
+                return Catalog.isKeptCid(keptText, w.cid)
+            }
+        }
     }
 
     function isMine(work) {

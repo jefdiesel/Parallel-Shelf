@@ -69,9 +69,15 @@ function isNoAnswerError(error) {
     return s.indexOf("timeout") >= 0 || s.indexOf("timed out") >= 0 || s.indexOf("no answer") >= 0
 }
 
+// Already clean text (no control characters, no whitespace other than
+// single inner spaces) is returned as it is, without the per-character
+// rebuild below: cids and titles are cleaned again and again on a big shelf.
+var _notClean = /[\x00-\x1f]|[^\S ]|  |^ | $/
 function cleanText(raw, max) {
     if (raw === null || raw === undefined) return ""
-    var s = String(raw).replace(/^\s+|\s+$/g, "").replace(/\s+/g, " ")
+    var t = typeof raw === "string" ? raw : String(raw)
+    if (t.length <= max && !_notClean.test(t)) return t
+    var s = t.replace(/^\s+|\s+$/g, "").replace(/\s+/g, " ")
     var out = ""
     var i
     for (i = 0; i < s.length && out.length < max; i++) {
@@ -999,7 +1005,20 @@ function inlineCoverDataUrl(raw) {
 // first bytes of a PNG or JPEG are only its header and size, so every PDF page
 // rendered at the same width looked like one picture and showed one cover.
 // FNV-1a over all of it, plus its length.
+// Remembered per picture text: the hash walks every character, and it runs
+// for every card on a shelf rebuild (cover pins, cached cover lookups).
 function inlineCoverKey(raw) {
+    if (!raw) return ""
+    var text = typeof raw === "string" ? raw : String(raw)
+    var hit = _coverKeyMemo.get(text)
+    if (hit !== undefined) return hit
+    var out = inlineCoverKeyUncached(text)
+    if (_coverKeyMemo.size >= MEMO_MAX) _coverKeyMemo.clear()
+    _coverKeyMemo.set(text, out)
+    return out
+}
+
+function inlineCoverKeyUncached(raw) {
     var b64 = cleanInlineCover(raw)
     if (!b64)
         return ""
@@ -1039,7 +1058,7 @@ function inlineCoverLooksBlank(raw) {
     var hit = _blankMemo[key]
     if (hit !== undefined) return hit
     var out = !!inlineCoverLooksBlankUncached(key)
-    _memoRoom()
+    _memoRoom("blank")
     _blankMemo[key] = out
     return out
 }
@@ -2133,15 +2152,20 @@ function publicWork(w) {
 // Thumbnail checks run per book on every shelf rebuild; with thousands of
 // books, re-checking the same text each time cost ~0.7 s per rebuild.
 // Answers are pure, so they are remembered per thumbnail text.
+// Each memo holds up to MEMO_MAX answers (3x WORKS_MAX covers), then
+// starts over. One shared 20,000 count used to empty both at 10,000 covers.
+var MEMO_MAX = 60000
 var _inlineMemo = {}
 var _blankMemo = {}
-var _memoCount = 0
-function _memoRoom() {
-    if (++_memoCount > 20000) {
-        _inlineMemo = {}
-        _blankMemo = {}
-        _memoCount = 0
+var _inlineCount = 0
+var _blankCount = 0
+var _coverKeyMemo = new Map()
+function _memoRoom(which) {
+    if (which === "blank") {
+        if (++_blankCount > MEMO_MAX) { _blankMemo = {}; _blankCount = 0 }
+        return
     }
+    if (++_inlineCount > MEMO_MAX) { _inlineMemo = {}; _inlineCount = 0 }
 }
 
 function cleanInlineCover(raw) {
@@ -2150,7 +2174,7 @@ function cleanInlineCover(raw) {
     var hit = _inlineMemo[key]
     if (hit !== undefined) return hit
     var out = cleanInlineCoverUncached(key)
-    _memoRoom()
+    _memoRoom("inline")
     _inlineMemo[key] = out
     return out
 }
@@ -3222,6 +3246,21 @@ function _applyOverrideMap(work, map) {
     if (ov.author !== undefined) copy.author = ov.author || "Unknown author"
     copy.edited = true
     return copy
+}
+
+// With a map already read by readOverrides (no parse per book).
+function applyOverrideParsed(work, map) {
+    return _applyOverrideMap(work, map || {})
+}
+
+function applyOverridesParsed(works, map) {
+    var list = works || []
+    if (!map || !Object.keys(map).length) return list
+    var out = []
+    var i
+    for (i = 0; i < list.length; i++)
+        out.push(_applyOverrideMap(list[i], map))
+    return out
 }
 
 function applyOverride(work, rawOrMap) {

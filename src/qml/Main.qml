@@ -934,16 +934,19 @@ Item {
     property var paintedCids: new Map()
     function paintAllCovers() {
         var seen = new Map()
+        // Locals: reading a QML property in a 10,000-book loop costs.
+        var list = library.works || []
+        var painted = root.paintedCids
+        var shownCovers = root.coverShown || {}
         var i
-        for (i = 0; i < library.works.length; i++) {
-            var w = library.works[i]
+        for (i = 0; i < list.length; i++) {
+            var w = list[i]
             if (!w || !w.cid) continue
-            var cid = Catalog.cleanText(w.cid, 200)
-            if (!cid) continue
+            var cid = String(w.cid)          // shelf cids are already clean
             seen.set(cid, true)
-            if (root.paintedCids.has(cid))
+            if (painted.has(cid))
                 continue
-            if (root.coverShown && root.coverShown[cid])
+            if (shownCovers[cid])
                 continue
             var ext = Catalog.extensionOf(w.filename)
             if (ext === "pdf" || (ext === "epub" && root.hasSandboxImagesApi()))
@@ -1102,16 +1105,22 @@ Item {
         // last-resort fetch). Hiding it (0.3.9) hid real books for good.
         if (typeof library.checkCoverFiles === "function")
             library.checkCoverFiles(listedWorks)
-        var visibleWorks = library.displayWorks(listedWorks)
+        // Titles and authors edited here, without a sort: the shelf is sorted
+        // once below (uniqueCards), after own and kept books are known.
+        var visibleWorks = (typeof library.overridesMap === "function")
+            ? Catalog.applyOverridesParsed(listedWorks, library.overridesMap())
+            : library.displayWorks(listedWorks)
         var ownMine = []
         var keptMine = []
         var others = []
         var i
+        var view = (typeof library.ownershipView === "function") ? library.ownershipView() : null
+        var q = query
         for (i = 0; i < visibleWorks.length; i++) {
             var w = visibleWorks[i]
-            if (!Catalog.matches(w, query))
+            if (!Catalog.matches(w, q))
                 continue
-            if (root.isOwn(w)) {
+            if (view ? view.isMine(w) : root.isOwn(w)) {
                 if (w.kept) {
                     var ownCopy = {}
                     var ok
@@ -1121,7 +1130,7 @@ Item {
                 } else {
                     ownMine.push(w)
                 }
-            } else if (root.isKept(w)) {
+            } else if (view ? view.isKept(w) : root.isKept(w)) {
                 var keptCopy = {}
                 var k
                 for (k in w) keptCopy[k] = w[k]
@@ -1162,14 +1171,15 @@ Item {
         var mineChanged = !root.sameWorkList(shownMine, nextMine)
         var othersChanged = !root.sameWorkList(shownOthers, nextOthers)
 
+        // Shelf cids are already clean (merge cleaned them).
         var survivingCids = {}
         for (i = 0; i < nextMine.length; i++) {
             if (nextMine[i] && nextMine[i].cid)
-                survivingCids[Catalog.cleanText(nextMine[i].cid, 200)] = true
+                survivingCids[String(nextMine[i].cid)] = true
         }
         for (i = 0; i < nextOthers.length; i++) {
             if (nextOthers[i] && nextOthers[i].cid)
-                survivingCids[Catalog.cleanText(nextOthers[i].cid, 200)] = true
+                survivingCids[String(nextOthers[i].cid)] = true
         }
 
         // Release any prior temporary cover pins for cards no longer shown.
@@ -1220,13 +1230,28 @@ Item {
             shownOthers = nextOthers
         if (mineChanged || othersChanged || !root.sameWorkList(shown, nextShown))
             shown = nextShown
-        root.rebuildDashboard()
+        // The dashboard lists the two shelves and the hidden cards: rebuild
+        // it only when one of them (or an edited title) changed.
+        var dashInputs = [shownMine, shownOthers,
+                          typeof library.hiddenCardsText === "function" ? library.hiddenCardsText() : "",
+                          library.overridesRev]
+        var lastInputs = root._dashInputs
+        if (!lastInputs || lastInputs[0] !== dashInputs[0] || lastInputs[1] !== dashInputs[1]
+                || lastInputs[2] !== dashInputs[2] || lastInputs[3] !== dashInputs[3]) {
+            root._dashInputs = dashInputs
+            root.rebuildDashboard()
+        }
         root.paintAllCovers()
     }
 
-    function dashRowFor(work, state, canStop) {
-        var shownWork = (library && typeof library.displayWork === "function")
-            ? (library.displayWork(work) || work) : work
+    property var _dashInputs: null
+
+    // overrides: library.overridesMap(), read once by rebuildDashboard.
+    function dashRowFor(work, state, canStop, overrides) {
+        var shownWork = overrides
+            ? (Catalog.applyOverrideParsed(work, overrides) || work)
+            : ((library && typeof library.displayWork === "function")
+               ? (library.displayWork(work) || work) : work)
         return {
             cid: shownWork && shownWork.cid ? String(shownWork.cid) : "",
             title: shownWork && shownWork.title ? String(shownWork.title) : "",
@@ -1259,16 +1284,19 @@ Item {
         var others = []
         var seen = {}
         var i
+        var view = (library && typeof library.ownershipView === "function") ? library.ownershipView() : null
+        var overrides = (library && typeof library.overridesMap === "function") ? library.overridesMap() : null
         var mine = shownMine || []
         for (i = 0; i < mine.length; i++) {
             var w = mine[i]
             if (!w || !w.cid) continue
             var cid = String(w.cid)
             seen[cid] = true
-            if (root.isOwn(w) || root.isKept(w))
-                yours.push(root.dashRowFor(w, "sharing", true))
+            var held = view ? (view.isMine(w) || view.isKept(w)) : (root.isOwn(w) || root.isKept(w))
+            if (held)
+                yours.push(root.dashRowFor(w, "sharing", true, overrides))
             else
-                yours.push(root.dashRowFor(w, "Living on Parallel Shelf", false))
+                yours.push(root.dashRowFor(w, "Living on Parallel Shelf", false, overrides))
         }
         var hidden = (library && typeof library.hiddenCardList === "function")
             ? library.hiddenCardList() : []
@@ -1276,13 +1304,13 @@ Item {
             var h = hidden[i]
             if (!h || !h.cid || seen[String(h.cid)]) continue
             seen[String(h.cid)] = true
-            yours.push(root.dashRowFor(h, "hidden here", false))
+            yours.push(root.dashRowFor(h, "hidden here", false, overrides))
         }
         var para = shownOthers || []
         for (i = 0; i < para.length; i++) {
             var o = para[i]
             if (!o || !o.cid || seen[String(o.cid)]) continue
-            others.push(root.dashRowFor(o, "Living on Parallel Shelf", false))
+            others.push(root.dashRowFor(o, "Living on Parallel Shelf", false, overrides))
         }
         if (!root.sameDashList(dashYours, yours))
             dashYours = yours

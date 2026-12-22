@@ -1813,11 +1813,19 @@ Item {
         works = stampLocals(Catalog.uniqueCards(works || []))
         persistUniqueKept()
         rememberDownloaded(cid)
+        // The hold record is written in the background. If the book was
+        // removed meanwhile, a late write would put its record back: undo it.
+        function stillKept() {
+            if (Catalog.isKeptCid(saved.kept, cid)) return true
+            if (files && typeof files.forgetHold === "function")
+                files.forgetHold(cid, function () {})
+            return false
+        }
         if (resolvedPath) {
             rememberHold(cid, resolvedPath)
             if (files && typeof files.bindHold === "function") {
                 files.bindHold(cid, resolvedPath, function (ok, stored) {
-                    if (ok && stored) rememberHold(cid, stored)
+                    if (ok && stored && stillKept()) rememberHold(cid, stored)
                 })
             }
             if (files && typeof files.rememberSource === "function"
@@ -1827,7 +1835,7 @@ Item {
         } else if (rawBytes && rawBytes.length && !Catalog.isPageStub(rawBytes)
                 && files && typeof files.persistHold === "function") {
             files.persistHold(cid, rawBytes, function (ok, holdPath) {
-                if (ok && holdPath) rememberHold(cid, holdPath)
+                if (ok && holdPath && stillKept()) rememberHold(cid, holdPath)
             })
         }
         keptRev++

@@ -48,6 +48,13 @@ plugin_dir="$repo/tests/TestFileBytes"
 
 work=/tmp/parallel-shelf-tests
 rm -rf "$work"
+# On macOS Qt keeps the test organization's data under ~/Library even with
+# HOME pointed at $work below, so files from an earlier run leak into this
+# one. Clear only those two test folders (named after the test organization).
+if [ "$(uname)" = "Darwin" ]; then
+  rm -rf "$HOME/Library/Caches/parallel-shelf-tests" \
+         "$HOME/Library/Application Support/parallel-shelf-tests"
+fi
 mkdir -p "$work/config" "$work/Downloads" "$work/Desktop" "$work/Documents" \
   "$work/picker-dir/ZetaFolder" "$work/picker-dir/AlphaFolder" \
   "$work/picker-recent/Downloads/Nested" "$work/picker-recent/Desktop" "$work/picker-recent/Documents" \

@@ -11,6 +11,8 @@ What changed in each version of Parallel Shelf, newest first.
 - **Announcements no longer get stuck after opening a book.** After a PDF or text book opened, the app held back every announcement of your shelf until you opened another book.
 - **A stuck Delivery no longer stops the connection check for good.** If Delivery does not answer within 30 seconds, the app asks again.
 - **The shelf updates at once** after something you do (Stop sharing, an edit); only bursts of changes are merged.
+- **Sharp covers for your own PDFs.** Your own PDF's card showed the small, blurry thumbnail made for other people; it now draws page 1 from your file.
+- Removing a kept book right after opening it no longer leaves its stored-copy record behind.
 - The screen tests pass again (they had been red since before 0.3.12).
 
 ## 0.3.14

@@ -1586,16 +1586,8 @@ Item {
             root.restartEpubPageCount()
             if (info.coverDataUrl && root.hasSandboxImagesApi())
                 root.paintCover(work.cid)
-            var savedPos = library.savedReadingPosition(work.cid)
-            var startChapter = savedPos
-                ? Math.max(0, Math.min(info.chapters.length - 1, savedPos.chapter))
-                : 0
-            var startBlock = savedPos ? Math.max(0, savedPos.block) : 0
-            var startPart = savedPos ? Math.max(0, savedPos.part || 0) : 0
-            var startScreen = (savedPos && savedPos.screen !== undefined && savedPos.width > 0)
-                ? Math.max(0, savedPos.screen) : -1
-            var startWidth = (savedPos && savedPos.width > 0) ? savedPos.width : 0
-            root.loadEpubChapter(work, startChapter, startBlock, false, startPart, startScreen, startWidth)
+            // Every book opens on page 1.
+            root.loadEpubChapter(work, 0, 0, false, 0, 0, 0)
         })
     }
 
@@ -1807,10 +1799,9 @@ Item {
         if (!work || !root.isOpen(root.reading, work) || root.readingEpub) return
         var n = root.readingPages.length
         if (!n) return
-        var saved = library.savedReadingPosition(work.cid)
-        var target = saved ? Math.max(0, Math.min(n - 1, saved.chapter)) : 0
-        if (target > 0 && reader.page !== target)
-            reader.page = target
+        // Every book opens on page 1.
+        if (reader.page !== 0)
+            reader.page = 0
         root.readingPosReady = true
     }
 

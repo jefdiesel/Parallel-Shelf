@@ -477,7 +477,7 @@ Item {
                 name: "pride-and-prejudice-epub"
             }
             ben.shelf.library.works = [stalledWork]
-            ben.shelf.refresh()
+            ben.shelf.refreshNow()
 
             ben.shelf.open(ben.shelf.shownOthers[0])
             tryVerify(function () {
@@ -516,7 +516,7 @@ Item {
                 chain: badChainCid
             }
             carol.shelf.library.works = [badWork]
-            carol.shelf.refresh()
+            carol.shelf.refreshNow()
             carol.shelf.open(carol.shelf.shownOthers[0])
             tryVerify(function () {
                 return carol.shelf.readingNote.indexOf("SHA-256") >= 0

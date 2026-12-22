@@ -77,10 +77,17 @@ Item {
         function share(person, title, author, path) {
             var library = person.shelf.library
             var before = library.works.length
+            var beforeCids = library.works.map(function (w) { return w.cid })
             library.share(title, author, path)
             tryVerify(function () {
                 return !library.sharing && library.works.length === before + 1
             }, 20000, "share completed")
+            // The shelf is rebuilt a moment after the works change (refresh is
+            // debounced): wait for the card, as a person would see it.
+            var fresh = library.works.filter(function (w) { return beforeCids.indexOf(w.cid) < 0 })[0]
+            tryVerify(function () {
+                return !!fresh && person.shelf.shown.some(function (w) { return w && w.cid === fresh.cid })
+            }, 5000, "the shared book is on Your Shelf")
             tryVerify(function () { return !library.catalogBusy }, 5000, "catalog published")
         }
 

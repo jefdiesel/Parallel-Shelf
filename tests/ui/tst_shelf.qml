@@ -119,10 +119,17 @@ Item {
         function share(person, title, author, path) {
             var library = person.shelf.library
             var before = library.works.length
+            var beforeCids = library.works.map(function (w) { return w.cid })
             library.share(title, author, path)
             tryVerify(function () {
                 return !library.sharing && library.works.length === before + 1
             }, 20000, "the work is added")
+            // The shelf is rebuilt a moment after the works change (refresh is
+            // debounced): wait for the card, as a person would see it.
+            var fresh = library.works.filter(function (w) { return beforeCids.indexOf(w.cid) < 0 })[0]
+            tryVerify(function () {
+                return !!fresh && person.shelf.shown.some(function (w) { return w && w.cid === fresh.cid })
+            }, 5000, "the shared book is on Your Shelf")
         }
 
         function savedDest(person) {
@@ -534,7 +541,7 @@ Item {
                 addedAt: 1
             }
             ana.shelf.library.works = [work]
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             ana.shelf.open(ana.shelf.shownOthers[0])
             tryVerify(function () {
                 return String(ana.shelf.readingNote) === Catalog.OFFLINE_BOOK
@@ -570,6 +577,95 @@ Item {
                 return false
             }, 5000, "restart re-advertises local CID via manifests() + setAdvertise()")
             compare(restarted.basecamp.advertised[cid], true)
+        }
+
+        // 0.3.14 counted every opened book's memory copy (memory:<cid>)
+        // against an 8-key cap, so from the 9th book on the copy was refused,
+        // silently; and nothing read those copies back. Copies are now never
+        // refused (older ones make room under a byte budget), and a book whose
+        // file is gone opens from its copy before asking Storage again.
+        function test_ninth_book_still_opens_from_memory() {
+            var ana = install()
+            running(ana)
+            var lib = ana.shelf.library
+            function forgetViewCopies() {
+                lib.shareHold = ({})
+                lib.lastShare = ({})
+                lib.lastShareFile = ({})
+                lib.lastShareCid = ""
+                lib.lastShareBytes = ""
+            }
+            var works = []
+            var dests = []
+            for (var i = 1; i <= 9; i++) {
+                share(ana, "Memory Book " + i, "Ana", file("memory-" + i + ".pdf", "%PDF-1.4 memory book " + i))
+                var w = lib.works.filter(function (x) { return x.title === "Memory Book " + i })[0]
+                waitPersist(ana, w.cid, w.size)
+                // wipeHold empties all core memory; keep the earlier books' copies.
+                var keepHeld = ana.basecamp.held
+                wipeHold(ana, w.cid)
+                ana.basecamp.held = keepHeld
+                delete ana.basecamp.held["memory:" + w.cid]
+                dropSource(ana, w.cid)
+                wipeSource(ana, w.cid)
+                forgetViewCopies()
+                w = lib.works.filter(function (x) { return x.title === "Memory Book " + i })[0]
+                ana.shelf.open(w)
+                tryVerify(function () { return openedPdf(ana) && ana.shelf.readingPdf === "%PDF-1.4 memory book " + i },
+                          8000, "book " + i + " opens")
+                dests.push(savedDest(ana))
+                ana.shelf.closeReader()
+                works.push(w)
+            }
+            for (var k = 0; k < 9; k++)
+                verify(ana.basecamp.held["memory:" + works[k].cid] !== undefined,
+                       "book " + (k + 1) + "'s memory copy was kept")
+
+            // The 9th book's downloaded file is gone and the view holds
+            // nothing: it opens from its memory copy, not from Storage.
+            var ninth = works[8]
+            verify(dests[8].length > 0, "the 9th book was saved on disk")
+            var gone = false
+            Bytes.writeFile(dests[8], "GONE", function () { gone = true })
+            tryVerify(function () { return gone }, 3000)
+            lib.files.sizes = ({})
+            forgetViewCopies()
+            var storageBefore = 0
+            var c
+            for (c = 0; c < ana.basecamp.calls.length; c++)
+                if (ana.basecamp.calls[c].method === "downloadToUrl") storageBefore++
+            ana.shelf.open(ninth)
+            tryVerify(function () { return openedPdf(ana) }, 8000, "the 9th book opens again")
+            compare(ana.shelf.readingPdf, "%PDF-1.4 memory book 9")
+            compare(lib.lastFetchFrom, "memory")
+            var storageAfter = 0
+            for (c = 0; c < ana.basecamp.calls.length; c++)
+                if (ana.basecamp.calls[c].method === "downloadToUrl") storageAfter++
+            compare(storageAfter, storageBefore, "no Storage download for a book held in memory")
+        }
+
+        // The view kept a whole copy of every book shared in this session
+        // (lastShare), with no limit. They are kept under a budget now, the
+        // least recently used dropped first; a dropped book still opens from
+        // its file on disk.
+        function test_view_copies_stay_under_budget() {
+            var ana = install()
+            running(ana)
+            var lib = ana.shelf.library
+            lib.viewCopyBudgetChars = 50000
+            var body = Array(20001).join("x")
+            for (var i = 1; i <= 5; i++)
+                share(ana, "Budget Book " + i, "Ana", file("budget-" + i + ".txt", "Budget book " + i + " " + body))
+            var total = 0
+            for (var k in lib.lastShare) total += String(lib.lastShare[k] || "").length
+            verify(total <= 50000, "view copies stay under the budget (" + total + " chars)")
+            var newest = lib.works.filter(function (w) { return w.title === "Budget Book 5" })[0]
+            verify(!!lib.lastShare[newest.cid], "the newest book's copy is kept")
+            var first = lib.works.filter(function (w) { return w.title === "Budget Book 1" })[0]
+            verify(!lib.lastShare[first.cid], "the oldest copy was dropped")
+            ana.shelf.open(first)
+            tryVerify(function () { return ana.shelf.readingPages.join("").indexOf("Budget book 1 ") === 0 }, 8000,
+                      "a book whose copy was dropped still opens")
         }
 
         function test_a_pdf_is_shown_from_memory() {
@@ -1466,7 +1562,7 @@ Item {
             var work = farewellWork("empty-fetch-id")
             work.cid = cid
             ana.shelf.library.works = [work]
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             var t0 = new Date().getTime()
             ana.shelf.open(ana.shelf.shown[0])
             tryVerify(function () {
@@ -1519,7 +1615,7 @@ Item {
                 farewellWork("id2"),
                 farewellWork("id3")
             ])
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             compare(ana.shelf.library.works.length, 1)
             compare(ana.shelf.shown.length, 1)
             compare(ana.shelf.library.works[0].title, "Farewell to Westphalia")
@@ -1557,7 +1653,7 @@ Item {
             var work = farewellWork("retry-local-miss")
             work.cid = cid
             ana.shelf.library.works = [work]
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             ana.shelf.open(ana.shelf.shown[0])
             tryVerify(function () { return openedPdf(ana) }, 20000,
                       "a catalog-only card fetches from Storage with downloadToUrl")
@@ -2004,14 +2100,14 @@ Item {
             share(ana, "River Walks", "Nia", file("walks.txt", "walks"))
             share(ana, "Night Reading", "Cal", file("reading.txt", "sound"))
             ana.shelf.query = "nia"
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             compare(ana.shelf.shown.length, 1)
             compare(ana.shelf.shown[0].title, "River Walks")
             ana.shelf.query = "night"
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             compare(ana.shelf.shown[0].title, "Night Reading")
             ana.shelf.query = "nothing like this"
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             compare(ana.shelf.emptyTitle(), "Nothing matches that search")
         }
 
@@ -2753,7 +2849,7 @@ Item {
 
             // Removing the card from the shelf releases the cover sandbox URL too.
             ana.shelf.query = "no-such-title-zz"
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             tryVerify(function () {
                 return ana.basecamp.sandboxImages.activeCount() === 0
             }, 5000, "cover sandbox URL is released when its delegate is destroyed")
@@ -2843,7 +2939,7 @@ Item {
             ana.shelf.library.onHistoryFallback()
             share(ben, "Another Book", "Ben", file("another-r6.txt", Bytes.utf8("hello from ben\n")))
             has(ana, 2)
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             ana.shelf.library.saveOverride(work.cid, "Farewell (Renamed)", "Jarrad Hope and Peter Ludlow")
             tryVerify(function () {
                 var c = findChild(ana.shelf, "cardCoverImage")
@@ -2874,7 +2970,7 @@ Item {
             // Closing reader and hiding the card still releases coverUrl with zero leak.
             ana.shelf.closeReader()
             ana.shelf.query = "no-such-title-zz"
-            ana.shelf.refresh()
+            ana.shelf.refreshNow()
             tryVerify(function () {
                 return ana.basecamp.sandboxImages.activeCount() === 0
             }, 5000, "cover sandbox URL is released when card is removed")

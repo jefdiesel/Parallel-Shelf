@@ -130,6 +130,20 @@ Item {
         holdLoading = false
     }
 
+    // An open is over once its book is delivered, by any route. While
+    // openingWork is set, announce() holds every announce, so leaving it set
+    // after a PDF or text book opened held them until the next open.
+    function openDelivered(work) {
+        var cid = work && work.cid ? String(work.cid) : ""
+        if (!openingWork || (cid && String(openingWork.cid) !== cid)) return
+        openWatch.stop()
+        openingWork = null
+        holdLoading = false
+    }
+    onTextReady: function (work, text) { openDelivered(work) }
+    onBytesReady: function (work, bytes) { openDelivered(work) }
+    onFileReady: function (work, path) { openDelivered(work) }
+
     property var host: null                 // the logos object, from Main or Basecamp
     property var bridge: null
     property int bridgeTries: 0
@@ -294,7 +308,6 @@ Item {
     property int fileLen: 0
     property int fileChunk: 65536
     property int fileGen: 0
-    property string fileHold: ""
     property var fileParts: []
     property var shareHold: ({})
     property var lastShare: ({})
@@ -514,7 +527,9 @@ Item {
     // With an old key (made before keys came from the core) loaded, the new key replaces it and the
     // old one is kept for retracts only.
     function requestSecureIdentity() {
-        if (identityRequesting || isSettingsTestOrg()) return
+        // Test installs make keys too (FakeBasecamp answers newSeed);
+        // persistPublisher() is what skips saving them.
+        if (identityRequesting) return
         if (!lib.bridge) {
             // findBridge() asks again once Basecamp's modules can be called.
             identityWantsSeed = true
@@ -966,9 +981,13 @@ Item {
     Timer { id: historyFallback; interval: lib.historyFallbackMs; repeat: false; onTriggered: lib.onReconnectTimer() }
     Timer { id: reconnectTimer; interval: 5000; repeat: false; onTriggered: lib.onReconnectTimer() }
     // Every 2 s until Connected, then every 10 s; never a second question
-    // while Delivery has not answered the last one.
+    // while Delivery has not answered the last one, unless that one has gone
+    // unanswered for connectionPollStaleMs (then it is given up on).
     Timer { id: connectionPoll; interval: lib.deliveryConnected ? 10000 : 2000; repeat: true; onTriggered: lib.pollConnection() }
     property bool connectionPollBusy: false
+    property double connectionPollAt: 0
+    property int connectionPollGen: 0
+    property int connectionPollStaleMs: 30000
     Timer { id: connectedGiveUp; interval: 120000; repeat: false; onTriggered: lib.onConnectedGiveUp() }
     Timer { id: persistSyncLogTimer; interval: 800; repeat: false; onTriggered: lib.flushSyncLog() }
     Timer { id: delayTick; interval: 100; repeat: true; onTriggered: lib.flushDelayQ() }
@@ -2688,10 +2707,19 @@ Item {
     }
 
     function pollConnection() {
-        if (connectionPollBusy)
-            return
+        if (connectionPollBusy) {
+            if (Date.now() - connectionPollAt < connectionPollStaleMs)
+                return
+            stampLog("Delivery did not answer the connection check in "
+                     + Math.round(connectionPollStaleMs / 1000) + "s. Asking again.")
+        }
         connectionPollBusy = true
+        connectionPollAt = Date.now()
+        var gen = ++connectionPollGen
         call("delivery_module", "getConnectionStatus", [], function (r) {
+            // A late answer to a check already given up on changes nothing.
+            if (gen !== connectionPollGen)
+                return
             connectionPollBusy = false
             if (!r)
                 return
@@ -4232,6 +4260,15 @@ Item {
 
     function hasPreview(work) {
         if (!work) return false
+        // Your own and kept books are always shown: their file is here (or
+        // was), and hiding one would hide its Stop sharing / Remove too.
+        if (isMine(work) || isKept(work))
+            return true
+        // A text book has no cover picture at all: its title card is its
+        // cover, so someone else's TXT or MD book is shown too.
+        var ext = Catalog.extensionOf(work.filename)
+        if (ext === "txt" || ext === "md")
+            return true
         if (Catalog.cleanText(work.cover, 200) || Catalog.cleanInlineCover(work.coverPng))
             return true
         if (hasDrawnCover(work.cid))
@@ -4443,6 +4480,38 @@ Item {
         return path
     }
 
+    // Whole-book copies this view keeps (lastShare) are only a fast path:
+    // every shared book also has its hold file on disk. They are kept under
+    // viewCopyBudgetChars in all (QML strings are UTF-16: about twice that in
+    // bytes), the least recently used dropped first, never the newest one.
+    property real viewCopyBudgetChars: 48 * 1024 * 1024
+    property var viewCopyUsed: ({})
+    property int viewCopyTick: 0
+
+    function touchViewCopy(cid) {
+        viewCopyUsed[cid] = ++viewCopyTick
+    }
+
+    function trimViewCopies(keepCid) {
+        var total = 0
+        var k
+        for (k in lastShare) total += String(lastShare[k] || "").length
+        while (total > viewCopyBudgetChars) {
+            var oldest = ""
+            for (k in lastShare) {
+                if (k === keepCid) continue
+                if (!oldest || (viewCopyUsed[k] || 0) < (viewCopyUsed[oldest] || 0)) oldest = k
+            }
+            if (!oldest) return
+            var size = String(lastShare[oldest] || "").length
+            dropCachedBytes(oldest)
+            delete viewCopyUsed[oldest]
+            total -= size
+            log("view copy of " + oldest + " freed (" + Math.round(size / 1048576) + " M chars) to stay under "
+                + Math.round(viewCopyBudgetChars / 1048576) + " M")
+        }
+    }
+
     function keepLastShare(cid, bytes, path, own) {
         cid = Catalog.cleanText(cid, 200)
         if (!cid || !bytes || !bytes.length) return
@@ -4455,6 +4524,8 @@ Item {
         lastShare = next
         lastShareCid = cid
         lastShareBytes = copy
+        touchViewCopy(cid)
+        trimViewCopies(cid)
         // PdfDocument must not open ~/Downloads (Mac TCC). Prefer the
         // staged AppData copy this view still holds.
         path = paintPathOf(path) || paintPathOf(fileDisk) || paintPathOf(fileSource)
@@ -4499,6 +4570,7 @@ Item {
     function lastShareOf(cid) {
         cid = Catalog.cleanText(cid, 200)
         if (!cid || !lastShare) return ""
+        if (lastShare[cid]) touchViewCopy(cid)
         return lastShare[cid] || ""
     }
 
@@ -4529,7 +4601,9 @@ Item {
         next[cid] = lastShareOf(cid)
         shareHold = next
         if (files && typeof files.writeAll === "function")
-            files.writeAll("memory:" + cid, bytes, function () {})
+            files.writeAll("memory:" + cid, bytes, function (wrote) {
+                pullHeldNotes(wrote ? "" : ("Could not keep " + bookPhraseForCid(cid) + " in memory."))
+            })
         if (!skipDisk && files && typeof files.persistHold === "function") {
             files.persistHold(cid, bytes, function () {})
         }
@@ -4923,7 +4997,7 @@ Item {
         chainFallbackWatch.stop()
         var droppedCid = job ? job.cid : ""
         if (job && job.cid && !job.path)
-            discardHeld(job.cid, "cancelled")
+            discardHeld("memory:partial:" + job.cid, "cancelled")
         job = null
         jobBytes = ""
         jobWant = 0
@@ -5263,84 +5337,6 @@ Item {
         fetchFailed(work, isMine(work) ? Catalog.CHOOSE_AGAIN : Catalog.OFFLINE_BOOK)
     }
 
-    function readLocal(work, want, done, onProgress) {
-        if (typeof done !== "function") return
-        var cached = lastShareOf(work.cid)
-        if (Catalog.shareHit(cached, want, work.filename)) {
-            lastFetchFrom = "lastShare"
-            log("fetch lastShare cid=" + work.cid + " bytes=" + cached.length)
-            done(cached)
-            return
-        }
-        cached = heldShared(work.cid, want, work.filename)
-        if (cached) {
-            lastFetchFrom = "ram"
-            log("fetch ram cid=" + work.cid + " bytes=" + cached.length)
-            done(cached)
-            return
-        }
-        function tryRam() {
-            cached = heldShared(work.cid, want, work.filename)
-            if (cached) {
-                lastFetchFrom = "ram"
-                log("fetch ram cid=" + work.cid + " bytes=" + cached.length)
-                done(cached)
-                return
-            }
-            var mem = "memory:" + work.cid
-            var n = files && typeof files.fileSize === "function" ? files.fileSize(mem) : -1
-            if (n > 0 && (want <= 0 || n >= want) && files && typeof files.readPiece === "function") {
-                files.readPiece(mem, 0, n, function (bytes) {
-                    if (Catalog.shareHit(bytes, want, work.filename)) {
-                        lastFetchFrom = "memory"
-                        log("fetch memory cid=" + work.cid + " bytes=" + bytes.length)
-                        holdShared(work.cid, bytes, true)
-                        done(bytes)
-                        return
-                    }
-                    done("")
-                })
-                return
-            }
-            done("")
-        }
-        function trySource() {
-            var path = cardSource(work)
-            if (!path || !files || typeof files.readAll !== "function") {
-                tryRam()
-                return
-            }
-            files.readAll(path, want, onProgress, function (bytes) {
-                if (Catalog.shareHit(bytes, want, work.filename)
-                        || Catalog.shareHit(bytes, bytes.length, work.filename)) {
-                    lastFetchFrom = "source"
-                    log("fetch source cid=" + work.cid + " bytes=" + bytes.length)
-                    lastLocalMiss = ""
-                    keepLastShare(work.cid, bytes)
-                    holdShared(work.cid, bytes, true)
-                    done(bytes)
-                    return
-                }
-                tryRam()
-            })
-        }
-        if (files && typeof files.loadHold === "function") {
-            files.loadHold(work.cid, want, function (bytes) {
-                if (Catalog.shareHit(bytes, want, work.filename)) {
-                    lastFetchFrom = "hold"
-                    log("fetch hold cid=" + work.cid + " bytes=" + bytes.length)
-                    lastLocalMiss = ""
-                    holdShared(work.cid, bytes, true)
-                    done(bytes)
-                    return
-                }
-                trySource()
-            }, onProgress)
-            return
-        }
-        trySource()
-    }
-
     function takeBytes(work, done, onProgress) {
         if (typeof done !== "function") return
         var want = work && work.size > 0 ? work.size : 0
@@ -5652,7 +5648,7 @@ Item {
                 }
                 if (!(n > 1000))
                     log("open dest missing cid=" + work.cid + " n=" + n)
-                queueMusterFetch(work, dest, saveWaiters)
+                openFromCoreMemory(work, function () { queueMusterFetch(work, dest, saveWaiters) })
             })
             return
         }
@@ -5661,6 +5657,56 @@ Item {
             return
         }
         queueMusterFetch(work, dest, saveWaiters)
+    }
+
+    // The core keeps a memory copy of a book read into it (memory:<cid>,
+    // see holdShared). When the file is not on disk, open from that copy
+    // before asking Storage. PDFs and text only: an EPUB opens from a path.
+    function openFromCoreMemory(work, otherwise) {
+        var ext = Catalog.extensionOf(work && work.filename)
+        if (!work || !work.cid || ext === "epub" || !files
+                || typeof files.coreFileSize !== "function" || typeof files.readPiece !== "function") {
+            otherwise()
+            return
+        }
+        var mem = "memory:" + work.cid
+        var want = Number(work.size) || 0
+        files.coreFileSize(mem, function (r) {
+            var n = Number(r && r.ok ? r.value : -1)
+            if (!(n > 0) || (want > 0 && n < want)) {
+                otherwise()
+                return
+            }
+            var parts = []
+            var at = 0
+            function step() {
+                if (!openingWork || openingWork.cid !== work.cid) return
+                if (at >= n) {
+                    var bytes = parts.join("")
+                    if (!Catalog.shareHit(bytes, want, work.filename)) {
+                        otherwise()
+                        return
+                    }
+                    lastFetchFrom = "memory"
+                    log("open memory cid=" + work.cid + " bytes=" + bytes.length)
+                    holdLoading = false
+                    openWatch.stop()
+                    if (Catalog.isText(work.filename)) textReady(work, Catalog.utf8decode(bytes))
+                    else bytesReady(work, bytes)
+                    return
+                }
+                files.readPiece(mem, at, Math.min(Catalog.BLOCK, n - at), function (piece) {
+                    if (!piece || !piece.length) {
+                        otherwise()
+                        return
+                    }
+                    parts.push(piece)
+                    at += piece.length
+                    step()
+                })
+            }
+            step()
+        }, 4000)
     }
 
     function queueMusterFetch(work, dest, saveWaiters) {
@@ -6170,9 +6216,19 @@ Item {
             var at = jobBytes.length
             jobBytes += piece
             size = jobBytes.length
-            var dest = job.path ? job.path : ("memory:" + job.cid)
+            // No disk path yet: the download fills memory:partial:<cid>, an
+            // in-flight buffer (the core caps how many), never the mirror.
+            var dest = job.path ? job.path : ("memory:partial:" + job.cid)
+            var writingJob = job
             if (files && typeof files.writePiece === "function" && piece.length)
-                files.writePiece(dest, at, piece, function () {})
+                files.writePiece(dest, at, piece, function (wrote) {
+                    if (wrote === false && !writingJob.heldRefused) {
+                        writingJob.heldRefused = true
+                        pullHeldNotes("Could not keep the download of "
+                                      + bookPhrase(writingJob.openWork || writingJob.work || { cid: writingJob.cid })
+                                      + " in memory.")
+                    }
+                })
             if (jobWant > 0) {
                 var chunkPct = Math.min(1, size / jobWant)
                 job.progress = Math.max(job.progress || 0, chunkPct)
@@ -6376,6 +6432,17 @@ Item {
     // Frees RAM the core holds for a transfer that will not finish: the
     // memory:<cid> mirror of a download, or a Share's pending buffer.
     // Books you shared keep their RAM copy (shareHold) for quick opening.
+    // What the core dropped or refused in memory (older copies freed to stay
+    // under its budget, a buffer past 300 MB), into the Dashboard log.
+    function pullHeldNotes(lead) {
+        if (lead) stampLog(lead)
+        call("parallel_shelf_core", "takeHeldNotes", [], function (r) {
+            var notes = r && r.ok && r.value && r.value.length ? r.value : []
+            for (var i = 0; i < notes.length; i++)
+                stampLog(String(notes[i]))
+        }, 15000)
+    }
+
     function discardHeld(key, why) {
         key = Catalog.cleanText(key, 240)
         if (!key || shareHold[key]) return
@@ -6393,8 +6460,10 @@ Item {
             return
         }
         var done = job
-        if (!ok && done.cid && !done.path)
-            discardHeld(done.cid, "failed")
+        // The download's in-flight buffer is done with either way; a book
+        // that opens is kept as its mirror (holdShared), not this buffer.
+        if (done.cid && !done.path)
+            discardHeld("memory:partial:" + done.cid, ok ? "downloaded" : "failed")
         var bytes = jobBytes
         if (done.cid) {
             if (ok)
@@ -7255,7 +7324,6 @@ Item {
         fileLen = 0
         fileChunk = Catalog.IPC_PIECE
         fileGen = 0
-        fileHold = ""
         fileParts = []
         fileDone = false
         pendingShareBytes = ""
@@ -7571,8 +7639,6 @@ Item {
     }
 
     function endShare() {
-        if (fileHold)
-            discardHeld(fileHold, "share ended")
         shareWatch.stop()
         sharePullWatch.stop()
         shareGen++
@@ -7587,7 +7653,6 @@ Item {
         fileAt = 0
         fileLen = 0
         fileGen = 0
-        fileHold = ""
         fileParts = []
         pendingUpload = null
         draft = null

@@ -185,6 +185,13 @@ std::string ParallelShelfCoreImpl::discardPending(const std::string& key)
     return reply(true, QJsonValue(static_cast<double>(freed)), QString());
 }
 
+// Lines about memory copies the core dropped or refused since the last
+// call, for the Dashboard log; then forgets them.
+std::string ParallelShelfCoreImpl::takeHeldNotes()
+{
+    return reply(true, QJsonValue(QJsonArray::fromStringList(parallelShelfTakeHeldNotes())), QString());
+}
+
 std::string ParallelShelfCoreImpl::newSeed()
 {
     return reply(true, QJsonValue(parallelShelfNewSeed()), QString());

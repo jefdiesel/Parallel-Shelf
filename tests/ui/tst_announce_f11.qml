@@ -83,6 +83,34 @@ Item {
             tryVerify(function () { return !person.shelf.library.sharing }, 10000, "Share finished")
         }
 
+        function statusChecks(person) {
+            var n = 0
+            for (var i = 0; i < person.basecamp.calls.length; i++) {
+                var c = person.basecamp.calls[i]
+                if (c.module === "delivery_module" && c.method === "getConnectionStatus") n++
+            }
+            return n
+        }
+
+        // A Delivery that never answers the connection check must not stop
+        // the check for good: after connectionPollStaleMs it is asked again.
+        function test_connection_check_resumes_when_delivery_never_answers() {
+            var ana = install()
+            running(ana)
+            var lib = ana.shelf.library
+            lib.connectionPollStaleMs = 400
+            ana.basecamp.silentConnectionStatus = true
+            var before = statusChecks(ana)
+            tryVerify(function () { return lib.connectionPollBusy }, 15000, "a check is waiting on Delivery")
+            var stuckAt = statusChecks(ana)
+            tryVerify(function () { return statusChecks(ana) >= stuckAt + 2 }, 30000,
+                      "unanswered checks are given up on and asked again")
+            verify(statusChecks(ana) > before)
+            // Delivery answers again: the check settles and is no longer stuck.
+            ana.basecamp.silentConnectionStatus = false
+            tryVerify(function () { return !lib.connectionPollBusy }, 30000, "an answer clears the stuck check")
+        }
+
         function test_messageError_NotPropagated_resends_with_backoff() {
             var ana = install()
             running(ana)

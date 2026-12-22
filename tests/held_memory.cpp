@@ -1,6 +1,7 @@
-// RAM the core holds for memory: paths and pending Share keys: capped per
-// buffer and in count, refused with a clear error past either cap, and freed
-// by discardPending on cancel or error. Also: newSeed gives 32 fresh bytes.
+// RAM the core holds: one buffer never past 300 MB; book mirrors never
+// refused, kept under a 600 MB budget by dropping the least recently used;
+// partial downloads and pending Share keys capped in count; all freed by
+// discardPending on cancel or error. Also: newSeed gives 32 fresh bytes.
 #include "file_read.h"
 #include "seed.h"
 
@@ -10,6 +11,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSet>
+#include <QStringList>
 #include <QString>
 #include <QTemporaryDir>
 #include <cstdio>
@@ -57,30 +59,70 @@ int main(int argc, char **argv)
           "write ending past 300 MB refused");
     check(parallelShelfFileSize(QStringLiteral("memory:zEdge")) < 0, "buffer freed after overflow");
 
-    // 2. At most kParallelShelfMaxHeldKeys memory buffers at once.
-    for (int i = 0; i < kParallelShelfMaxHeldKeys; ++i) {
-        const QString path = QStringLiteral("memory:zKey%1").arg(i);
-        check(parallelShelfWritePiece(path, 0, piece), "write within key cap");
+    // 2. Mirrors (memory:<cid>, a whole book kept for opening again) are
+    // never refused for count: 12 books of 55 MB all write, and the oldest
+    // are dropped to keep the total under the 600 MB budget.
+    parallelShelfTakeHeldNotes();
+    {
+        const qint64 bookBytes = qint64(55) * 1024 * 1024;
+        const QString book = QString(int(bookBytes), QChar(u'b'));
+        for (int i = 0; i < 12; ++i) {
+            why.clear();
+            const QString path = QStringLiteral("memory:zBook%1").arg(i);
+            check(parallelShelfWritePiece(path, 0, book, &why), "every book's mirror is written");
+            check(parallelShelfFileSize(path) == bookBytes, "the book just written is held whole");
+            check(parallelShelfHeldMirrorBytes() <= kParallelShelfMirrorBudgetBytes,
+                  "mirrors stay under the 600 MB budget");
+            // Opening book 0 again keeps it recent, so it is not the next to go.
+            if (i >= 1)
+                check(parallelShelfFileSize(QStringLiteral("memory:zBook0")) == bookBytes,
+                      "a book read again stays held");
+        }
+        check(parallelShelfFileSize(QStringLiteral("memory:zBook11")) == bookBytes, "the 12th book is held");
+        check(parallelShelfFileSize(QStringLiteral("memory:zBook0")) == bookBytes,
+              "the most recently read book survives eviction");
+        check(parallelShelfFileSize(QStringLiteral("memory:zBook1")) < 0, "the least recently used book went first");
+        const QStringList notes = parallelShelfTakeHeldNotes();
+        check(!notes.isEmpty() && notes.first().startsWith(QStringLiteral("Freed the memory copy of zBook1")),
+              "evictions are noted for the Dashboard log");
+        check(parallelShelfTakeHeldNotes().isEmpty(), "notes are handed over once");
+        for (int i = 0; i < 12; ++i)
+            parallelShelfDiscardPending(QStringLiteral("zBook%1").arg(i));
+        check(parallelShelfHeldMirrorBytes() == 0, "all mirrors freed");
+    }
+
+    // 3. In flight (partial downloads with no disk path, pending Share keys)
+    // has its own small cap; mirrors do not count toward it.
+    check(parallelShelfWritePiece(QStringLiteral("memory:zMirror"), 0, piece), "a mirror alongside");
+    for (int i = 0; i < kParallelShelfMaxInFlightKeys; ++i) {
+        const QString path = QStringLiteral("memory:partial:zDl%1").arg(i);
+        check(parallelShelfWritePiece(path, 0, piece), "partial download within the in-flight cap");
     }
     why.clear();
-    check(!parallelShelfWritePiece(QStringLiteral("memory:zOneTooMany"), 0, piece, &why),
-          "key past the cap refused");
+    check(!parallelShelfWritePiece(QStringLiteral("memory:partial:zOneTooMany"), 0, piece, &why),
+          "one more partial download refused");
     check(why.contains(QStringLiteral("Too many")), "too-many error is clear");
-    check(parallelShelfWritePiece(QStringLiteral("memory:zKey0"), piece.size(), piece),
-          "an existing key still grows");
+    check(parallelShelfTakeHeldNotes().join(QLatin1Char('\n')).contains(QStringLiteral("Refused to hold zOneTooMany")),
+          "the refusal is noted for the Dashboard log");
+    check(parallelShelfWritePiece(QStringLiteral("memory:partial:zDl0"), piece.size(), piece),
+          "a download already in flight still grows");
+    check(parallelShelfWritePiece(QStringLiteral("memory:zAnotherMirror"), 0, piece),
+          "a mirror is still accepted while in flight is full");
 
-    // 3. discardPending frees a memory buffer and makes room again.
-    check(parallelShelfDiscardPending(QStringLiteral("zKey0")) > 0, "discard frees memory:zKey0");
-    check(parallelShelfFileSize(QStringLiteral("memory:zKey0")) < 0, "memory:zKey0 gone");
-    check(parallelShelfDiscardPending(QStringLiteral("memory:zKey1")) > 0, "discard takes memory: prefix");
+    // 4. discardPending frees a partial download and its mirror, and makes room again.
+    check(parallelShelfDiscardPending(QStringLiteral("zDl0")) > 0, "discard frees memory:partial:zDl0");
+    check(parallelShelfFileSize(QStringLiteral("memory:partial:zDl0")) < 0, "memory:partial:zDl0 gone");
+    check(parallelShelfDiscardPending(QStringLiteral("memory:zMirror")) > 0, "discard takes memory: prefix");
     check(parallelShelfDiscardPending(QStringLiteral("zNeverHeld")) == 0, "discard of nothing is 0");
-    check(parallelShelfWritePiece(QStringLiteral("memory:zOneTooMany"), 0, piece), "room after discard");
-    for (int i = 0; i < kParallelShelfMaxHeldKeys; ++i)
-        parallelShelfDiscardPending(QStringLiteral("zKey%1").arg(i));
+    check(parallelShelfWritePiece(QStringLiteral("memory:partial:zOneTooMany"), 0, piece), "room after discard");
+    for (int i = 0; i < kParallelShelfMaxInFlightKeys; ++i)
+        parallelShelfDiscardPending(QStringLiteral("zDl%1").arg(i));
     parallelShelfDiscardPending(QStringLiteral("zOneTooMany"));
+    parallelShelfDiscardPending(QStringLiteral("zAnotherMirror"));
+    parallelShelfDiscardPending(QStringLiteral("zEdge"));
     check(parallelShelfHeldCount() == 0, "everything freed");
 
-    // 4. A Share's pending buffer (holdRead) is freed by discardPending, so a
+    // 5. A Share's pending buffer (holdRead) is freed by discardPending, so a
     // cancelled share no longer keeps the whole file in RAM until keepHold.
     const QString src = home + QStringLiteral("/Downloads/held-book.pdf");
     {
@@ -99,7 +141,7 @@ int main(int argc, char **argv)
     check(parallelShelfKeepHold(QStringLiteral("share-key"), QStringLiteral("zCid")).isEmpty(),
           "keepHold after discard has nothing to keep");
 
-    // 5. newSeed: 32 bytes, different every call.
+    // 6. newSeed: 32 bytes, different every call.
     QSet<QString> seen;
     for (int i = 0; i < 64; ++i) {
         const QString s = parallelShelfNewSeed();

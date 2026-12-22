@@ -50,10 +50,18 @@ inline QHash<QString, QByteArray> &parallelShelfPending()
     return pending;
 }
 
-// RAM held for one memory: path or one pending Share key, and how many of
-// each may be held at once. A write past either limit is refused.
+// RAM the core holds, in three kinds:
+// - mirrors: memory:<cid>, a whole book kept for opening it again. Never
+//   refused; kept under kParallelShelfMirrorBudgetBytes in all, the least
+//   recently used dropped first (it is still on disk or in Storage).
+// - partial downloads: memory:partial:<cid>, filled while a download has
+//   no disk path yet.
+// - pending Share keys (holdRead), until keepHold binds them.
+// Partial downloads and pending Share keys together are in flight: at most
+// kParallelShelfMaxInFlightKeys at once. No one buffer may pass 300 MB.
 inline constexpr qint64 kParallelShelfMaxHeldBytes = qint64(300) * 1024 * 1024;
-inline constexpr int kParallelShelfMaxHeldKeys = 8;
+inline constexpr qint64 kParallelShelfMirrorBudgetBytes = qint64(600) * 1024 * 1024;
+inline constexpr int kParallelShelfMaxInFlightKeys = 4;
 
 inline QString parallelShelfHeldTooBig()
 {
@@ -62,37 +70,148 @@ inline QString parallelShelfHeldTooBig()
 
 inline QString parallelShelfHeldTooMany()
 {
-    return QStringLiteral("Too many files are held in memory at once. Wait for one to finish.");
+    return QStringLiteral("Too many downloads or shares are in memory at once. Wait for one to finish.");
 }
 
-// Caller holds parallelShelfHoldLock(). Copies `bytes` into map[key] at
-// `offset`, refusing anything past the per-buffer or key limits.
+inline bool parallelShelfIsPartialKey(const QString &key)
+{
+    return key.startsWith(QLatin1String("memory:partial:"));
+}
+
+// Caller holds parallelShelfHoldLock() for everything below that ends in Locked.
+inline QHash<QString, quint64> &parallelShelfHeldUsedLocked()
+{
+    static QHash<QString, quint64> used;
+    return used;
+}
+
+inline void parallelShelfTouchHeldLocked(const QString &key)
+{
+    static quint64 tick = 0;
+    parallelShelfHeldUsedLocked()[key] = ++tick;
+}
+
+// What the core refused or dropped, for the Dashboard log (takeHeldNotes).
+inline QStringList &parallelShelfHeldNotesLocked()
+{
+    static QStringList notes;
+    return notes;
+}
+
+inline void parallelShelfNoteHeldLocked(const QString &line)
+{
+    QStringList &notes = parallelShelfHeldNotesLocked();
+    notes.append(line);
+    while (notes.size() > 50)
+        notes.removeFirst();
+}
+
+inline QString parallelShelfHeldName(const QString &key)
+{
+    QString k = key;
+    if (k.startsWith(QLatin1String("memory:partial:")))
+        k = k.mid(15);
+    else if (k.startsWith(QLatin1String("memory:")))
+        k = k.mid(7);
+    return k.left(16) + (k.size() > 16 ? QStringLiteral("…") : QString());
+}
+
+inline QString parallelShelfMb(qint64 bytes)
+{
+    return QString::number(double(bytes) / (1024.0 * 1024.0), 'f', 1) + QStringLiteral(" MB");
+}
+
+inline void parallelShelfDropHeldLocked(const QString &key)
+{
+    parallelShelfHold().remove(key);
+    parallelShelfHeldUsedLocked().remove(key);
+}
+
+inline int parallelShelfInFlightCountLocked()
+{
+    int n = int(parallelShelfPending().size());
+    for (auto it = parallelShelfHold().constBegin(); it != parallelShelfHold().constEnd(); ++it)
+        if (parallelShelfIsPartialKey(it.key()))
+            ++n;
+    return n;
+}
+
+inline qint64 parallelShelfMirrorBytesLocked()
+{
+    qint64 total = 0;
+    for (auto it = parallelShelfHold().constBegin(); it != parallelShelfHold().constEnd(); ++it)
+        if (!parallelShelfIsPartialKey(it.key()))
+            total += it.value().size();
+    return total;
+}
+
+// Drop the least recently used mirrors (never `keep`) until mirrors fit
+// the budget.
+inline void parallelShelfEvictMirrorsLocked(const QString &keep)
+{
+    qint64 total = parallelShelfMirrorBytesLocked();
+    while (total > kParallelShelfMirrorBudgetBytes) {
+        QString oldest;
+        quint64 oldestTick = 0;
+        for (auto it = parallelShelfHold().constBegin(); it != parallelShelfHold().constEnd(); ++it) {
+            if (it.key() == keep || parallelShelfIsPartialKey(it.key()))
+                continue;
+            const quint64 t = parallelShelfHeldUsedLocked().value(it.key(), 0);
+            if (oldest.isEmpty() || t < oldestTick) {
+                oldest = it.key();
+                oldestTick = t;
+            }
+        }
+        if (oldest.isEmpty())
+            return;
+        const qint64 size = parallelShelfHold().value(oldest).size();
+        parallelShelfDropHeldLocked(oldest);
+        total -= size;
+        parallelShelfNoteHeldLocked(QStringLiteral("Freed the memory copy of %1 (%2) to stay under %3.")
+                                        .arg(parallelShelfHeldName(oldest), parallelShelfMb(size),
+                                             parallelShelfMb(kParallelShelfMirrorBudgetBytes)));
+    }
+}
+
+// Copies `bytes` into map[key] at `offset`. Refuses a buffer past 300 MB,
+// and a new in-flight key past the in-flight cap. Mirrors are never refused
+// for count: older mirrors make room instead.
 inline bool parallelShelfPutHeldLocked(QHash<QString, QByteArray> &map, const QString &key,
                                        qint64 offset, const QByteArray &bytes, QString *error)
 {
+    const bool pendingMap = (&map == &parallelShelfPending());
+    const bool inFlight = pendingMap || parallelShelfIsPartialKey(key);
     const qint64 end = offset + static_cast<qint64>(bytes.size());
     if (offset < 0 || end > kParallelShelfMaxHeldBytes) {
         if (error) *error = parallelShelfHeldTooBig();
+        parallelShelfNoteHeldLocked(QStringLiteral("Refused to hold %1 in memory: larger than 300 MB.")
+                                        .arg(parallelShelfHeldName(key)));
         return false;
     }
-    if (!map.contains(key) && map.size() >= kParallelShelfMaxHeldKeys) {
+    if (inFlight && !map.contains(key) && parallelShelfInFlightCountLocked() >= kParallelShelfMaxInFlightKeys) {
         if (error) *error = parallelShelfHeldTooMany();
+        parallelShelfNoteHeldLocked(QStringLiteral("Refused to hold %1 in memory: %2 downloads or shares already are.")
+                                        .arg(parallelShelfHeldName(key))
+                                        .arg(kParallelShelfMaxInFlightKeys));
         return false;
     }
     QByteArray &held = map[key];
     if (offset == 0) {
         held = bytes;
-        return true;
-    }
-    if (offset == held.size()) {
+    } else if (offset == held.size()) {
         held += bytes;
-        return true;
+    } else {
+        const qsizetype need = static_cast<qsizetype>(end);
+        if (held.size() < need)
+            held.resize(need);
+        if (!bytes.isEmpty())
+            memcpy(held.data() + static_cast<qsizetype>(offset), bytes.constData(), size_t(bytes.size()));
     }
-    const qsizetype need = static_cast<qsizetype>(end);
-    if (held.size() < need)
-        held.resize(need);
-    if (!bytes.isEmpty())
-        memcpy(held.data() + static_cast<qsizetype>(offset), bytes.constData(), size_t(bytes.size()));
+    if (!pendingMap) {
+        parallelShelfTouchHeldLocked(key);
+        if (!inFlight)
+            parallelShelfEvictMirrorsLocked(key);
+    }
     return true;
 }
 
@@ -108,7 +227,10 @@ inline qint64 parallelShelfDiscardPending(const QString &rawKey)
     QMutexLocker lock(&parallelShelfHoldLock());
     qint64 freed = 0;
     freed += parallelShelfPending().take(key).size();
-    freed += parallelShelfHold().take(QStringLiteral("memory:") + key).size();
+    for (const QString &k : {QStringLiteral("memory:") + key, QStringLiteral("memory:partial:") + key}) {
+        freed += parallelShelfHold().value(k).size();
+        parallelShelfDropHeldLocked(k);
+    }
     return freed;
 }
 
@@ -116,6 +238,20 @@ inline int parallelShelfHeldCount()
 {
     QMutexLocker lock(&parallelShelfHoldLock());
     return int(parallelShelfPending().size() + parallelShelfHold().size());
+}
+
+inline qint64 parallelShelfHeldMirrorBytes()
+{
+    QMutexLocker lock(&parallelShelfHoldLock());
+    return parallelShelfMirrorBytesLocked();
+}
+
+inline QStringList parallelShelfTakeHeldNotes()
+{
+    QMutexLocker lock(&parallelShelfHoldLock());
+    QStringList out = parallelShelfHeldNotesLocked();
+    parallelShelfHeldNotesLocked().clear();
+    return out;
 }
 
 // In-process cid → path maps. QML Settings / lastShare get stripped on
@@ -160,6 +296,7 @@ inline qint64 parallelShelfFileSize(const QString &raw)
         const auto it = parallelShelfHold().constFind(path);
         if (it == parallelShelfHold().constEnd())
             return -1;
+        parallelShelfTouchHeldLocked(path);
         return it.value().size();
     }
     const QString resolved = parallelShelfResolvePath(raw);
@@ -183,6 +320,7 @@ inline QString parallelShelfReadPiece(const QString &raw, qint64 offset, qint64 
         const auto it = parallelShelfHold().constFind(path);
         if (it == parallelShelfHold().constEnd())
             return QString();
+        parallelShelfTouchHeldLocked(path);
         return parallelShelfFromBytes(it.value().mid(static_cast<qsizetype>(offset),
                                                      static_cast<qsizetype>(size)));
     }
@@ -241,7 +379,7 @@ inline bool parallelShelfWritePiece(const QString &raw, qint64 offset, const QSt
         QMutexLocker lock(&parallelShelfHoldLock());
         if (parallelShelfPutHeldLocked(parallelShelfHold(), path, offset, bytes, error))
             return true;
-        parallelShelfHold().remove(path);
+        parallelShelfDropHeldLocked(path);
         return false;
     }
     const QString resolved = parallelShelfResolvePath(raw);
@@ -687,7 +825,8 @@ inline QJsonObject parallelShelfForgetHold(const QString &rawCid)
             addUnique(&sourceCandidates, parallelShelfSourcePaths().take(cid));
             removedSourceRecord = true;
         }
-        parallelShelfHold().remove(QStringLiteral("memory:") + cid);
+        parallelShelfDropHeldLocked(QStringLiteral("memory:") + cid);
+        parallelShelfDropHeldLocked(QStringLiteral("memory:partial:") + cid);
 
         const QString workHoldsIdx = parallelShelfWorkIndex(QStringLiteral("parallel-shelf-holds.json"));
         QString prevHold;

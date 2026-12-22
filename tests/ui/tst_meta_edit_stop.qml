@@ -79,10 +79,17 @@ Item {
         function share(person, title, author, path) {
             var library = person.shelf.library
             var before = library.works.length
+            var beforeCids = library.works.map(function (w) { return w.cid })
             library.share(title, author, path)
             tryVerify(function () {
                 return !library.sharing && library.works.length === before + 1
             }, 5000, "share completed")
+            // The shelf is rebuilt a moment after the works change (refresh is
+            // debounced): wait for the card, as a person would see it.
+            var fresh = library.works.filter(function (w) { return beforeCids.indexOf(w.cid) < 0 })[0]
+            tryVerify(function () {
+                return !!fresh && person.shelf.shown.some(function (w) { return w && w.cid === fresh.cid })
+            }, 5000, "the shared book is on Your Shelf")
             tryVerify(function () { return !library.catalogBusy }, 5000, "catalog published")
         }
 
@@ -256,7 +263,7 @@ Item {
 
             var p = file("Documents/river-edit.txt", "A quiet river story.")
             share(ana, "Original Title", "Original Author", p)
-            compare(ana.shelf.shownMine.length, 1)
+            tryVerify(function () { return ana.shelf.shownMine.length === 1 }, 2000)
 
             var leftCase = findNamed(ana.shelf, "leftCase")
             verify(leftCase !== null)
@@ -266,6 +273,9 @@ Item {
             verify(editedMark !== null)
             compare(editedMark.visible, false)
 
+            // The share's own announce may still be waiting (min gap between
+            // announces); count only what the edit sends.
+            tryVerify(function () { return !ana.shelf.library.announcePending }, 15000, "the share's announce went out")
             var sendsBefore = network.history.length
             // Edit lives in the book view.
             ana.shelf.open(ana.shelf.shownMine[0])
@@ -290,7 +300,8 @@ Item {
             ana.shelf.closeReader()
 
             // Card updates, shows "edited" mark, no catalog re-announcement happens.
-            compare(ana.shelf.shownMine[0].title, "Corrected Title")
+            tryVerify(function () { return ana.shelf.shownMine[0].title === "Corrected Title" }, 2000,
+                      "the card shows the corrected title")
             compare(ana.shelf.shownMine[0].author, "Corrected Author")
             compare(ana.shelf.shownMine[0].edited, true)
             compare(ana.shelf.library.works[0].title, "Original Title")
@@ -346,7 +357,8 @@ Item {
             tryVerify(function () { return !dlg2.visible }, 2000)
             ana2.shelf.closeReader()
 
-            compare(ana2.shelf.shownMine[0].title, "Original Title")
+            tryVerify(function () { return ana2.shelf.shownMine[0].title === "Original Title" }, 2000,
+                      "the card shows the original title again")
             compare(ana2.shelf.shownMine[0].author, "Original Author")
             compare(!!ana2.shelf.shownMine[0].edited, false)
         }
@@ -358,7 +370,7 @@ Item {
             var anaBytes = "Ana's story bytes on disk"
             var anaFile = file("Documents/ana-stop-book.txt", anaBytes)
             share(ana, "Ana's Book", "Ana", anaFile)
-            compare(ana.shelf.shownMine.length, 1)
+            tryVerify(function () { return ana.shelf.shownMine.length === 1 }, 2000)
             var anaWork = ana.shelf.library.works[0]
             var anaCid = anaWork.cid
 
@@ -438,8 +450,8 @@ Item {
             verify(forgetIdx > remIdx, "forgetHold(cid) called after remove(cid)")
 
             // Book left both shelves; Ben's book stays.
-            compare(ana.shelf.shownMine.length, 0)
-            compare(ana.shelf.shownOthers.length, 1)
+            tryVerify(function () { return ana.shelf.shownMine.length === 0 }, 2000)
+            tryVerify(function () { return ana.shelf.shownOthers.length === 1 }, 2000)
             compare(ana.shelf.shownOthers[0].cid, benCid)
 
             // Re-announce went out without anaCid.
@@ -463,8 +475,8 @@ Item {
             var staleCatCid = network.put(Catalog.catalogDocument([anaWork, benWork]))
             network.send(null, Catalog.TOPIC, Catalog.catalogPointer(staleCatCid, [anaWork, benWork]))
             wait(120)
-            compare(ana.shelf.shownMine.length, 0, "withdrawn CID does not return to Your Shelf")
-            compare(ana.shelf.shownOthers.length, 1, "withdrawn CID does not return to Parallel Shelf")
+            tryVerify(function () { return ana.shelf.shownMine.length === 0 }, 2000, "withdrawn CID does not return to Your Shelf")
+            tryVerify(function () { return ana.shelf.shownOthers.length === 1 }, 2000, "withdrawn CID does not return to Parallel Shelf")
             compare(ana.shelf.shownOthers[0].cid, benCid)
         }
 
@@ -477,11 +489,11 @@ Item {
             var cid = ana.shelf.library.works[0].cid
             ana.shelf.library.stopSharing(ana.shelf.library.works[0])
             tryVerify(function () { return !ana.shelf.library.stoppingShare }, 5000, "Stop sharing finished")
-            compare(ana.shelf.shownMine.length, 0)
+            tryVerify(function () { return ana.shelf.shownMine.length === 0 }, 2000)
             verify(ana.shelf.library.isWithdrawnCid(cid), "stopped CID is withdrawn")
 
             share(ana, "Again Book", "Ana", path)
-            compare(ana.shelf.shownMine.length, 1, "the book is back on Your Shelf")
+            tryVerify(function () { return ana.shelf.shownMine.length === 1 }, 2000, "the book is back on Your Shelf")
             compare(ana.shelf.shownMine[0].cid, cid)
             verify(!ana.shelf.library.isWithdrawnCid(cid), "sharing again lifts the withdrawal")
         }
@@ -503,7 +515,7 @@ Item {
 
             tryVerify(function () { return stopDlg.finished }, 5000, "Stop sharing finished after timeout")
             verify(stopDlg.resultText.indexOf("Could not remove the stored copy") >= 0)
-            compare(ana.shelf.shownMine.length, 0, "book still removed from shelf after timeout")
+            tryVerify(function () { return ana.shelf.shownMine.length === 0 }, 2000, "book still removed from shelf after timeout")
             compare(Catalog.isWithdrawn(ana.shelf.library.savedWithdrawn, cid), true)
         }
     }

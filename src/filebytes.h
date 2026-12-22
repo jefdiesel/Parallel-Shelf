@@ -40,6 +40,7 @@ public:
     Q_INVOKABLE int pdfPageCount(const QString &cid, const QString &path = QString()) const;
     Q_INVOKABLE QString epubInfo(const QString &cid) const;
     Q_INVOKABLE QString epubChapter(const QString &cid, int index) const;
+    Q_INVOKABLE QString epubChapters(const QString &cid, int first, int maxCount) const;
     Q_INVOKABLE QString pdfText(const QString &cid) const;
     Q_INVOKABLE QString fileMeta(const QString &path) const;
     Q_INVOKABLE QString forgetHold(const QString &cid) const;

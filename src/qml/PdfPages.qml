@@ -14,7 +14,6 @@ Item {
     property string failText: ""
     property int page: 0
     property int pageCount: 0
-    property string pngUrl: source
     property alias status: pageImage.status
     property int documentStatus: pageImage.status === Image.Ready ? 2
                                  : (pageImage.status === Image.Error ? 4 : 1)

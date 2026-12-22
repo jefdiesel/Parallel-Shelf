@@ -83,7 +83,6 @@ test("the folder of a file is its parent directory", () => {
 
 test("a fetched file name is <id>.<ext> under AppData/parallel-shelf", () => {
   assert.equal(c.destFileName(night), "b2.mp3")
-  assert.equal(c.localName(night), "b2.mp3")
   assert.equal(c.destPath(night, "/Users/ana/Library/Application Support/app"),
                "/Users/ana/Library/Application Support/app/parallel-shelf/b2.mp3")
   assert.equal(c.destPath(night, "/Users/ana/Library/Application Support/app/parallel-shelf"),
@@ -113,10 +112,10 @@ test("a fetched file name is <id>.<ext> under AppData/parallel-shelf", () => {
   assert.equal(c.isGlobalTmp("/private/var/tmp/parallel-shelf/ok.pdf"), true)
   assert.equal(c.isGlobalTmp("/Users/ana/Library/Application Support/app"), false)
   assert.equal(c.isGlobalTmp("/home/ubuntu/.local/share/parallel-shelf"), false)
-  assert.equal(c.localName({ id: "ok", filename: "x.mp3/../../y" }), "ok.pdf")
-  assert.equal(c.localName({ id: "ok", filename: "run.sh" }), "ok.pdf")
-  assert.equal(c.localName({ id: "///", filename: "x.mp3" }), "book.mp3")
-  assert.equal(c.localName(null), "book.pdf")
+  assert.equal(c.destFileName({ id: "ok", filename: "x.mp3/../../y" }), "ok.pdf")
+  assert.equal(c.destFileName({ id: "ok", filename: "run.sh" }), "ok.pdf")
+  assert.equal(c.destFileName({ id: "///", filename: "x.mp3" }), "book.mp3")
+  assert.equal(c.destFileName(null), "book.pdf")
 })
 
 test("Storage events unwrap from a string, a list, or the object", () => {
@@ -140,7 +139,6 @@ test("a PDF in memory becomes reader pages without a dest file", () => {
   assert.equal(c.pdfPageTokens(head) + Math.max(0, c.pdfPageTokens(tail + rest) - c.pdfPageTokens(tail)), 2)
   assert.equal(c.pdfPages("%PDF-1.4 /Type/Page").length, 1)
   assert.equal(c.b64encode("Man"), "TWFu")
-  assert.equal(c.pdfDataUrl("%PDF-x").indexOf("data:application/pdf;base64,"), 0)
 })
 
 test("merging two shelves keeps every work once, oldest first", () => {
@@ -492,16 +490,6 @@ test("shareHit needs %PDF- and the size for a PDF", () => {
   assert.equal(c.shareHit("hello", 5, "a.txt"), true)
 })
 
-test("adoptStoredCid picks the local manifest CID of the same size", () => {
-  const work = { id: "id1", title: "Farewell to Westphalia", filename: "f.pdf",
-                 cid: "zDvStale", size: 2276462 }
-  const found = [{ cid: "zDvZRwzkzrrYB6sS1rRpRLt4gBhc1pWoyTSjkfszfmj1seaYYLCZ", size: 2276462 }]
-  assert.equal(c.adoptStoredCid(work, found).cid, found[0].cid)
-  assert.equal(c.adoptStoredCid(work, [{ cid: "zDvStale", size: 2276462 }]).cid, "zDvStale")
-  assert.equal(c.adoptStoredCid({ cid: "zDvMissing", size: 0, filename: "g.txt" }, found).cid,
-               "zDvMissing")
-})
-
 test("entries that are not usable works are dropped", () => {
   const junk = [
     null,
@@ -746,10 +734,8 @@ test("bytes decode as UTF-8", () => {
   assert.equal(c.utf8decode("a\u00e2\u0082"), "a\ufffd\ufffd")
 })
 
-test("blockSizeFor matches backpack: 64 KiB, or 512 KiB over 128 KiB", () => {
-  assert.equal(c.blockSizeFor(0), 65536)
-  assert.equal(c.blockSizeFor(131072), 65536)
-  assert.equal(c.blockSizeFor(131073), 524288)
+test("file pieces: 64 KiB blocks, 8 KiB over IPC", () => {
+  assert.equal(c.BLOCK, 65536)
   assert.equal(c.IPC_PIECE, 8192)
   assert.equal(c.chunkOf("abcdef", 2, 3), "cde")
   assert.equal(c.chunkOf("abcdef", 5, 8), "f")

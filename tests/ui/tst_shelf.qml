@@ -326,8 +326,6 @@ Item {
 
             compare(ana.shelf.library.works.length, 0)
             compare(ana.shelf.shown.length, 0)
-            compare(ana.shelf.emptyTitle(), "Nothing on the shelf yet")
-            verify(ana.shelf.emptyBody().indexOf("Choose a file") === 0)
             var net = ana.shelf.networkLine()
             verify(net.indexOf("Logos Storage: running") === 0)
             verify(net.indexOf("Logos Delivery: running") >= 0)
@@ -2331,7 +2329,7 @@ Item {
             compare(ana.shelf.shown[0].title, "Night Reading")
             ana.shelf.query = "nothing like this"
             ana.shelf.refreshNow()
-            compare(ana.shelf.emptyTitle(), "Nothing matches that search")
+            compare(ana.shelf.shown.length, 0, "nothing matches that search")
         }
 
         function test_without_storage_nothing_is_added() {
@@ -2344,7 +2342,6 @@ Item {
             ana.shelf.library.shareFailed.connect(function (why) { said = why })
             ana.shelf.library.share("Title", "Ana", file("nostorage.txt", "x"))
             compare(said, "Logos Storage is not running, so nothing can be added.")
-            verify(ana.shelf.emptyBody().indexOf("Logos Storage is not running") === 0)
         }
 
         function test_a_two_megabyte_pdf_is_shared() {
@@ -2527,7 +2524,6 @@ Item {
         function test_outside_basecamp_the_shelf_says_it_cannot_connect() {
             var alone = createTemporaryObject(bareShelf, bench)
             tryVerify(function () { return alone.library.storageState === "down" }, 8000)
-            compare(alone.emptyTitle(), "The shelf cannot be reached")
             compare(alone.shown.length, 0)
         }
 
@@ -2830,7 +2826,6 @@ Item {
             running(ana)
             compare(ana.shelf.library.works.length, 0, "empty shelf before any shares")
             compare(ana.shelf.library.deliveryState, "running")
-            compare(ana.shelf.emptyTitle(), "Nothing on the shelf yet")
             var destEmpty = dir + "/0.48.0-empty-shelf.png"
             var emptySaved = false
             ana.shelf.grabToImage(function (result) {
@@ -3040,7 +3035,7 @@ Item {
             verify(ana.basecamp.sandboxImages.releasedUrls.indexOf(page1BeforeClose) >= 0)
             compare(cover.status, Image.Ready, "cover remains Ready after closing reader")
 
-            // Verify zero view-dir renderPage / legacy / putFile writes occurred.
+            // Verify zero view-dir renderPage / legacy writes occurred.
             var i
             var legacyRenderCalls = 0
             var legacyToggleCalls = 0
@@ -3053,16 +3048,10 @@ Item {
             }
             compare(legacyRenderCalls, 0, "no legacy renderPage call when SandboxImages exists")
             compare(legacyToggleCalls, 0, "legacy view-dir write is never enabled when SandboxImages exists")
-            compare(ana.shelf.library.files.putFileWrites, 0, "zero putFile writes when SandboxImages exists")
 
-            // Direct putFile / wantPage / view-dir renderPage must all be refused.
+            // view-dir renderPage must be refused.
             var viewDest = ana.shelf.pathFor("page-blocked-0.png")
             verify(viewDest.length > 0)
-            var putOk = true
-            ana.shelf.library.files.putFile(viewDest, "nope", function (ok) { putOk = ok })
-            compare(putOk, false, "putFile refuses writes in sandbox mode")
-            ana.shelf.library.files.wantPage(work.cid, 0, viewDest)
-            compare(ana.shelf.library.files.putFileWrites, 0, "wantPage writes nothing to disk in sandbox mode")
             var coreViewOk = true
             var coreViewDone = false
             ana.shelf.library.call("parallel_shelf_core", "renderPage", [work.cid, 0, 640, viewDest], function (r) {
@@ -3116,7 +3105,6 @@ Item {
             }
             verify(countCalls >= 1, "disk open counts pages through parallel_shelf_core.pdfPageCount")
             compare(legacyRenderCalls, 0, "no view-dir renderPage call during disk open")
-            compare(ana.shelf.library.files.putFileWrites, 0)
             ana.shelf.closeReader()
         }
 

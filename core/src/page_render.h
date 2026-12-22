@@ -69,16 +69,6 @@ inline QStringList parallelShelfPdftoppmRelatives()
     return parallelShelfPopplerRelatives(QStringLiteral("pdftoppm"));
 }
 
-inline QStringList parallelShelfPdftotextRelatives()
-{
-    return parallelShelfPopplerRelatives(QStringLiteral("pdftotext"));
-}
-
-inline QStringList parallelShelfPdfinfoRelatives()
-{
-    return parallelShelfPopplerRelatives(QStringLiteral("pdfinfo"));
-}
-
 inline bool parallelShelfSkipPaintPath(const QString &path)
 {
     if (path.isEmpty() || path.at(0) != QLatin1Char('/'))
@@ -204,11 +194,6 @@ inline void parallelShelfCollectPoppler(QStringList *bins, const QDir &start, co
         if (!dir.cdUp())
             break;
     }
-}
-
-inline void parallelShelfCollectPdftoppm(QStringList *bins, const QDir &start)
-{
-    parallelShelfCollectPoppler(bins, start, QStringLiteral("pdftoppm"));
 }
 
 inline void parallelShelfCollectPopplerFromPluginFile(QStringList *bins,

@@ -31,12 +31,10 @@ Item {
     readonly property bool busy: updatingCatalog || searchingBooks || findingDoi
                                  || downloading || !!(library && library.fetchingChain)
 
-    property alias booksTabButton: booksTabBtn
     property alias doiTabButton: doiTabBtn
     property alias bookSearchInput: bookSearchField
     property alias bookSearchButton: bookSearchBtn
     property alias bookStatusLabel: bookStatusText
-    property alias bookListView: bookList
     property alias doiInput: doiField
     property alias doiFindButton: doiFindBtn
     property alias doiStatusLabel: doiStatusText

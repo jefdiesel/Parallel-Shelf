@@ -839,25 +839,6 @@ Item {
                         return true
                     return false
                 }
-                readonly property bool rasterPending: {
-                    var app = bay.app
-                    var cid = card.cardCid
-                    if (!app || !cid)
-                        return false
-                    var reading = app.reading
-                    if (!reading || String(reading.cid || "") !== cid)
-                        return false
-                    if (app.paintFailed || app.readingFailed)
-                        return false
-                    var panel = app.readerPanel
-                    if (!panel || !panel.visible)
-                        return false
-                    if (panel.fetching)
-                        return true
-                    if (panel.showingPdf && !panel.textMode && !panel.pdfReady)
-                        return true
-                    return false
-                }
                 readonly property bool cardLoading: card.fetchPending && !card.openReady
                 // Bumped by Bookcase when this book's progress changes, so
                 // a progress tick re-evaluates only this card's loadPct.

@@ -51,7 +51,6 @@ Rectangle {
     property alias fetchChainButton: fetchChainBtn
     property alias chainSizeLabel: chainSizeLine
     property alias noteLabel: noteText
-    property alias incomingHintText: incomingHint
     readonly property var picker: dialog.item
     readonly property string pickerHere: (dialog.item && dialog.item.here) ? dialog.item.here : ""
 

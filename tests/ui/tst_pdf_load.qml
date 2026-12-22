@@ -24,7 +24,7 @@ TestCase {
         console.log("LOADFILE bytes=" + (got ? got.length : "null") + " ms=" + ms)
         verify(got && got.length > 2000000, "PDF bytes were read")
         var t1 = Date.now()
-        var n = Catalog.blockSizeFor(got.length)
+        var n = Catalog.BLOCK
         var piece = Catalog.chunkOf(got, 0, n)
         console.log("FIRST_CHUNK len=" + piece.length + " blockSize=" + n + " ms=" + (Date.now() - t1))
         t1 = Date.now()

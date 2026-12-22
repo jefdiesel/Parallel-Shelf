@@ -59,7 +59,6 @@ var CHAIN_MODULES_MISSING = "Looking up a name needs the Names Wallet app in Bas
 var NAMES_NOT_OPEN = "Looking up a name goes through Names Wallet. Open Names Wallet once in Basecamp, then press Fetch again."
 var LEZ_SLOW = "LEZ did not answer in time. Try again."
 var INCOMING_POLL_MS = 5000
-var INCOMING_TITLE_MAX = 200
 var INCOMING_STATUS = "Sent from LNS Browser"
 
 /// A call to an app module that is installed but not started never answers: Basecamp starts a module
@@ -267,11 +266,6 @@ function pdfPages(bytes) {
     var i
     for (i = 0; i < count; i++) pages.push("")
     return pages
-}
-
-function pdfDataUrl(bytes) {
-    if (!isPdf(bytes)) return ""
-    return "data:application/pdf;base64," + b64encode(bytes)
 }
 
 function safeSource(raw) {
@@ -672,15 +666,6 @@ function readAuthored(raw) {
         out.push(row)
     }
     return out
-}
-
-function verifyWorkAuthored(pub, work, authored) {
-    pub = cleanText(pub, 88)
-    if (!pub || !work || !authored) return false
-    var cid = cleanText(work.cid, 200)
-    var id = safeId(work.id)
-    if (!cid || !id) return false
-    return cryptoVerify(pub, workSignText(pub, cid, id, work.addedAt, authored.seq), authored.sig)
 }
 
 // Unverified "pub authored cid" claims in an announcement, as
@@ -1236,24 +1221,12 @@ function saveName(work) {
     return name
 }
 
-function localName(work) {
-    return destFileName(work)
-}
-
 function localPath(work) {
     return destPath(work, "")
 }
 
 function newId() {
     return Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e9).toString(36)
-}
-
-function workNameKey(work) {
-    var title = cleanText(work && work.title, TITLE_MAX).toLowerCase()
-    var author = cleanText(work && work.author, AUTHOR_MAX).toLowerCase()
-    var kind = kindOf(work && work.filename)
-    if (!title || !kind) return ""
-    return "name:" + title + "|" + author + "|" + kind
 }
 
 // Catalog addedAt, or a Delivery announce time. Waku timestamps may be ns/us.
@@ -1569,38 +1542,6 @@ function uniqueCid(list) {
     return next
 }
 
-// One card per title (case/space folded), but only where an own (shared)
-// card is involved: your shared card hides a stranger's card with the same
-// title, never the other way round. Kept is not own here. Two strangers'
-// cards with the same title and different CIDs both stay.
-function uniqueTitle(list) {
-    var own = {}
-    var i
-    var all = list || []
-    for (i = 0; i < all.length; i++) {
-        var w = all[i]
-        if (!w || !isOwnCard(w)) continue
-        var key = titleKey(w.title)
-        if (key && !own[key]) own[key] = w
-    }
-    var next = []
-    var seenOwn = {}
-    for (i = 0; i < all.length; i++) {
-        var x = all[i]
-        if (!x) continue
-        var k = titleKey(x.title)
-        if (!k) continue
-        if (own[k]) {
-            if (seenOwn[k]) continue
-            seenOwn[k] = true
-            next.push(own[k])
-            continue
-        }
-        next.push(x)
-    }
-    return next
-}
-
 // Cards to show. Same CID: one card (held first). Same title or a title
 // that is an own card's author: the shared card stays and the stranger's
 // is folded under it. A kept card does not fold stranger titles. A
@@ -1890,32 +1831,6 @@ function keepShare(works, shared) {
     return uniqueCards(merge(next, null, true))
 }
 
-// If the card CID is not in local manifests, use the stored CID with the
-// same dataset size (the one Share actually wrote).
-function adoptStoredCid(work, found) {
-    if (!work || !found || !found.length) return work
-    var cid = cleanText(work.cid, 200)
-    var i
-    for (i = 0; i < found.length; i++) {
-        if (found[i].cid === cid) return work
-    }
-    var want = typeof work.size === "number" ? work.size : 0
-    if (want <= 0) return work
-    var picked = ""
-    for (i = 0; i < found.length; i++) {
-        if (found[i].size === want) {
-            picked = found[i].cid
-            break
-        }
-    }
-    if (!picked || picked === cid) return work
-    var next = {}
-    var key
-    for (key in work) next[key] = work[key]
-    next.cid = picked
-    return next
-}
-
 function shareHit(bytes, want, filename) {
     var s = String(bytes || "")
     if (!s.length) return false
@@ -2017,12 +1932,7 @@ function split(text, size) {
 // Codex block size (uploadInit). Backpack uses 512 KiB over 128 KiB on HTTP;
 // QML IPC cannot carry that as one string, so pieces stay IPC_PIECE.
 var BLOCK = 65536
-var BIG_BLOCK = 524288
 var IPC_PIECE = 8192
-
-function blockSizeFor(n) {
-    return n > 131072 ? BIG_BLOCK : BLOCK
-}
 
 // Basecamp does not set QML_XHR_ALLOW_FILE_READ. An async file:// GET then
 // never reaches readyState 4, which left Share stuck on the first bar.
@@ -3261,11 +3171,6 @@ function applyOverridesParsed(works, map) {
     for (i = 0; i < list.length; i++)
         out.push(_applyOverrideMap(list[i], map))
     return out
-}
-
-function applyOverride(work, rawOrMap) {
-    if (!work || typeof work !== "object" || !work.cid) return work
-    return _applyOverrideMap(work, readOverrides(rawOrMap))
 }
 
 function applyOverrides(works, rawOrMap) {

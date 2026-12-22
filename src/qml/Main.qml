@@ -97,7 +97,6 @@ Item {
     property alias addButton: add
     property alias gutenbergButton: gutenberg
     property alias uploadPanel: upload
-    property alias savePicker: saveBrowse
     property alias readerPanel: reader
     property alias fetchBar: reader.fetchBar
     property alias editDialog: editDialog
@@ -116,10 +115,6 @@ Item {
                 return hit
         }
         return null
-    }
-
-    function cardBar() {
-        return findNamed(room, "cardSaveBar")
     }
 
     function downloadButton() {
@@ -1114,11 +1109,6 @@ Item {
         return urls
     }
 
-    function cachedCoverUrlForWork(work) {
-        var urls = root.cachedCoverUrlsForWork(work)
-        return urls.length ? urls[0] : ""
-    }
-
     // A card stays invisible until its cover picture has arrived. Do not
     // rebuild the shelf model here: that remounts every card and the covers
     // that already loaded flash off. The delegate already binds opacity to
@@ -1128,12 +1118,6 @@ Item {
         if (!cid || root.coverShown[cid]) return
         // Read imperatively only (paintAllCovers); no binding needs a notify.
         root.coverShown[cid] = true
-    }
-
-    // Display order is frozen at first append. coverReadyFirst used to
-    // restack newly-ready cards in front of waiting ones.
-    function coverReadyFirst(list) {
-        return list || []
     }
 
     // Lists arrive from many people, covers land, files get checked: each
@@ -1484,16 +1468,6 @@ Item {
         return "No books from others yet."
     }
 
-    function shelfNeedsRetry() {
-        if (!library)
-            return false
-        if (library.storageState === "down" || library.deliveryState === "down")
-            return true
-        if (library.reconnectNeeded)
-            return true
-        return false
-    }
-
     function retryShelf() {
         if (library && typeof library.reconnectNow === "function")
             library.reconnectNow(true)
@@ -1540,28 +1514,6 @@ Item {
     function bookCountLine() {
         var count = (root.shownMine || []).length + (root.shownOthers || []).length
         return count + (count === 1 ? " book" : " books")
-    }
-
-    function emptyTitle() {
-        if (library.works.length) return "Nothing matches that search"
-        if (library.storageState === "starting" || library.deliveryState === "starting") return "Looking for the shelf…"
-        if (library.storageState === "down" && library.deliveryState === "down") return "The shelf cannot be reached"
-        return "Nothing on the shelf yet"
-    }
-
-    function emptyBody() {
-        if (library.works.length) return "Try another title or author."
-        if (library.storageState === "starting" || library.deliveryState === "starting")
-            return "Starting Logos Storage and Logos Delivery."
-        if (library.storageState === "down" && library.deliveryState === "down")
-            return "Logos Storage and Logos Delivery are not running. Parallel Shelf needs both, and it will not show made-up titles in their place."
-        if (library.deliveryState === "down")
-            return "Logos Delivery is not running. Use Retry."
-        if (library.storageState === "down")
-            return "Logos Storage is not running, so a file cannot be Shared. Use Retry."
-        if (library.reconnectNeeded)
-            return "The shelf did not load. Use Retry, or wait for the next reconnect."
-        return "Choose a file to add a book. Books you Share stand on Your Shelf. Books other people Share stand on Parallel Shelf."
     }
 
     property int paintGen: 0

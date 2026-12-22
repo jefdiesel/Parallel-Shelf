@@ -523,17 +523,6 @@ Item {
         return true
     }
 
-    function goToBlock(blockIdx, part) {
-        reader._finishRestore(false)
-        reader._pendingBlock = Math.max(0, Math.floor(Number(blockIdx) || 0))
-        reader._pendingPart = Math.max(0, Math.floor(Number(part) || 0))
-        reader._pendingEnd = false
-        if (!reader.screens.length) return false
-        var target = screenForBlock(reader.screens, reader._pendingBlock, reader._pendingPart)
-        reader.screenIndex = target
-        return true
-    }
-
     function canPrev() {
         return reader.screenIndex > 0 || reader.hasPrevChapter
     }

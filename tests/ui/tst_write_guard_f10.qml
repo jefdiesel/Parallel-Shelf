@@ -82,16 +82,6 @@ Item {
                    "macOS Basecamp plugins/ path is forbidden")
 
             // Direct writes aimed at the view folder must be refused with zero disk writes.
-            var putDone = false
-            var putOk = true
-            disk.putFile(viewDest, "not-allowed", function (ok) {
-                putOk = ok
-                putDone = true
-            })
-            tryVerify(function () { return putDone }, 2000)
-            compare(putOk, false, "putFile refuses writing into view folder")
-            compare(disk.putFileWrites, 0, "putFile performed zero writes")
-
             var writeDone = false
             var writeOk = true
             disk.writeAll(coverDest, "not-allowed", function (ok) {
@@ -118,9 +108,6 @@ Item {
             })
             tryVerify(function () { return dirDone }, 2000)
             compare(dirOut, "", "ensureDir refuses view folder")
-
-            disk.wantPage("zDvGuardCid", 0, viewDest)
-            compare(disk.putFileWrites, 0, "wantPage refuses writing into view folder")
 
             // Share a real PDF so core can render a page into its data folder.
             var proof = dir + "/farewell-to-westphalia-foss-edition.pdf"
@@ -198,14 +185,12 @@ Item {
             compare(ana.shelf.library.destRoot(), "", "destRoot does not fall back to QML install folder")
             compare(disk.holdRoot(), "", "holdRoot does not fall back to QML install folder")
 
-            // resolveDataRoot asks core for its module_data / cache folder and remembers it.
-            var resolved = ""
-            var got = false
-            disk.resolveDataRoot(function (root) {
-                resolved = String(root || "")
-                got = true
-            })
-            tryVerify(function () { return got }, 5000, "resolveDataRoot returned core data folder")
+            // The core's data folder is learned from the first path it stores a file at.
+            disk.caller("parallel_shelf_core", "holdFile", ["zDvDataRoot"], function (r) {
+                disk.rememberCoreDataDir(r && r.ok ? String(r.value || "") : "")
+            }, 5000)
+            tryVerify(function () { return disk.coreDataDir !== "" }, 5000, "the core data folder is known")
+            var resolved = disk.coreDataDir
             verify(resolved.length > 0 && resolved.charAt(0) === "/", "core data folder is absolute")
             verify(!disk.isForbiddenWritePath(resolved), "core data folder is not forbidden")
             compare(ana.shelf.library.destRoot(), resolved, "destRoot now uses core data folder")
@@ -228,9 +213,8 @@ Item {
             tryVerify(function () {
                 return String(ana.shelf.readingPdfUrl || "").indexOf("image://") === 0
             }, 20000, "PDF opens via SandboxImages")
-            compare(disk.putFileWrites, 0, "zero putFile writes in view folder")
 
-            // Direct putFile / renderPage aimed at the view folder remain refused.
+            // renderPage aimed at the view folder remains refused.
             var viewDest = ana.shelf.pathFor("page-f10-sandbox-0.png")
             var renderOk = true
             var renderCalled = false

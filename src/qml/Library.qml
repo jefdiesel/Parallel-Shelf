@@ -431,9 +431,7 @@ Item {
     property bool signStateAgain: false
 
     readonly property string catalogTopic: Catalog.topicFor(saved.topicOverride)
-    readonly property alias savedOverrides: saved.overrides
     readonly property alias savedWithdrawn: saved.withdrawn
-    readonly property alias savedKept: saved.kept
 
     function savedTextFontSize() {
         return Catalog.clampFontSize(saved.textFontSize)
@@ -465,10 +463,6 @@ Item {
         return _overridesParsed.map
     }
 
-    function readOverridesMap() {
-        return overridesMap()
-    }
-
     function displayWork(work) {
         if (!work) return work
         return Catalog.applyOverrideParsed(work, overridesMap())
@@ -480,13 +474,6 @@ Item {
 
     function hiddenCardsText() {
         return String(saved.hiddenCards || "")
-    }
-
-    function hasOverride(cid) {
-        var key = Catalog.cleanText(cid, 200)
-        if (!key) return false
-        var map = readOverridesMap()
-        return Object.prototype.hasOwnProperty.call(map, key)
     }
 
     function saveOverride(cid, title, author) {
@@ -893,19 +880,6 @@ Item {
             if (a[i] !== b[i]) return false
         }
         return true
-    }
-
-    function shelfKey(list) {
-        var i
-        var out = []
-        for (i = 0; i < (list || []).length; i++) {
-            var w = list[i]
-            if (!w) continue
-            out.push([Catalog.cleanText(w.cid, 200), Catalog.cleanText(w.cover, 200),
-                      w.coverPng ? 1 : 0, Number(w.size) || 0,
-                      Catalog.validChainCid(w.chain) || "", w.mine ? 1 : 0].join("|"))
-        }
-        return out.join("\n")
     }
 
     function takeVerifiedRetract(event) {
@@ -1647,20 +1621,6 @@ Item {
         downloadedRev++
     }
 
-    function forgetDownloaded(cid) {
-        cid = Catalog.cleanText(cid, 200)
-        if (!cid) return
-        var list = readDownloaded()
-        var next = []
-        var i
-        for (i = 0; i < list.length; i++) {
-            if (Catalog.cleanText(list[i], 200) !== cid)
-                next.push(list[i])
-        }
-        saved.downloaded = JSON.stringify(next)
-        downloadedRev++
-    }
-
     function wantedReadvertiseCids() {
         var set = {}
         var out = []
@@ -2048,32 +2008,6 @@ Item {
         return Catalog.safeSource(parsedSaved("holds", saved.holds || "{}", {})[cid])
     }
 
-    function stampHoldPath(cid, path) {
-        path = Catalog.safeSource(path)
-        cid = Catalog.cleanText(cid, 200)
-        if (!cid || !path) return
-        rememberHold(cid, path)
-        var next = []
-        var i
-        var changed = false
-        for (i = 0; i < works.length; i++) {
-            var w = works[i]
-            if (w && String(w.cid) === String(cid) && w.holdPath !== path) {
-                var item = {}
-                var k
-                for (k in w) item[k] = w[k]
-                item.holdPath = path
-                item.mine = true
-                next.push(item)
-                changed = true
-            } else {
-                next.push(w)
-            }
-        }
-        if (changed) works = next
-        persistShelf()
-    }
-
     // isMine / isKept for a whole shelf rebuild: the Settings values and
     // the owned map are read once, not once per book (10,000 books).
     function ownershipView() {
@@ -2114,11 +2048,6 @@ Item {
         for (k in shelfOwned) next[k] = shelfOwned[k]
         next[cid] = true
         shelfOwned = next
-    }
-
-    function onLocalShelf(work) {
-        if (isMine(work)) return true
-        return !!(work && work.cid && shelfOwned[work.cid])
     }
 
     // Marks your own books. A book that changes is copied first: the same
@@ -4380,10 +4309,6 @@ Item {
     property bool epubPrefetchBusy: false
     property var epubPrefetchQueue: []
 
-    function wantsEpubPrefetch(work) {
-        return epubPrefetchBlock(work) === ""
-    }
-
     // Why a book's cover is not fetched from its file ("" when it is).
     function epubPrefetchBlock(work) {
         if (!work || !work.cid || String(work.cid).indexOf("zBigShelfTest") === 0) return "no book"
@@ -4479,26 +4404,6 @@ Item {
     }
 
     function bigShelfTestCount() { return Number(saved.bigShelfTest) || 0 }
-
-    function hasPreview(work) {
-        if (!work) return false
-        // Your own and kept books are always shown: their file is here (or
-        // was), and hiding one would hide its Stop sharing / Remove too.
-        if (isMine(work) || isKept(work))
-            return true
-        // A text book has no cover picture at all: its title card is its
-        // cover, so someone else's TXT or MD book is shown too.
-        var ext = Catalog.extensionOf(work.filename)
-        if (ext === "txt" || ext === "md")
-            return true
-        if (Catalog.cleanText(work.cover, 200) || Catalog.cleanInlineCover(work.coverPng))
-            return true
-        if (hasDrawnCover(work.cid))
-            return true
-        var _ = coverFileRev
-        var cid = Catalog.cleanText(work.cid, 200)
-        return !!(cid && coverFileOk[cid])
-    }
 
     property var coverCheckSeen: ({})
     function checkCoverFiles(list) {
@@ -4762,15 +4667,6 @@ Item {
             ownCid(cid)
     }
 
-    // PdfDocument URL from this view (not logoscore). file:// of the
-    // staged AppData copy, never ~/Downloads. Open must not ask core.
-    function viewPaintUrl(work) {
-        var cid = work && Catalog.cleanText(work.cid, 200)
-        var path = paintPathOf(cid && lastShareFile && lastShareFile[cid])
-        if (path) return "file://" + path
-        return ""
-    }
-
     // Called once the hold file is on disk (Main.qml persistHold): Open and
     // Download read that file from then on, so the whole-file copies kept in
     // this QML process can go.
@@ -4911,37 +4807,6 @@ Item {
         return view
     }
 
-    // Proof only: treat a CID as a Parallel Shelf copy (not mine) without
-    // rewriting saved.shelf. Fetch then downloadToUrl the CID.
-    function unownCid(cid) {
-        cid = Catalog.cleanText(cid, 200)
-        if (!cid) return
-        freezePersist = true
-        forgetLocal(cid)
-        var nextOwned = {}
-        var k
-        for (k in shelfOwned) {
-            if (String(k) !== cid) nextOwned[k] = shelfOwned[k]
-        }
-        shelfOwned = nextOwned
-        var list = []
-        var i
-        for (i = 0; i < works.length; i++) {
-            var w = works[i]
-            if (!w) continue
-            var item = {}
-            for (k in w) item[k] = w[k]
-            if (String(item.cid) === cid) {
-                delete item.mine
-                delete item.source
-                delete item.holdPath
-            }
-            list.push(item)
-        }
-        works = list
-        log("unown cid=" + cid)
-    }
-
     // Books this install Shared (saved.shelf / locals) are mine again.
     // Catalog extras stay not-mine. In-memory un-own from proofs is undone
     // without wiping persist.
@@ -5000,20 +4865,6 @@ Item {
         persistShelf()
         log("restore mine n=" + onlyMine(works).length + " shelf=" + works.length)
         return onlyMine(works).length
-    }
-
-    function stampByCid(list) {
-        var i
-        for (i = 0; i < (list || []).length; i++) {
-            var w = list[i]
-            if (!w || !w.cid) continue
-            var rec = byCid[w.cid]
-            if (!rec) continue
-            if (!Catalog.safeSource(w.source) && rec.source) w.source = rec.source
-            if (!Catalog.safeSource(w.holdPath) && rec.holdPath) w.holdPath = rec.holdPath
-            w.mine = true
-        }
-        return list
     }
 
     function openEpubFromDisk(work, path, origin) {
@@ -6007,27 +5858,6 @@ Item {
         next()
     }
 
-    function queueFetch(work, path) {
-        var existing = findInFlightJob(work.cid)
-        if (existing) {
-            joinOpenJob(existing, work)
-            return
-        }
-        var isText = Catalog.isText(work.filename)
-        var wanted = {
-            cid: work.cid, kind: isText ? "text" : "file", work: work, path: path,
-            local: false,
-            limit: isText ? Catalog.TEXT_BYTES_MAX : Catalog.FILE_BYTES_MAX,
-            wantOpen: true,
-            openWork: work,
-            wantSave: false,
-            saveWaiters: [],
-            progress: 0
-        }
-        queue = [wanted].concat(queue)
-        next()
-    }
-
     // Open of a dest file is downloadChunks + core writePiece. exists
     // is not called. "Context already initialized" is success on every
     // Storage method. "no answer" must not look like still-running.
@@ -6843,37 +6673,6 @@ Item {
             fetchFailed(openWork, Catalog.OFFLINE_BOOK)
         }
         next()
-    }
-
-    function saveFetchedBytes(done, bytes) {
-        function opened() {
-            bytesReady(done.work, bytes)
-            next()
-        }
-        if (!done.path || !files || typeof files.writeAll !== "function") {
-            opened()
-            return
-        }
-        files.writeAll(done.path, bytes, function (ok) {
-            if (ok) fileReady(done.work, done.path)
-            opened()
-        })
-    }
-
-    function confirmFetchedFile(done) {
-        if (!files || typeof files.stat !== "function") {
-            fileReady(done.work, done.path)
-            next()
-            return
-        }
-        files.stat(done.path, function (n) {
-            var want = done.work && done.work.size > 0 ? done.work.size : 0
-            if (n > 0 && (want <= 0 || n >= want))
-                fileReady(done.work, done.path)
-            else
-                fetchFailed(done.work, "Logos Storage could not find it.")
-            next()
-        })
     }
 
     function shelfSettled() {

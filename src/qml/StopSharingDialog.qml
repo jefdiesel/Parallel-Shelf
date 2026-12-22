@@ -15,7 +15,6 @@ Rectangle {
     property alias confirmButton: confirmBtn
     property alias cancelButton: cancelBtn
     property alias closeButton: closeBtn
-    property alias resultLabel: resultMsg
 
     signal confirmRequested(var work)
     signal cancelRequested()

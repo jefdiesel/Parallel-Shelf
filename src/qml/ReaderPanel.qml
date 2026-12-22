@@ -162,7 +162,6 @@ Rectangle {
     property alias textScroll: scroll
     property alias prevButton: prevBtn
     property alias nextButton: nextBtn
-    property alias jumpField: jump
     property real wheelThreshold: 120
     property int wheelCooldownMs: 250
     property real wheelAccum: 0
@@ -437,13 +436,6 @@ Rectangle {
             return
         paperPan.contentX = Math.max(0, (paperPan.contentWidth - paperPan.width) / 2)
         paperPan.contentY = Math.max(0, (paperPan.contentHeight - paperPan.height) / 2)
-    }
-
-    function panToCorner() {
-        paperPan.contentX = Math.max(0, paperPan.contentWidth - paperPan.width)
-        paperPan.contentY = Math.max(0, paperPan.contentHeight - paperPan.height)
-        console.log("parallel-shelf: pan " + paperPan.contentX + ","
-                    + paperPan.contentY + " zoom=" + panel.zoom)
     }
 
     onZoomChanged: {

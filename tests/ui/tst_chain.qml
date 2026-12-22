@@ -93,6 +93,14 @@ Item {
             return n
         }
 
+        // Core calls go out on the next tick (core call queue): wait until the
+        // held call has reached the fake before letting it answer.
+        function flushChain(person, count) {
+            tryVerify(function () { return person.basecamp.heldChainSteps.length >= (count || 1) }, 5000,
+                      "the chain call reached the core")
+            person.basecamp.flushChainCalls(count)
+        }
+
         function test_add_by_cid_pdf_shows_mark_and_stop_sharing_text() {
             var ana = install({ sandboxImagesEnabled: true, holdChainCalls: true, lnsBrowserCoreInstalled: false })
             running(ana)
@@ -109,7 +117,7 @@ Item {
             compare(up.fetchChainButton.enabled, false)
             tryVerify(function () { return up.noteLabel.text === "Fetching from LEZ… (verified piece by piece)" }, 3000)
 
-            ana.basecamp.flushChainCalls()
+            flushChain(ana)
             tryVerify(function () {
                 return !up.fetchingChain && up.pathInput.text.length > 0 && up.titleInput.text.length > 0
             }, 20000, "PDF fetched from LEZ, staged, and title auto-filled")
@@ -192,13 +200,13 @@ Item {
             compare(up.noteLabel.text, "Looking up name…")
 
             // Resolve name -> transitions to fetching from LEZ.
-            ana.basecamp.flushChainCalls(1)
+            flushChain(ana, 1)
             tryVerify(function () {
                 return up.noteLabel.text === "Fetching from LEZ… (verified piece by piece)"
             }, 5000, "status switches to LEZ fetch after name lookup")
 
             // Complete LEZ fetch -> stages EPUB and auto-fills metadata.
-            ana.basecamp.flushChainCalls(1)
+            flushChain(ana, 1)
             tryVerify(function () {
                 return !up.fetchingChain && up.titleInput.text === "Pride and Prejudice"
                         && up.authorInput.text === "Jane Austen"

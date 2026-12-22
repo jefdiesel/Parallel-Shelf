@@ -4189,31 +4189,21 @@ Item {
         var i
         for (i = 0; i < list.length; i++)
             claimDestFromDisk(list[i])
-        if (!files || typeof files.readAll !== "function") {
+        var path = destsFilePath()
+        if (!path || !files || typeof files.readAll !== "function") {
             persistDests()
             return
         }
-        function takeJson(path) {
-            if (!path || isForbiddenWritePath(path)) return
-            files.readAll(path, 200000, function () {}, function (bytes) {
-                // The dests file as read is already on disk: rewriting the
-                // same text is a wasted core write.
-                if (path === destsFilePath() && bytes)
-                    destsWritten = Catalog.destsDocument(Catalog.readDests(bytes))
-                applyDestMap(Catalog.readDests(bytes))
-                persistDests()
-                var again = works || []
-                var n
-                for (n = 0; n < again.length; n++)
-                    claimDestFromDisk(again[n])
-            })
-        }
-        var dir = destFolder()
-        takeJson(destsFilePath())
-        if (dir) {
-            takeJson(dir + "/parallel-shelf-sources.json")
-            takeJson(dir + "/parallel-shelf-holds.json")
-        }
+        files.readAll(path, 0, function () {}, function (bytes) {
+            var map = Catalog.readDests(bytes)
+            // What the file says is on disk already: no need to write it again.
+            if (bytes) destsWritten = Catalog.destsDocument(map)
+            applyDestMap(map)
+            persistDests()
+            var again = works || []
+            for (var n = 0; n < again.length; n++)
+                claimDestFromDisk(again[n])
+        }, Catalog.BLOCK)
     }
 
     // A shelf card is shown only when it has something to draw a cover from:
@@ -8579,7 +8569,6 @@ Item {
         pinSettingsToDataFolder()
         loadPublisherFromDisk()
         restoreShelf()
-        restoreDests()
         if (lib.parent)
             coverShrink.parent = lib.parent
     }

@@ -15,6 +15,7 @@ What changed in each version of Parallel Shelf, newest first.
 - **Text size in TXT and MD books.** **A−** and **A+** change it, as in an EPUB. The zoom buttons that were there did nothing.
 - **Logos fonts and buttons.** Text is in Public Sans and the logs in Fira Code, the fonts Logos uses; both come with the app. Headings stay in Georgia. Buttons have the shape and orange of the Logos design system.
 - Less work on disk: files that did not change are not written again.
+- The file that remembers where downloaded books are is read back at start. It never was, so it could not help when settings were lost, and it was written again at every start.
 - Unused code was removed.
 
 ## 0.3.15

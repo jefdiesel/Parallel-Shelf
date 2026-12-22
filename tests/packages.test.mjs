@@ -771,7 +771,11 @@ test("release QML is 0.3.6 cover/load plus signed retract, Keep-seeder, AMS Stor
   assert.match(bookcase, /opacity: fadedIn \? 1 : 0/)
   assert.doesNotMatch(bookcase, /bay\.app\.coverShown\[cardCid\]/)
   assert.match(bookcase, /bay\.app\.noteCoverReady\(card\.cardCid\)/)
-  assert.match(bookcase, /cacheBuffer: 100000/)
+  // Cards recycle (about 2-3 screens built); the spinner is built only
+  // while a card loads; the static card parts are one picture.
+  assert.match(bookcase, /cacheBuffer: 2000/)
+  assert.match(bookcase, /active: card\.cardLoading && card\.loadPct < 0\.04/)
+  assert.match(bookcase, /source: "card-static\.png"/)
   assert.doesNotMatch(bookcase, /while \(workModel\.count > i\)/)
   assert.doesNotMatch(bookcase, /bay\.works\[index\]/)
   assert.doesNotMatch(bookcase, /coverSrc \+= ["']\?/)

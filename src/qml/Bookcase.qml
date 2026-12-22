@@ -105,6 +105,41 @@ Item {
     // cover is Ready, so its own Image comes from the warm cache.
     ListModel { id: warmModel }
 
+    // A card's loading circle; a card builds one only while it loads.
+    Component {
+        id: cardSpinner
+        Item {
+            NumberAnimation on rotation {
+                running: true
+                from: 0
+                to: 360
+                duration: 900
+                loops: Animation.Infinite
+            }
+            Canvas {
+                anchors.fill: parent
+                onPaint: {
+                    var ctx = getContext("2d")
+                    var w = width
+                    var h = height
+                    if (!ctx || w < 4 || h < 4)
+                        return
+                    ctx.reset()
+                    var r = Math.min(w, h) / 2 - 2
+                    ctx.lineWidth = 2.5
+                    ctx.strokeStyle = "#f5fbff"
+                    ctx.lineCap = "round"
+                    ctx.beginPath()
+                    ctx.arc(w / 2, h / 2, r, -Math.PI / 2, Math.PI)
+                    ctx.stroke()
+                }
+                Component.onCompleted: requestPaint()
+                onWidthChanged: requestPaint()
+                onHeightChanged: requestPaint()
+            }
+        }
+    }
+
     // cid -> card delegate, kept by the cards themselves (added when built,
     // removed when destroyed). A cover refresh for one book reaches only its
     // card, instead of a Connections in every card hearing every refresh.
@@ -680,9 +715,11 @@ Item {
             interactive: true
             flickableDirection: Flickable.VerticalFlick
             boundsBehavior: Flickable.StopAtBounds
-            // Revealed cards scrolled out of view stay built so they never
-            // reload. Do not toggle this: assigning cacheBuffer rebuilds the pool.
-            cacheBuffer: 100000
+            // About 2-3 screens of cards above and below stay built; cards
+            // further away are recycled and look up their cover again (from
+            // the image cache) when they scroll back in. Do not toggle this:
+            // assigning cacheBuffer rebuilds the pool.
+            cacheBuffer: 2000
             highlight: Item {}
             highlightFollowsCurrentItem: false
 
@@ -844,45 +881,14 @@ Item {
                     anchors.bottomMargin: hover.containsMouse ? 38 : 32
 
                     Rectangle {
-                        z: -1
-                        anchors.right: parent.right
-                        anchors.rightMargin: -6
-                        width: 7
-                        height: parent.height
-                        color: "#120c08"
-                    }
-
-                    Rectangle {
                         id: spine
                         width: 14
                         height: parent.height
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: Qt.darker(spine.cloth, 1.7) }
-                            GradientStop { position: 0.4; color: spine.cloth }
-                            GradientStop { position: 0.85; color: Qt.lighter(spine.cloth, 1.08) }
-                            GradientStop { position: 1.0; color: Qt.darker(spine.cloth, 1.35) }
-                        }
+                        color: spine.cloth
                         property color cloth: {
                             var list = bay.pal && bay.pal.cloth
                             if (!list || !list.length || !(card.index >= 0)) return "#6b4f3a"
                             return list[card.index % list.length]
-                        }
-
-                        Rectangle {
-                            y: 16
-                            width: parent.width
-                            height: 4
-                            color: "#c9a227"
-                            opacity: 0.9
-                        }
-
-                        Rectangle {
-                            y: parent.height - 24
-                            width: parent.width
-                            height: 4
-                            color: "#c9a227"
-                            opacity: 0.75
                         }
                     }
 
@@ -1317,49 +1323,19 @@ Item {
                         }
                     }
 
-                    Rectangle {
-                        anchors.fill: cover
+                    // Over the cover picture (its shading), under the marks.
+                    Image {
+                        objectName: "cardStatic"
+                        x: 0
+                        y: 0
                         z: 1
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: "#44000000" }
-                            GradientStop { position: 0.18; color: "#00000000" }
-                            GradientStop { position: 0.72; color: "#00000000" }
-                            GradientStop { position: 1.0; color: "#33000000" }
-                        }
-                    }
-
-                    Rectangle {
-                        id: pages
-                        anchors.left: cover.right
-                        width: 10
-                        height: parent.height
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: "#e8dcc0" }
-                            GradientStop { position: 0.35; color: "#f6eedc" }
-                            GradientStop { position: 1.0; color: "#cbb992" }
-                        }
-
-                        Repeater {
-                            model: 11
-                            Rectangle {
-                                x: 1
-                                y: 4 + index * ((pages.height - 8) / 11)
-                                width: pages.width - 2
-                                height: 1
-                                color: "#bba67a"
-                                opacity: 0.7
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: pages.right
-                        anchors.bottom: parent.bottom
-                        height: 5
-                        color: "#1a1008"
+                        width: 170
+                        height: 196
+                        source: "card-static.png"
+                        sourceSize: Qt.size(340, 392)
+                        asynchronous: false
+                        cache: true
+                        smooth: true
                     }
 
                     Rectangle {
@@ -1444,7 +1420,7 @@ Item {
                         }
                     }
 
-                    Item {
+                    Loader {
                         id: cardLoad
                         objectName: "cardLoadCircle"
                         width: 28
@@ -1452,40 +1428,9 @@ Item {
                         anchors.horizontalCenter: cover.horizontalCenter
                         anchors.verticalCenter: cover.verticalCenter
                         z: 5
-                        visible: card.cardLoading && card.loadPct < 0.04
-                        rotation: 0
-
-                        NumberAnimation on rotation {
-                            running: cardLoad.visible
-                            from: 0
-                            to: 360
-                            duration: 900
-                            loops: Animation.Infinite
-                        }
-
-                        Canvas {
-                            anchors.fill: parent
-                            onPaint: {
-                                var ctx = getContext("2d")
-                                var w = width
-                                var h = height
-                                if (!ctx || w < 4 || h < 4)
-                                    return
-                                ctx.reset()
-                                var cx = w / 2
-                                var cy = h / 2
-                                var r = Math.min(w, h) / 2 - 2
-                                ctx.lineWidth = 2.5
-                                ctx.strokeStyle = "#f5fbff"
-                                ctx.lineCap = "round"
-                                ctx.beginPath()
-                                ctx.arc(cx, cy, r, -Math.PI / 2, Math.PI)
-                                ctx.stroke()
-                            }
-                            Component.onCompleted: requestPaint()
-                            onWidthChanged: requestPaint()
-                            onHeightChanged: requestPaint()
-                        }
+                        active: card.cardLoading && card.loadPct < 0.04
+                        visible: active
+                        sourceComponent: cardSpinner
                     }
 
                     Rectangle {

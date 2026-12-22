@@ -120,6 +120,10 @@ Item {
             var ben = install()
             running(ben)
             var lib = ben.shelf.library
+            // The core's own folder: on Linux the test HOME is in /tmp, where
+            // nothing is kept.
+            var folder = Catalog.folderOf(TestFileBytes.holdFile("zDvCoreFolder"))
+            lib.files.coreDataDir = folder
             lib.rememberDest({ cid: "zDvDestFile", filename: "a.txt" }, lib.destFolder() + "/a.txt")
             var where = lib.destById["zDvDestFile"]
             verify(!!where, "the place is remembered")
@@ -128,7 +132,6 @@ Item {
                 lib.writeDestsFile()
                 return TestFileBytes.fileSize(lib.destsFilePath()) === lib.destsWritten.length
             }, 3000, "and saved")
-            var path = lib.destsFilePath()
             ben.destroy()
             wait(20)
 
@@ -137,9 +140,7 @@ Item {
             var ben2 = install()
             running(ben2)
             var lib2 = ben2.shelf.library
-            // In these tests the core folder is known a moment after the
-            // start; in Basecamp it is from the start.
-            tryVerify(function () { return lib2.destsFilePath() === path }, 3000)
+            lib2.files.coreDataDir = folder
             lib2.restoreDests()
             tryVerify(function () { return lib2.destById["zDvDestFile"] === where }, 3000, "it comes back from the file")
             wait(2300)    // longer than the pause before a write

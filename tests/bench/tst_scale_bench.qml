@@ -376,6 +376,37 @@ Item {
         }
 
         function test_bench_covers() { runCoverBench(8) }
+
+        // Render time limits: 100 reader-page requests (FileBytes
+        // renderPageDataUrl) for books that are not here. Counts the Timer
+        // objects made for their time limits and the time the requests took.
+        function test_bench_render_timers() {
+            var ana = install({ sandboxImagesEnabled: true })
+            running(ana)
+            var files = ana.shelf.library.files
+            // Renders waiting with a Timer object of their own (entry.watch).
+            function timers() {
+                var n = 0
+                var map = files.renderInFlight || {}
+                for (var k in map)
+                    if (map[k] && map[k].watch) n++
+                return n
+            }
+            var before = timers()
+            var answered = 0
+            var peak = 0
+            var t0 = Date.now()
+            for (var i = 0; i < 100; i++) {
+                files.renderPageDataUrl("zDvTimerBench" + (1000 + i), 0, 640, function () { answered++ })
+                peak = Math.max(peak, timers() - before)
+            }
+            var askMs = Date.now() - t0
+            tryVerify(function () { return answered === 100 }, 60000, "every request answered")
+            var line = "BENCH renderTimers requests=100 askMs=" + askMs
+                + " timerObjectsAtPeak=" + peak + " timerObjectsLeft=" + (timers() - before)
+            console.log(line)
+            console.warn(line)
+        }
         function test_bench_2000() { runBench(2000, 100) }
         function test_bench_10000() { runBench(10000, 100) }
     }

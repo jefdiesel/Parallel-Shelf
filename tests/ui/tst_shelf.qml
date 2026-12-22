@@ -592,6 +592,60 @@ Item {
             compare(restarted.basecamp.advertised[cid], true)
         }
 
+        // A cover that comes in on its retry is announced for its own cover
+        // CID (catalogCoverReady), so the right cards look again. The retry
+        // callback used to read the loop variable after the loop, and every
+        // cover that came in was announced as the last one.
+        function test_cover_retries_report_their_own_cover() {
+            var ana = install()
+            running(ana)
+            var lib = ana.shelf.library
+            // Covers live in the core's own folder: point the view there (the
+            // test HOME is refused as a data folder, see tst_ui_review).
+            var hold = ""
+            lib.files.caller("parallel_shelf_core", "holdFile", ["zDvRetryCoverAaaa"], function (r) {
+                hold = (r && r.ok) ? String(r.value || "") : "-"
+            }, 5000)
+            tryVerify(function () { return hold !== "" }, 5000, "the core names its folder")
+            verify(hold.charAt(0) === "/", "core folder: " + hold)
+            lib.files.coreDataDir = Catalog.folderOf(hold)
+            // Three covers already on disk (written through the core, as a
+            // download leaves them), each waiting out its retry.
+            var covers = ["zDvRetryCoverAaaa", "zDvRetryCoverBbbb", "zDvRetryCoverCccc"]
+            var i
+            for (i = 0; i < covers.length; i++) {
+                var dest = lib.coverDestPath(covers[i])
+                verify(dest.length > 0, "a cover path for " + covers[i])
+                var written = false
+                lib.files.writeAll(dest, "\x89PNG\r\n\x1a\n" + Array(64).join(String.fromCharCode(65 + i)),
+                                   function (ok) { written = !!ok })
+                tryVerify(function () { return written }, 5000, "cover " + i + " written")
+            }
+            // The view does not know their sizes: it asks the core, and the
+            // answers come back after the retry loop has moved on.
+            lib.files.sizes = ({})
+            var heard = {}
+            var total = 0
+            function onReady(cid) {
+                cid = String(cid)
+                heard[cid] = (heard[cid] || 0) + 1
+                total++
+            }
+            lib.catalogCoverReady.connect(onReady)
+            var due = {}
+            for (i = 0; i < covers.length; i++) due[covers[i]] = 1    // due long ago
+            lib.coverRetryDue = due
+            lib.runCoverRetries()
+            tryVerify(function () { return total >= covers.length }, 15000, "the retried covers are announced")
+            wait(300)
+            lib.catalogCoverReady.disconnect(onReady)
+            // Each cover is announced under its own CID, as often as the
+            // others (none extra for the last CID of the loop).
+            compare(Object.keys(heard).sort(), covers.slice(0).sort(), "the CIDs announced")
+            for (i = 0; i < covers.length; i++)
+                compare(heard[covers[i]], total / covers.length, "times cover " + i + " was announced")
+        }
+
         // 0.3.14 counted every opened book's memory copy (memory:<cid>)
         // against an 8-key cap, so from the 9th book on the copy was refused,
         // silently; and nothing read those copies back. Copies are now never

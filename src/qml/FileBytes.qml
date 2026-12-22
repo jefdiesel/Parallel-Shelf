@@ -30,6 +30,50 @@ Item {
     property var wantedPages: ({})
     property int putFileWrites: 0
     property var renderInFlight: ({})
+
+    // One timer for every render's time limit. Each render used to make
+    // (Qt.createQmlObject) and destroy a Timer of its own.
+    Timer {
+        id: renderDeadlines
+        interval: 200
+        repeat: true
+        onTriggered: files.expireRenders()
+    }
+
+    property var watchedRenders: []
+    function watchRender(entry, timeoutMs, onTimeout) {
+        entry.deadline = Date.now() + Math.max(1, Number(timeoutMs) || 1)
+        entry.onTimeout = onTimeout
+        files.watchedRenders.push(entry)
+        if (!renderDeadlines.running)
+            renderDeadlines.start()
+    }
+
+    function expireRenders() {
+        var now = Date.now()
+        var due = []
+        var still = []
+        var i
+        for (i = 0; i < files.watchedRenders.length; i++) {
+            var e = files.watchedRenders[i]
+            if (!e || e.done || !e.deadline) continue        // settled: forget it
+            if (e.deadline <= now) due.push(e)
+            else still.push(e)
+        }
+        files.watchedRenders = still
+        for (i = 0; i < due.length; i++) {
+            var cb = due[i].onTimeout
+            due[i].deadline = 0
+            due[i].onTimeout = null
+            if (typeof cb === "function") {
+                try { cb() } catch (err) {}
+            }
+        }
+        // A time-limit callback may have started another render.
+        if (!files.watchedRenders.length)
+            renderDeadlines.stop()
+    }
+
     property int renderTimeoutMs: 30000
     property string paintPdfCid: ""
     property int scanTimeoutMs: 5000
@@ -1061,18 +1105,15 @@ Item {
             width: w,
             done: false,
             waiters: typeof done === "function" ? [done] : [],
-            watch: null
+            deadline: 0,
+            onTimeout: null
         }
         files.renderInFlight[key] = entry
 
         function settleEntry(dataUrl, err) {
             if (entry.done) return
             entry.done = true
-            if (entry.watch) {
-                entry.watch.stop()
-                entry.watch.destroy()
-                entry.watch = null
-            }
+            entry.deadline = 0
             if (files.renderInFlight[key] === entry)
                 delete files.renderInFlight[key]
             var waiters = entry.waiters.slice(0)
@@ -1119,16 +1160,9 @@ Item {
             })
         }
 
-        try {
-            entry.watch = Qt.createQmlObject(
-                "import QtQuick 2.15; Timer { interval: " + timeoutMs + "; repeat: false; running: true }",
-                files)
-            entry.watch.triggered.connect(function () {
-                settleEntry("", "Could not draw this page.")
-            })
-        } catch (e) {
-            entry.watch = null
-        }
+        files.watchRender(entry, timeoutMs, function () {
+            settleEntry("", "Could not draw this page.")
+        })
 
         bindPdf(fireCore)
     }
@@ -1193,7 +1227,8 @@ Item {
             done: false,
             waiters: [],
             errorListeners: [],
-            watch: null
+            deadline: 0,
+            onTimeout: null
         }
         if (typeof onError === "function")
             entry.errorListeners.push(onError)
@@ -1204,11 +1239,7 @@ Item {
         function settleEntry(url, err) {
             if (entry.done) return
             entry.done = true
-            if (entry.watch) {
-                entry.watch.stop()
-                entry.watch.destroy()
-                entry.watch = null
-            }
+            entry.deadline = 0
             if (files.renderInFlight[key] === entry)
                 delete files.renderInFlight[key]
             var waiters = entry.waiters.slice(0)
@@ -1290,16 +1321,9 @@ Item {
             })
         }
 
-        try {
-            entry.watch = Qt.createQmlObject(
-                "import QtQuick 2.15; Timer { interval: " + timeoutMs + "; repeat: false; running: true }",
-                files)
-            entry.watch.triggered.connect(function () {
-                settleEntry("", entry.dest ? "timeout" : "Could not draw this page.")
-            })
-        } catch (e) {
-            entry.watch = null
-        }
+        files.watchRender(entry, timeoutMs, function () {
+            settleEntry("", entry.dest ? "timeout" : "Could not draw this page.")
+        })
 
         bindPdf(fireCore)
         if (dest) {

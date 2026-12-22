@@ -2612,6 +2612,16 @@ Item {
         if (any) runCoverRetries()
     }
 
+    // Its own function, so the callback keeps this cover's CID: inside the
+    // loop below it read the loop variable after the loop had moved on, and
+    // every cover that came in was announced as the last one.
+    function retryCatalogCover(coverCid) {
+        fetchCatalogCover(coverCid, function (path) {
+            if (path)
+                catalogCoverReady(coverCid)
+        })
+    }
+
     function runCoverRetries() {
         var now = Date.now()
         var due = coverRetryDue || {}
@@ -2624,10 +2634,7 @@ Item {
                 next[cid] = due[cid]
                 continue
             }
-            fetchCatalogCover(cid, function (path) {
-                if (path)
-                    catalogCoverReady(cid)
-            })
+            retryCatalogCover(cid)
         }
         coverRetryDue = next
         for (cid in next) {

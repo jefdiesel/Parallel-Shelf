@@ -95,6 +95,45 @@ Item {
             return n
         }
 
+        // Cards, the shelf and the reader ask for the same picture at once.
+        function test_everyone_who_asks_for_a_picture_gets_it() {
+            var ana = install({ sandboxImagesEnabled: true })
+            running(ana)
+            var main = ana.shelf
+            var got = []
+            function ask() { return main.imageRequest("test:one", function (r) { got.push(r) }) }
+            var request = ask()
+            verify(!!request, "the first one starts it")
+            compare(ask(), null, "the second one joins")
+            compare(got.length, 0)
+            var png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+            request.deliver(request.resolve(png))
+            compare(got.length, 2, "both have it")
+            verify(got[0].ok && got[0].source === got[1].source)
+            compare(ask(), null, "a later one starts nothing")
+            compare(got.length, 3, "and has it at once")
+            var url = got[0].source
+            compare(main.sandboxImageRegistry.refs.get(url), 3, "one use for each")
+
+            // Without a picture everyone hears why, and the next one may try again.
+            got = []
+            request = main.imageRequest("test:two", function (r) { got.push(r) })
+            request.deliver(request.resolve("", "gone"))
+            compare(got.length, 1)
+            verify(!got[0].ok && got[0].reason === "gone")
+            verify(!!main.imageRequest("test:two", null))
+        }
+
+        function test_an_epub_without_a_picture_is_marked_so() {
+            var ana = install({ sandboxImagesEnabled: true })
+            running(ana)
+            var got = null
+            ana.shelf.requestSandboxEpubCover("zDvNoSuchEpub", function (r) { got = r })
+            tryVerify(function () { return got !== null }, 5000)
+            compare(got.ok, false)
+            compare(got.code, "not_found", "so it is not asked for again at once")
+        }
+
         function test_epub_share_open_page_font_and_restore_position() {
             var epub = dir + "/pride-and-prejudice-pg1342-noimages.epub"
             var raw = Bytes.readFile(epub)

@@ -251,160 +251,126 @@ Item {
             root.releaseSandboxImageUrl(prev)
     }
 
+    function noImage(reason) {
+        return { ok: false, source: "", code: "error", reason: reason }
+    }
+
+    // One request for the picture `key`, shared by everyone who asks while it
+    // runs. Null when there is nothing to do: the picture is here already
+    // (onDone has it), or a request is on its way. Every onDone that gets a
+    // picture holds one use of it. The caller must end the request with
+    // deliver(), or with take(), which hands back who asked.
+    function imageRequest(key, onDone) {
+        var reg = root.ensureSandboxRegistry()
+        var asked = typeof onDone === "function" ? [onDone] : []
+        function cached() {
+            var url = SandboxImg.lookupCachedSandboxImage(reg, key)
+            return url ? { ok: true, source: url, code: "ok", reason: "" } : null
+        }
+        function waiting() {
+            return SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || asked
+        }
+        function take() {
+            var list = waiting()
+            SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
+            return list
+        }
+        function deliver(result) {
+            var list = take()
+            var url = result && result.ok ? result.source : ""
+            var i
+            for (i = 0; url && i < list.length; i++)
+                root.retainSandboxImageUrl(url)
+            for (i = 0; i < list.length; i++) {
+                try {
+                    list[i](result)
+                } catch (e) {
+                    if (url) root.releaseSandboxImageUrl(url)
+                }
+            }
+        }
+        // The result for these picture bytes; `why` is the reason without them.
+        function resolve(dataUrl, why) {
+            var api = root.sandboxImagesApi()
+            var hit = api ? cached() : null
+            if (hit) return hit
+            if (!api || !dataUrl || !waiting().length)
+                return root.noImage(String(why || "cover unavailable"))
+            var result = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) { return api.sourceFor(u) })
+            if (result.ok && result.source)
+                SandboxImg.registerSandboxImage(reg, key, result.source)
+            return result
+        }
+        var here = cached()
+        if (here) {
+            if (asked.length) {
+                root.retainSandboxImageUrl(here.source)
+                onDone(here)
+            }
+            return null
+        }
+        var flight = SandboxImg.safeMapGet(root.sandboxImageInFlight, key)
+        if (flight) {
+            if (asked.length) flight.push(onDone)
+            return null
+        }
+        SandboxImg.safeMapSet(root.sandboxImageInFlight, key, asked)
+        return { take: take, deliver: deliver, resolve: resolve }
+    }
+
+    // A cover core drew is kept on disk, so its card still has it once the
+    // book leaves Your Shelf. Core may have saved it already.
+    function keepDrawnCover(cid, dataUrl, saved) {
+        if (!library) return
+        if (saved && typeof library.noteDrawnCoverSaved === "function")
+            library.noteDrawnCoverSaved(cid)
+        else if (typeof library.rememberDrawnCover === "function")
+            library.rememberDrawnCover(cid, dataUrl)
+    }
+
     function requestSandboxPage(cid, page, width, onDone) {
         cid = Catalog.cleanText(cid, 200)
         var n = Math.max(0, Math.floor(Number(page) || 0))
         var w = Math.max(400, Math.min(2400, Math.floor(Number(width) || 640)))
-        var api = root.sandboxImagesApi()
-        if (!cid || !api) {
-            if (typeof onDone === "function")
-                onDone({ ok: false, source: "", code: "error", reason: "Could not draw this page." })
+        if (!cid || !root.sandboxImagesApi()) {
+            if (typeof onDone === "function") onDone(root.noImage("Could not draw this page."))
             return
         }
-        var reg = root.ensureSandboxRegistry()
-        var key = SandboxImg.pageCacheKey(cid, n, w)
-        var cached = SandboxImg.lookupCachedSandboxImage(reg, key)
-        if (cached) {
-            root.retainSandboxImageUrl(cached)
-            if (typeof onDone === "function")
-                onDone({ ok: true, source: cached, code: "ok", reason: "" })
-            return
-        }
-        var existing = SandboxImg.safeMapGet(root.sandboxImageInFlight, key)
-        if (existing) {
-            if (typeof onDone === "function")
-                existing.push(onDone)
-            return
-        }
-        var waiters = typeof onDone === "function" ? [onDone] : []
-        SandboxImg.safeMapSet(root.sandboxImageInFlight, key, waiters)
-
-        function deliver(resolved) {
-            var list = SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || waiters
-            SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
-            if (!list.length) return
-            if (resolved && resolved.ok && resolved.source) {
-                var r
-                for (r = 0; r < list.length; r++)
-                    root.retainSandboxImageUrl(resolved.source)
-            }
-            var i
-            for (i = 0; i < list.length; i++) {
-                try {
-                    list[i](resolved)
-                } catch (e) {
-                    if (resolved && resolved.ok && resolved.source)
-                        root.releaseSandboxImageUrl(resolved.source)
-                }
-            }
-        }
-
+        var request = root.imageRequest(SandboxImg.pageCacheKey(cid, n, w), onDone)
+        if (!request) return
         disk.renderPageDataUrl(cid, n, w, function (dataUrl, err) {
             if (dataUrl) root.benchStats.coverDataUrlBytes += dataUrl.length
             // Page 1 at card size is this book's cover: keep it on disk so the
             // card never needs this render again (restart, Remove, no Storage).
-            if (dataUrl && n === 0 && w <= 800 && dataUrl.length <= 2000000 && library
-                    && typeof library.rememberDrawnCover === "function")
-                library.rememberDrawnCover(cid, dataUrl)
-            var liveApi = root.sandboxImagesApi()
-            if (!liveApi) {
-                deliver({ ok: false, source: "", code: "error", reason: "Could not draw this page." })
-                return
-            }
-            var hit = SandboxImg.lookupCachedSandboxImage(reg, key)
-            if (hit) {
-                deliver({ ok: true, source: hit, code: "ok", reason: "" })
-                return
-            }
-            if (!dataUrl) {
-                deliver({ ok: false, source: "", code: "error", reason: String(err || "") })
-                return
-            }
-            var curList = SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || waiters
-            if (!curList.length) {
-                SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
-                return
-            }
-            var res = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) {
-                return liveApi.sourceFor(u)
-            })
-            if (res.ok && res.source)
-                SandboxImg.registerSandboxImage(reg, key, res.source)
-            deliver(res)
+            if (dataUrl && n === 0 && w <= 800 && dataUrl.length <= 2000000)
+                root.keepDrawnCover(cid, dataUrl, false)
+            request.deliver(request.resolve(dataUrl, err || "Could not draw this page."))
         })
     }
 
     // A cover saved by library.rememberDrawnCover, read straight from disk.
     function requestDrawnCover(work, onDone) {
         var cid = Catalog.cleanText(work && work.cid, 200)
-        var api = root.sandboxImagesApi()
-        function fail() {
-            if (typeof onDone === "function")
-                onDone({ ok: false, source: "", code: "error", reason: "no drawn cover" })
-        }
-        if (!cid || !api || !library || typeof library.hasDrawnCover !== "function"
-                || !library.hasDrawnCover(cid) || !disk || typeof disk.readPicture !== "function") {
-            fail()
-            return
-        }
-        var reg = root.ensureSandboxRegistry()
-        var key = "drawn:" + cid
-        var cached = SandboxImg.lookupCachedSandboxImage(reg, key)
-        if (cached) {
-            root.retainSandboxImageUrl(cached)
-            if (typeof onDone === "function")
-                onDone({ ok: true, source: cached, code: "ok", reason: "" })
-            return
-        }
-        var path = library.drawnCoverPath(cid)
-        if (!path) {
-            fail()
+        var path = cid && library && typeof library.hasDrawnCover === "function" && library.hasDrawnCover(cid)
+            ? library.drawnCoverPath(cid) : ""
+        if (!path || !root.sandboxImagesApi() || !disk || typeof disk.readPicture !== "function") {
+            if (typeof onDone === "function") onDone(root.noImage("no drawn cover"))
             return
         }
         // One read per file however many cards ask.
-        var flight = SandboxImg.safeMapGet(root.sandboxImageInFlight, key)
-        if (flight) {
-            flight.push(onDone)
-            return
-        }
-        var askers = [onDone]
-        SandboxImg.safeMapSet(root.sandboxImageInFlight, key, askers)
-        onDone = function (res) {
-            SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
-            for (var q = 0; q < askers.length; q++) {
-                var cb = askers[q]
-                if (typeof cb !== "function") continue
-                if (q > 0 && res && res.ok && res.source) root.retainSandboxImageUrl(res.source)
-                try { cb(res) } catch (e) {}
-            }
-        }
+        var request = root.imageRequest("drawn:" + cid, onDone)
+        if (!request) return
         disk.readPicture(path, function (dataUrl) {
             // A failed read is often core still starting, not a missing file:
             // keep the record and let the card use its other routes.
-            var liveApi = root.sandboxImagesApi()
-            if (!liveApi || !dataUrl) {
-                fail()
-                return
-            }
             // Old saves were full-size page renders; past 1.5 MB drawing the
             // cover again is cheaper than reading it at every start.
-            if (dataUrl.length > 2048 * 1024) {
+            if (dataUrl && dataUrl.length > 2048 * 1024) {
                 if (typeof library.forgetDrawnCover === "function")
                     library.forgetDrawnCover(cid)
-                fail()
-                return
+                dataUrl = ""
             }
-            var hit = SandboxImg.lookupCachedSandboxImage(reg, key)
-            var res = hit ? { ok: true, source: hit, code: "ok", reason: "" }
-                          : SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) { return liveApi.sourceFor(u) })
-            if (!res.ok || !res.source) {
-                fail()
-                return
-            }
-            if (!hit)
-                SandboxImg.registerSandboxImage(reg, key, res.source)
-            root.retainSandboxImageUrl(res.source)
-            onDone({ ok: true, source: res.source, code: "ok", reason: "" })
+            request.deliver(request.resolve(dataUrl, "no drawn cover"))
         })
     }
 
@@ -426,7 +392,7 @@ Item {
         var api = root.sandboxImagesApi()
         if (!cid || !api || (kind !== "pdf" && kind !== "epub")) {
             if (typeof onDone === "function")
-                onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+                onDone(root.noImage("cover unavailable"))
             return
         }
         if (Number(root.shelfCoverMissUntil[kind + ":" + cid] || 0) > Date.now()) {
@@ -581,82 +547,28 @@ Item {
     // not have, falls back to that route (requestSandboxPage).
     function requestSandboxPdfCover(cid, onDone) {
         cid = Catalog.cleanText(cid, 200)
-        var api = root.sandboxImagesApi()
-        if (!cid || !api || typeof disk.drawCover !== "function") {
+        if (!cid || !root.sandboxImagesApi() || typeof disk.drawCover !== "function") {
             root.requestSandboxPage(cid, 0, 640, onDone)
             return
         }
-        var reg = root.ensureSandboxRegistry()
-        var key = SandboxImg.pdfCoverCacheKey(cid)
-        var cached = SandboxImg.lookupCachedSandboxImage(reg, key)
-        if (cached) {
-            root.retainSandboxImageUrl(cached)
-            if (typeof onDone === "function")
-                onDone({ ok: true, source: cached, code: "ok", reason: "" })
-            return
-        }
-        var existing = SandboxImg.safeMapGet(root.sandboxImageInFlight, key)
-        if (existing) {
-            if (typeof onDone === "function")
-                existing.push(onDone)
-            return
-        }
-        var waiters = typeof onDone === "function" ? [onDone] : []
-        SandboxImg.safeMapSet(root.sandboxImageInFlight, key, waiters)
-        function deliver(resolved) {
-            var list = SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || waiters
-            SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
-            if (resolved && resolved.ok && resolved.source) {
-                var r
-                for (r = 0; r < list.length; r++)
-                    root.retainSandboxImageUrl(resolved.source)
-            }
-            var i
-            for (i = 0; i < list.length; i++) {
-                try {
-                    list[i](resolved)
-                } catch (e) {
-                    if (resolved && resolved.ok && resolved.source)
-                        root.releaseSandboxImageUrl(resolved.source)
-                }
-            }
-        }
+        var request = root.imageRequest(SandboxImg.pdfCoverCacheKey(cid), onDone)
+        if (!request) return
         var dest = (library && typeof library.drawnCoverPath === "function") ? library.drawnCoverPath(cid) : ""
         disk.drawCover(cid, root.coverDrawWidth, dest, function (cover, err) {
+            if (!cover && root.coverMissFinal(err)) {
+                request.deliver(root.noImage(String(err || "")))
+                return
+            }
             if (!cover) {
-                if (root.coverMissFinal(err)) {
-                    deliver({ ok: false, source: "", code: "error", reason: String(err || "") })
-                    return
-                }
                 // Hand the waiters to the reader-page route.
-                var list = SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || waiters
-                SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
-                var j
-                for (j = 0; j < list.length; j++)
-                    root.requestSandboxPage(cid, 0, 640, list[j])
+                request.take().forEach(function (asker) {
+                    root.requestSandboxPage(cid, 0, 640, asker)
+                })
                 return
             }
             root.benchStats.coverDataUrlBytes += cover.dataUrl.length
-            if (cover.saved && library && typeof library.noteDrawnCoverSaved === "function")
-                library.noteDrawnCoverSaved(cid)
-            else if (dest && library && typeof library.rememberDrawnCover === "function")
-                library.rememberDrawnCover(cid, cover.dataUrl)
-            var liveApi = root.sandboxImagesApi()
-            if (!liveApi) {
-                deliver({ ok: false, source: "", code: "error", reason: "cover unavailable" })
-                return
-            }
-            var hit = SandboxImg.lookupCachedSandboxImage(reg, key)
-            if (hit) {
-                deliver({ ok: true, source: hit, code: "ok", reason: "" })
-                return
-            }
-            var res = SandboxImg.resolveSandboxDataUrl(cover.dataUrl, function (u) {
-                return liveApi.sourceFor(u)
-            })
-            if (res.ok && res.source)
-                SandboxImg.registerSandboxImage(reg, key, res.source)
-            deliver(res)
+            root.keepDrawnCover(cid, cover.dataUrl, cover.saved)
+            request.deliver(request.resolve(cover.dataUrl))
         })
     }
 
@@ -669,7 +581,7 @@ Item {
         var api = root.sandboxImagesApi()
         if ((!coverCid && !inlinePng) || !api) {
             if (typeof onDone === "function")
-                onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+                onDone(root.noImage("cover unavailable"))
             return
         }
         var reg = root.ensureSandboxRegistry()
@@ -694,152 +606,32 @@ Item {
         }
         // Inline thumbnails must not skip fetchCatalogCover when work.cover
         // is set. Use them only when there is no CID, or after that fetch fails.
-        if (!coverCid) {
-            var onlyInline = resolveInline(api)
-            if (onlyInline && onlyInline.source) {
-                root.retainSandboxImageUrl(onlyInline.source)
-                if (typeof onDone === "function")
-                    onDone(onlyInline)
-                return
-            }
-            if (typeof onDone === "function")
-                onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+        if (!coverCid || !library || typeof library.fetchCatalogCover !== "function") {
+            var inline = resolveInline(api)
+            if (inline) root.retainSandboxImageUrl(inline.source)
+            if (typeof onDone === "function") onDone(inline || root.noImage("cover unavailable"))
             return
         }
-        if (!library || typeof library.fetchCatalogCover !== "function") {
-            var noFetch = resolveInline(api)
-            if (noFetch && noFetch.source) {
-                root.retainSandboxImageUrl(noFetch.source)
-                if (typeof onDone === "function")
-                    onDone(noFetch)
-                return
-            }
-            if (typeof onDone === "function")
-                onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
-            return
+        var request = root.imageRequest("cover:" + coverCid, onDone)
+        if (!request) return
+        function finish(dataUrl) {
+            var result = request.resolve(dataUrl)
+            request.deliver(result.ok ? result : resolveInline(root.sandboxImagesApi() || api) || root.noImage("cover unavailable"))
         }
-        var key = "cover:" + coverCid
-        var cached = SandboxImg.lookupCachedSandboxImage(reg, key)
-        if (cached) {
-            root.retainSandboxImageUrl(cached)
-            if (typeof onDone === "function")
-                onDone({ ok: true, source: cached, code: "ok", reason: "" })
-            return
-        }
-        var existing = SandboxImg.safeMapGet(root.sandboxImageInFlight, key)
-        if (existing) {
-            if (typeof onDone === "function")
-                existing.push(onDone)
-            return
-        }
-        var waiters = typeof onDone === "function" ? [onDone] : []
-        SandboxImg.safeMapSet(root.sandboxImageInFlight, key, waiters)
-
-        function deliver(resolved) {
-            var list = SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || waiters
-            SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
-            if (!list.length) return
-            if (resolved && resolved.ok && resolved.source) {
-                var r
-                for (r = 0; r < list.length; r++)
-                    root.retainSandboxImageUrl(resolved.source)
-            }
-            var i
-            for (i = 0; i < list.length; i++) {
-                try {
-                    list[i](resolved)
-                } catch (e) {
-                    if (resolved && resolved.ok && resolved.source)
-                        root.releaseSandboxImageUrl(resolved.source)
-                }
-            }
-        }
-
         library.fetchCatalogCover(coverCid, function (path) {
-            var liveApi = root.sandboxImagesApi()
-            function failOrInline() {
-                var fallback = resolveInline(liveApi || api)
-                if (fallback)
-                    deliver(fallback)
-                else
-                    deliver({ ok: false, source: "", code: "error", reason: "cover unavailable" })
-            }
-            if (!liveApi || !path) {
-                failOrInline()
-                return
-            }
-            var hit = SandboxImg.lookupCachedSandboxImage(reg, key)
-            if (hit) {
-                deliver({ ok: true, source: hit, code: "ok", reason: "" })
-                return
-            }
-            if (!disk || typeof disk.readPicture !== "function") {
-                failOrInline()
-                return
-            }
-            disk.readPicture(path, function (dataUrl) {
-                if (!dataUrl) {
-                    failOrInline()
-                    return
-                }
-                var res = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) {
-                    return liveApi.sourceFor(u)
-                })
-                if (res.ok && res.source)
-                    SandboxImg.registerSandboxImage(reg, key, res.source)
-                if (res.ok && res.source)
-                    deliver(res)
-                else
-                    failOrInline()
-            })
+            if (path && disk && typeof disk.readPicture === "function") disk.readPicture(path, finish)
+            else finish("")
         })
     }
 
     function requestSandboxEpubCover(cid, onDone) {
         cid = Catalog.cleanText(cid, 200)
-        var api = root.sandboxImagesApi()
-        if (!cid || !api) {
-            if (typeof onDone === "function")
-                onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+        if (!cid || !root.sandboxImagesApi()) {
+            if (typeof onDone === "function") onDone(root.noImage("cover unavailable"))
             return
         }
-        var reg = root.ensureSandboxRegistry()
-        var key = SandboxImg.epubCoverCacheKey(cid)
-        var cached = SandboxImg.lookupCachedSandboxImage(reg, key)
-        if (cached) {
-            root.retainSandboxImageUrl(cached)
-            if (typeof onDone === "function")
-                onDone({ ok: true, source: cached, code: "ok", reason: "" })
-            return
-        }
-        var existing = SandboxImg.safeMapGet(root.sandboxImageInFlight, key)
-        if (existing) {
-            if (typeof onDone === "function")
-                existing.push(onDone)
-            return
-        }
-        var waiters = typeof onDone === "function" ? [onDone] : []
-        SandboxImg.safeMapSet(root.sandboxImageInFlight, key, waiters)
-
-        function deliver(resolved) {
-            var list = SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || waiters
-            SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
-            if (!list.length) return
-            if (resolved && resolved.ok && resolved.source) {
-                var r
-                for (r = 0; r < list.length; r++)
-                    root.retainSandboxImageUrl(resolved.source)
-            }
-            var i
-            for (i = 0; i < list.length; i++) {
-                try {
-                    list[i](resolved)
-                } catch (e) {
-                    if (resolved && resolved.ok && resolved.source)
-                        root.releaseSandboxImageUrl(resolved.source)
-                }
-            }
-        }
+        var request = root.imageRequest(SandboxImg.epubCoverCacheKey(cid), onDone)
+        if (!request) return
 
         // A book removed from Your Shelf loses its hold record, so core no
         // longer finds the EPUB by CID even though the downloaded copy is
@@ -865,40 +657,12 @@ Item {
                 })
                 return
             }
-            var liveApi = root.sandboxImagesApi()
-            if (!liveApi) {
-                deliver({ ok: false, source: "", code: "error", reason: "cover unavailable" })
-                return
-            }
-            var hit = SandboxImg.lookupCachedSandboxImage(reg, key)
-            if (hit) {
-                deliver({ ok: true, source: hit, code: "ok", reason: "" })
-                return
-            }
             var dataUrl = (info && typeof info.coverDataUrl === "string") ? info.coverDataUrl : ""
-            if (!dataUrl) {
-                deliver({ ok: false, source: "", code: "not_found", reason: String(err || "") })
-                return
-            }
-            var curList = SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || waiters
-            if (!curList.length) {
-                SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
-                return
-            }
-            var res = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) {
-                return liveApi.sourceFor(u)
-            })
-            if (res.ok && res.source) {
-                SandboxImg.registerSandboxImage(reg, key, res.source)
-                // Keep it on disk: once the book leaves Your Shelf its card
-                // on Parallel Shelf still has this cover. Core saved it
-                // already when it drew it (drawCover).
-                if (info && info.coverSaved && library && typeof library.noteDrawnCoverSaved === "function")
-                    library.noteDrawnCoverSaved(cid)
-                else if (library && typeof library.rememberDrawnCover === "function")
-                    library.rememberDrawnCover(cid, dataUrl)
-            }
-            deliver(res)
+            var result = request.resolve(dataUrl, err)
+            if (dataUrl && result.ok) root.keepDrawnCover(cid, dataUrl, info.coverSaved)
+            // Not asked for again for a while (shelfCoverMissUntil).
+            if (!dataUrl && !result.ok) result.code = "not_found"
+            request.deliver(result)
         }
         // Only the cover picture, saved by core (drawCover); an older core
         // or another failure falls back to reading the whole book (epubInfo).

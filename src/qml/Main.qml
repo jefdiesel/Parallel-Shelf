@@ -162,7 +162,12 @@ Item {
         onTriggered: root.releaseRefreshPins()
     }
 
-    signal coverRefreshRequested(string cid)
+    // A cover for `cid` may be ready: only that book's card looks again.
+    function refreshCardCover(cid) {
+        root.benchStats.coverEmits++
+        leftCase.refreshCover(cid)
+        rightCase.refreshCover(cid)
+    }
 
     // Counters for the scale bench (tests/bench). Plain fields on one object:
     // bumping them notifies nothing, so they cost nothing to keep.
@@ -911,8 +916,7 @@ Item {
         if (!cid || !disk)
             return
         if (root.hasSandboxImagesApi()) {
-            root.benchStats.coverEmits++
-            root.coverRefreshRequested(cid)
+            root.refreshCardCover(cid)
             return
         }
         if (typeof disk.renderPage !== "function")
@@ -923,18 +927,28 @@ Item {
         disk.renderPage(cid, 0, 640, function () {}, { pathFor: root.pathFor })
     }
 
+    // Books already on the shelf at the last refresh. Their cards look for
+    // their own covers (when built, on their retry timers, and when a cover
+    // source arrives), so a refresh paints only books that are new since.
+    property var paintedCids: new Map()
     function paintAllCovers() {
+        var seen = new Map()
         var i
         for (i = 0; i < library.works.length; i++) {
             var w = library.works[i]
             if (!w || !w.cid) continue
             var cid = Catalog.cleanText(w.cid, 200)
-            if (cid && root.coverShown && root.coverShown[cid])
+            if (!cid) continue
+            seen.set(cid, true)
+            if (root.paintedCids.has(cid))
+                continue
+            if (root.coverShown && root.coverShown[cid])
                 continue
             var ext = Catalog.extensionOf(w.filename)
             if (ext === "pdf" || (ext === "epub" && root.hasSandboxImagesApi()))
                 root.paintCover(w.cid)
         }
+        root.paintedCids = seen
     }
 
     function isOwn(work) {
@@ -2068,10 +2082,8 @@ Item {
             var i
             for (i = 0; i < listed.length; i++) {
                 if (listed[i] && Catalog.cleanText(listed[i].cover, 200) === coverCid
-                        && listed[i].cid) {
-                    root.benchStats.coverEmits++
-                    root.coverRefreshRequested(String(listed[i].cid))
-                }
+                        && listed[i].cid)
+                    root.refreshCardCover(String(listed[i].cid))
             }
         }
 

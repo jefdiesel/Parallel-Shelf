@@ -19,11 +19,11 @@ qmake_bin="$(command -v qmake6 || command -v qmake)"
 
 (cd "$repo/tests/TestFileBytes" && "$qmake_bin" FileBytes.pro && make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)")
 
-work=/tmp/parallel-shelf-tests
+work=/tmp/parallel-shelf-bench
 rm -rf "$work"
 if [ "$(uname)" = "Darwin" ]; then
-  rm -rf "$HOME/Library/Caches/parallel-shelf-tests" \
-         "$HOME/Library/Application Support/parallel-shelf-tests"
+  rm -rf "$HOME/Library/Caches/parallel-shelf-tests-bench" \
+         "$HOME/Library/Application Support/parallel-shelf-tests-bench"
 fi
 mkdir -p "$work/config" "$work/Downloads" "$work/Desktop" "$work/Documents"
 

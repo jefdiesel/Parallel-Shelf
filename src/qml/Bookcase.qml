@@ -105,6 +105,22 @@ Item {
     // cover is Ready, so its own Image comes from the warm cache.
     ListModel { id: warmModel }
 
+    // cid -> card delegate, kept by the cards themselves (added when built,
+    // removed when destroyed). A cover refresh for one book reaches only its
+    // card, instead of a Connections in every card hearing every refresh.
+    // A Map: this table adds and deletes keys all the time (see sandbox_images.js).
+    property var cardByCid: new Map()
+    function registerCard(cid, card) {
+        if (cid) bay.cardByCid.set(cid, card)
+    }
+    function unregisterCard(cid, card) {
+        if (cid && bay.cardByCid.get(cid) === card) bay.cardByCid.delete(cid)
+    }
+    function refreshCover(cid) {
+        var card = bay.cardByCid.get(String(cid || ""))
+        if (card) card.refreshCover()
+    }
+
     property var revealed: ({})
     property var warmReady: ({})
     property var warmUrls: ({})
@@ -701,12 +717,30 @@ Item {
                     })
                 }
                 onCoverShownChanged: if (card.built) card.fadeInLater()
+                property string registeredCid: ""
+                function register() {
+                    if (card.registeredCid === card.cardCid) return
+                    bay.unregisterCard(card.registeredCid, card)
+                    card.registeredCid = card.cardCid
+                    bay.registerCard(card.registeredCid, card)
+                }
+                onCardCidChanged: if (card.built) card.register()
+                // A cover for this book may be ready now (Main.paintCover).
+                function refreshCover() {
+                    if (bay.app && bay.app.benchStats) bay.app.benchStats.coverHandlerCalls++
+                    if (coverArt.coverDestroyed || !coverArt.useSandboxImages) return
+                    if (coverArt.holdReadyCover()) return
+                    if (!card.modelData) return
+                    coverArt.armCover()
+                }
                 Component.onCompleted: {
                     card.built = true
+                    card.register()
                     card.fadeInLater()
                     if (bay.app && bay.app.benchStats) bay.app.benchStats.liveCards++
                 }
                 Component.onDestruction: {
+                    bay.unregisterCard(card.registeredCid, card)
                     if (bay.app && bay.app.benchStats) bay.app.benchStats.liveCards--
                 }
                 // Do not stay at opacity 0 forever when no cover paints.
@@ -1180,18 +1214,6 @@ Item {
                                 }
                                 if (!coverRetry.running)
                                     coverRetry.restart()
-                            }
-                        }
-
-                        Connections {
-                            target: bay.app
-                            ignoreUnknownSignals: true
-                            function onCoverRefreshRequested(cid) {
-                                if (bay.app && bay.app.benchStats) bay.app.benchStats.coverHandlerCalls++
-                                if (coverArt.coverDestroyed || !coverArt.useSandboxImages) return
-                                if (coverArt.holdReadyCover()) return
-                                if (!card.modelData || String(card.modelData.cid) !== String(cid)) return
-                                coverArt.armCover()
                             }
                         }
 

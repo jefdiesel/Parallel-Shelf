@@ -8,7 +8,8 @@ import "../ui"
 // made-up books from M publishers through Library.applyCatalogList (the way
 // catalog messages from other people arrive), two in three with a cover
 // picture, then logs one BENCH line: catalog apply time, shelf refresh time,
-// coverRefreshRequested emits and card handler calls, live cards, memory.
+// cover refresh requests ("CoverEmits") and the card handlers they ran
+// ("CoverHandlerCalls"), live cards, memory.
 Item {
     id: bench
     width: 960
@@ -25,7 +26,9 @@ Item {
         property var network: null
 
         function initTestCase() {
-            Qt.application.organization = "parallel-shelf-tests"
+            // Its own folders (still a test organization), so a bench can
+            // run beside run-ui.sh without the two sharing saved state.
+            Qt.application.organization = "parallel-shelf-tests-bench"
             Qt.application.domain = "parallel-shelf.test"
         }
 

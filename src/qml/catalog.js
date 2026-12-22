@@ -16,7 +16,9 @@ function topicFor(override) {
 }
 var TITLE_MAX = 80
 var AUTHOR_MAX = 80
-var WORKS_MAX = 2000
+// Books on one shelf (yours and everyone else's together). The shelf merges,
+// reuses and indexes books instead of rebuilding them (0.3.16), so 20,000 is cheap.
+var WORKS_MAX = 20000
 var DAY_MS = 86400000
 var CATALOG_BYTES_MAX = 2000000
 var TEXT_BYTES_MAX = 4000000

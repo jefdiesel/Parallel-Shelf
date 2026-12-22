@@ -173,7 +173,8 @@ Item {
     // bumping them notifies nothing, so they cost nothing to keep.
     property var benchStats: ({ refreshes: 0, lastRefreshMs: 0, maxRefreshMs: 0,
                                 coverEmits: 0, coverHandlerCalls: 0, liveCards: 0,
-                                cardDataChanges: 0, openReadyEvals: 0, destSets: 0 })
+                                cardDataChanges: 0, openReadyEvals: 0, destSets: 0,
+                                coverDataUrlBytes: 0 })
 
     function sandboxImagesApi() {
         var api = root.sandboxImagesHost
@@ -297,6 +298,7 @@ Item {
         }
 
         disk.renderPageDataUrl(cid, n, w, function (dataUrl, err) {
+            if (dataUrl) root.benchStats.coverDataUrlBytes += dataUrl.length
             // Page 1 at card size is this book's cover: keep it on disk so the
             // card never needs this render again (restart, Remove, no Storage).
             if (dataUrl && n === 0 && w <= 800 && dataUrl.length <= 2000000 && library
@@ -447,7 +449,7 @@ Item {
             return
         }
         var reg = root.ensureSandboxRegistry()
-        var cacheKey = kind === "pdf" ? SandboxImg.pageCacheKey(cid, 0, 640) : SandboxImg.epubCoverCacheKey(cid)
+        var cacheKey = root.coverCacheKey(cid, kind)
         if (SandboxImg.lookupCachedSandboxImage(reg, cacheKey)
                 || SandboxImg.safeMapGet(root.sandboxImageInFlight, cacheKey)) {
             root.startShelfCover(cid, kind, onDone)
@@ -569,9 +571,107 @@ Item {
 
     function startShelfCover(cid, kind, onDone) {
         if (kind === "pdf")
-            root.requestSandboxPage(cid, 0, 640, onDone)
+            root.requestSandboxPdfCover(cid, onDone)
         else
             root.requestSandboxEpubCover(cid, onDone)
+    }
+
+    // The width a card decodes its cover at (Bookcase.coverDecodeSize).
+    readonly property int coverDrawWidth: 276
+
+    function coverCacheKey(cid, kind) {
+        return kind === "pdf" ? SandboxImg.pdfCoverCacheKey(cid) : SandboxImg.epubCoverCacheKey(cid)
+    }
+
+    // Core's drawCover failed in a way the old route cannot fix either.
+    function coverMissFinal(err) {
+        err = String(err || "")
+        return err.indexOf("No local copy") >= 0 || err.indexOf("No cover picture") >= 0
+            || err.indexOf("Not a PDF or EPUB") >= 0
+    }
+
+    // Page 1 of a PDF at card size, drawn and saved on disk by core
+    // (drawCover). An older core, or a failure the reader-page route might
+    // not have, falls back to that route (requestSandboxPage).
+    function requestSandboxPdfCover(cid, onDone) {
+        cid = Catalog.cleanText(cid, 200)
+        var api = root.sandboxImagesApi()
+        if (!cid || !api || typeof disk.drawCover !== "function") {
+            root.requestSandboxPage(cid, 0, 640, onDone)
+            return
+        }
+        var reg = root.ensureSandboxRegistry()
+        var key = SandboxImg.pdfCoverCacheKey(cid)
+        var cached = SandboxImg.lookupCachedSandboxImage(reg, key)
+        if (cached) {
+            root.retainSandboxImageUrl(cached)
+            if (typeof onDone === "function")
+                onDone({ ok: true, source: cached, code: "ok", reason: "" })
+            return
+        }
+        var existing = SandboxImg.safeMapGet(root.sandboxImageInFlight, key)
+        if (existing) {
+            if (typeof onDone === "function")
+                existing.push(onDone)
+            return
+        }
+        var waiters = typeof onDone === "function" ? [onDone] : []
+        SandboxImg.safeMapSet(root.sandboxImageInFlight, key, waiters)
+        function deliver(resolved) {
+            var list = SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || waiters
+            SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
+            if (resolved && resolved.ok && resolved.source) {
+                var r
+                for (r = 0; r < list.length; r++)
+                    root.retainSandboxImageUrl(resolved.source)
+            }
+            var i
+            for (i = 0; i < list.length; i++) {
+                try {
+                    list[i](resolved)
+                } catch (e) {
+                    if (resolved && resolved.ok && resolved.source)
+                        root.releaseSandboxImageUrl(resolved.source)
+                }
+            }
+        }
+        var dest = (library && typeof library.drawnCoverPath === "function") ? library.drawnCoverPath(cid) : ""
+        disk.drawCover(cid, root.coverDrawWidth, dest, function (cover, err) {
+            if (!cover) {
+                if (root.coverMissFinal(err)) {
+                    deliver({ ok: false, source: "", code: "error", reason: String(err || "") })
+                    return
+                }
+                // Hand the waiters to the reader-page route.
+                var list = SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || waiters
+                SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
+                var j
+                for (j = 0; j < list.length; j++)
+                    root.requestSandboxPage(cid, 0, 640, list[j])
+                return
+            }
+            root.benchStats.coverDataUrlBytes += cover.dataUrl.length
+            if (cover.saved && library && typeof library.noteDrawnCoverSaved === "function")
+                library.noteDrawnCoverSaved(cid)
+            else if (dest && library && typeof library.rememberDrawnCover === "function")
+                library.rememberDrawnCover(cid, cover.dataUrl)
+            var liveApi = root.sandboxImagesApi()
+            if (!liveApi) {
+                deliver({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+                return
+            }
+            var hit = SandboxImg.lookupCachedSandboxImage(reg, key)
+            if (hit) {
+                deliver({ ok: true, source: hit, code: "ok", reason: "" })
+                return
+            }
+            var res = SandboxImg.resolveSandboxDataUrl(cover.dataUrl, function (u) {
+                return liveApi.sourceFor(u)
+            })
+            if (res.ok && res.source)
+                SandboxImg.registerSandboxImage(reg, key, res.source)
+            deliver(res)
+        })
     }
 
     function requestCatalogCover(work, onDone) {
@@ -779,7 +879,7 @@ Item {
             if (!(info && info.coverDataUrl) && !relinked) {
                 relinked = true
                 relinkDownloaded(function (ok) {
-                    if (ok) disk.epubInfo(cid, onInfo)
+                    if (ok) askCore(onInfo)
                     else onInfo(info, err)
                 })
                 return
@@ -810,13 +910,38 @@ Item {
             if (res.ok && res.source) {
                 SandboxImg.registerSandboxImage(reg, key, res.source)
                 // Keep it on disk: once the book leaves Your Shelf its card
-                // on Parallel Shelf still has this cover.
-                if (library && typeof library.rememberDrawnCover === "function")
+                // on Parallel Shelf still has this cover. Core saved it
+                // already when it drew it (drawCover).
+                if (info && info.coverSaved && library && typeof library.noteDrawnCoverSaved === "function")
+                    library.noteDrawnCoverSaved(cid)
+                else if (library && typeof library.rememberDrawnCover === "function")
                     library.rememberDrawnCover(cid, dataUrl)
             }
             deliver(res)
         }
-        disk.epubInfo(cid, onInfo)
+        // Only the cover picture, saved by core (drawCover); an older core
+        // or another failure falls back to reading the whole book (epubInfo).
+        function askCore(then) {
+            if (typeof disk.drawCover !== "function") {
+                disk.epubInfo(cid, then)
+                return
+            }
+            var dest = (library && typeof library.drawnCoverPath === "function") ? library.drawnCoverPath(cid) : ""
+            disk.drawCover(cid, root.coverDrawWidth, dest, function (cover, err) {
+                if (cover) {
+                    root.benchStats.coverDataUrlBytes += cover.dataUrl.length
+                    then({ coverDataUrl: cover.dataUrl, coverSaved: !!cover.saved }, "")
+                    return
+                }
+                if (String(err || "").indexOf("No local copy") >= 0
+                        || String(err || "").indexOf("No cover picture") >= 0) {
+                    then(null, err)
+                    return
+                }
+                disk.epubInfo(cid, then)
+            })
+        }
+        askCore(onInfo)
     }
 
     Component.onCompleted: {
@@ -992,10 +1117,13 @@ Item {
         if (!cid) return urls
         var ext = Catalog.extensionOf(work.filename)
         var key = ""
-        if (ext === "pdf") key = SandboxImg.pageCacheKey(cid, 0, 640)
+        if (ext === "pdf") key = SandboxImg.pdfCoverCacheKey(cid)
         else if (ext === "epub") key = SandboxImg.epubCoverCacheKey(cid)
         if (key)
             add(SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry, key))
+        // Page 1 as the reader drew it (older covers were that page).
+        if (ext === "pdf")
+            add(SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry, SandboxImg.pageCacheKey(cid, 0, 640)))
         var coverCid = Catalog.cleanText(work.cover, 200)
         if (coverCid)
             add(SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry, "cover:" + coverCid))

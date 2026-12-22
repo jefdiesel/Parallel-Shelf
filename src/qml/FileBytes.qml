@@ -894,6 +894,39 @@ Item {
             files.putFile(path, String(n + 1), function () {})
     }
 
+    // A book's cover from core at card size: done(cover, err) with cover
+    // { dataUrl, saved, kind, width }. With `dest`, core saves the picture
+    // there itself (no base64 back through this view to write it).
+    // Calls for the same book and width share one core call.
+    property var coverInFlight: ({})
+    function drawCover(cid, width, dest, done) {
+        cid = Catalog.cleanText(cid, 200)
+        var w = Math.max(120, Math.min(800, Math.floor(Number(width) || 276)))
+        if (!cid || typeof files.caller !== "function") {
+            if (typeof done === "function") done(null, "Could not draw this cover.")
+            return
+        }
+        var key = cid + ":" + w
+        var waiting = files.coverInFlight[key]
+        if (waiting) {
+            if (typeof done === "function") waiting.push(done)
+            return
+        }
+        var list = typeof done === "function" ? [done] : []
+        files.coverInFlight[key] = list
+        files.caller("parallel_shelf_core", "drawCover", [cid, w, String(dest || "")], function (r) {
+            var mine = files.coverInFlight[key] || list
+            delete files.coverInFlight[key]
+            var cover = (r && r.ok && r.value && typeof r.value === "object"
+                         && typeof r.value.dataUrl === "string") ? r.value : null
+            var err = cover ? "" : ((r && r.error) ? String(r.error) : "Could not draw this cover.")
+            var i
+            for (i = 0; i < mine.length; i++) {
+                try { mine[i](cover, err) } catch (e) {}
+            }
+        }, Math.max(400, files.renderTimeoutMs))
+    }
+
     function epubInfo(cid, done) {
         if (typeof done !== "function") return
         cid = Catalog.cleanText(cid, 200)

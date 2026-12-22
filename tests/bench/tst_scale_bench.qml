@@ -4,6 +4,7 @@ import TestFileBytes 1.0
 import "../../src/qml"
 import "../ui"
 import "../../src/qml/catalog.js" as Catalog
+import "../ui/bytes.js" as Bytes
 
 // Scale bench, not a pass/fail test: run with tests/run-bench.sh. Feeds N
 // made-up books from M publishers through Library.applyCatalogList (the way
@@ -304,6 +305,77 @@ Item {
             verify(lib.works.length > 0)
         }
 
+        // Covers drawn from book files: K real PDFs (the Farewell proof
+        // book with different trailing bytes, so each has its own CID) are
+        // shared, then each card's cover is asked for the way a card does
+        // (Main.requestShelfCover). Logs time, data URL bytes handed to the
+        // screen, core write calls for the saved cover, and the saved file.
+        function runCoverBench(K) {
+            var src = "/tmp/parallel-shelf-bench/farewell.pdf"
+            var base = null
+            base = Bytes.readFile(src)
+            verify(base && base.length > 1000000, "Farewell proof PDF is in the bench folder")
+            var ana = install({ sandboxImagesEnabled: true })
+            running(ana)
+            var app = ana.shelf
+            var lib = app.library
+            var works = []
+            for (var k = 0; k < K; k++) {
+                var path = "/tmp/parallel-shelf-bench/cover-" + k + ".pdf"
+                var written = false
+                Bytes.writeFile(path, base + "\n% bench copy " + k + "\n", function () { written = true })
+                tryVerify(function () { return written }, 10000)
+                var before = lib.works.length
+                lib.share("Cover bench " + k, "Bench", path)
+                tryVerify(function () { return !lib.sharing && lib.works.length === before + 1 }, 60000, "shared " + k)
+                works.push(lib.works.filter(function (w) { return w.title === "Cover bench " + k })[0])
+            }
+            settle(app, 1000, 30000)
+            wait(3000)                     // covers the cards asked for on their own
+            // Forget what is drawn and cached, so every cover is drawn again.
+            for (k = 0; k < K; k++) {
+                if (typeof lib.forgetDrawnCover === "function") lib.forgetDrawnCover(works[k].cid)
+            }
+            app.sandboxImageRegistry = null
+            app.benchStats.coverDataUrlBytes = 0
+            var writes0 = 0
+            var c
+            var calls = ana.basecamp.calls
+            for (c = 0; c < calls.length; c++)
+                if (calls[c].method === "writeBase64Piece" || calls[c].method === "writePiece") writes0++
+            var done = 0
+            var t0 = Date.now()
+            for (k = 0; k < K; k++)
+                app.requestShelfCover(works[k], "pdf", function (res) { done++ })
+            tryVerify(function () { return done === K }, 180000, "every cover drawn")
+            var coverMs = Date.now() - t0
+            settle(app, 1000, 30000)
+            wait(1500)                     // the saved cover is written after it shows
+            calls = ana.basecamp.calls
+            var writes = 0
+            for (c = 0; c < calls.length; c++)
+                if (calls[c].method === "writeBase64Piece" || calls[c].method === "writePiece") writes++
+            var savedBytes = 0
+            var savedWidth = 0
+            for (k = 0; k < K; k++) {
+                var dp = lib.drawnCoverPath(works[k].cid)
+                var sz = TestFileBytes.fileSize(dp)
+                if (sz > 0) savedBytes += sz
+                var head = sz > 0 ? TestFileBytes.readPiece(dp, 16, 4) : ""
+                if (head && head.length === 4 && !savedWidth)
+                    savedWidth = ((head.charCodeAt(0) << 24) >>> 0) + (head.charCodeAt(1) << 16)
+                                 + (head.charCodeAt(2) << 8) + head.charCodeAt(3)
+            }
+            var line = "BENCH covers K=" + K + " coverMs=" + coverMs
+                + " dataUrlBytesToScreen=" + app.benchStats.coverDataUrlBytes
+                + " jsWriteCalls=" + (writes - writes0)
+                + " savedCovers=" + savedBytes + " bytes"
+                + " savedCoverWidthPx=" + savedWidth
+            console.log(line)
+            console.warn(line)
+        }
+
+        function test_bench_covers() { runCoverBench(8) }
         function test_bench_2000() { runBench(2000, 100) }
         function test_bench_10000() { runBench(10000, 100) }
     }

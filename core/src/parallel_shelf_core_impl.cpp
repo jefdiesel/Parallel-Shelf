@@ -1,4 +1,5 @@
 #include "parallel_shelf_core_impl.h"
+#include "cover_draw.h"
 #include "epub.h"
 #include "file_meta.h"
 #include "file_read.h"
@@ -363,6 +364,17 @@ std::string ParallelShelfCoreImpl::renderPageDataUrl(const std::string& cid, int
                      QStringLiteral("pdftoppm could not be run."));
     }
     return reply(true, QJsonValue(dataUrl), QString());
+}
+
+std::string ParallelShelfCoreImpl::drawCover(const std::string& cid, int64_t width,
+                                            const std::string& dest)
+{
+    QString err;
+    const QJsonObject cover = parallelShelfDrawCover(QString::fromStdString(cid), int(width),
+                                                     QString::fromStdString(dest), &err);
+    if (cover.isEmpty())
+        return reply(false, QJsonValue(), err.isEmpty() ? QStringLiteral("Could not draw this cover.") : err);
+    return reply(true, QJsonValue(cover), QString());
 }
 
 std::string ParallelShelfCoreImpl::pdfPageCount(const std::string& cid, const std::string& path)

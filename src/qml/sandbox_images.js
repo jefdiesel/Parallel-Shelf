@@ -90,6 +90,13 @@ function pageCacheKey(cid, page, width) {
     return cleanCid + ":" + n + ":" + w
 }
 
+// A PDF's cover drawn at card size (not a reader page: those use pageCacheKey).
+function pdfCoverCacheKey(cid) {
+    var cleanCid = String(cid || "").replace(/^\s+|\s+$/g, "")
+    if (!cleanCid) return ""
+    return "pdf-cover:" + cleanCid
+}
+
 function epubCoverCacheKey(cid) {
     var cleanCid = String(cid || "").replace(/^\s+|\s+$/g, "")
     if (!cleanCid) return ""

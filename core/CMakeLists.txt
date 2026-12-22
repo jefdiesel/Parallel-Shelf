@@ -46,6 +46,7 @@ logos_module(
         src/lez_network.h
         src/lez_file.h
         src/page_render.h
+        src/cover_draw.h
         src/epub.h
         src/pdf_text.h
         src/file_meta.h

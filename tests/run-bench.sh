@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scale bench: tests/run-bench.sh [2000|10000]
+# Scale bench: tests/run-bench.sh [2000|10000|covers]
 # Builds the test plugin like run-ui.sh, then runs one bench case from
 # tests/bench/tst_scale_bench.qml and prints its BENCH line. Not part of
 # run-ui.sh: it is a measurement, not a pass/fail test.
@@ -26,6 +26,9 @@ if [ "$(uname)" = "Darwin" ]; then
          "$HOME/Library/Application Support/parallel-shelf-tests-bench"
 fi
 mkdir -p "$work/config" "$work/Downloads" "$work/Desktop" "$work/Documents"
+# The covers case draws covers from the Farewell proof PDF, cached by run-ui.sh.
+book="${PARALLEL_SHELF_TEST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/parallel-shelf-tests}/farewell-to-westphalia-foss-edition.pdf"
+[ -f "$book" ] && cp "$book" "$work/farewell.pdf"
 
 export QML2_IMPORT_PATH="$repo/src/qml:$repo/tests${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
 export QML_IMPORT_PATH="$QML2_IMPORT_PATH" QT_QML_IMPORT_PATH="$QML2_IMPORT_PATH"

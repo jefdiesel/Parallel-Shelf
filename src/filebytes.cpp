@@ -1,4 +1,5 @@
 #include "filebytes.h"
+#include "cover_draw.h"
 #include "epub.h"
 #include "file_meta.h"
 #include "file_read.h"
@@ -161,6 +162,16 @@ QString FileBytes::renderPage(const QString &cid, int page, int width, const QSt
 QString FileBytes::renderPageDataUrl(const QString &cid, int page, int width) const
 {
     return parallelShelfRenderPageDataUrl(cid, page, width);
+}
+
+// JSON {dataUrl, saved, kind, width}, or {error} (parallelShelfDrawCover).
+QString FileBytes::drawCover(const QString &cid, int width, const QString &dest) const
+{
+    QString err;
+    QJsonObject cover = parallelShelfDrawCover(cid, width, dest, &err);
+    if (cover.isEmpty())
+        cover.insert(QStringLiteral("error"), err.isEmpty() ? QStringLiteral("Could not draw this cover.") : err);
+    return QString::fromUtf8(QJsonDocument(cover).toJson(QJsonDocument::Compact));
 }
 
 int FileBytes::pdfPageCount(const QString &cid, const QString &path) const

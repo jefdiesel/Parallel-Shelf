@@ -303,7 +303,8 @@ Item {
             return
         }
         var isRender = (module === "parallel_shelf_core"
-                        && (method === "renderPage" || method === "renderPageDataUrl"))
+                        && (method === "renderPage" || method === "renderPageDataUrl"
+                            || method === "drawCover"))
         if (isRender && fake.hangRenderPage)
             return
         if (isRender && fake.holdRenderPage) {
@@ -610,6 +611,15 @@ Item {
             if (!dataUrl || dataUrl.indexOf("data:image/png;base64,") !== 0)
                 return failed("Could not draw this page.")
             return ok(dataUrl)
+        }
+        if (method === "drawCover") {
+            if (wrong(method, args, ["string", "number", "string"])) return failed("bad arguments")
+            if (fake.renderPageError)
+                return failed(fake.renderPageError)
+            var cover = JSON.parse(TestFileBytes.drawCover(args[0], args[1], args[2]) || "{}")
+            if (!cover.dataUrl)
+                return failed(cover.error || "Could not draw this cover.")
+            return ok(cover)
         }
         if (method === "pdfPageCount") {
             if (wrong(method, args, ["string", "string"])) return failed("bad arguments")

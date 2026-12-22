@@ -267,7 +267,7 @@ Item {
     property var coreQueueFast: []
     property var coreQueueSlow: []
     property int coreQueuePeak: 0
-    readonly property var coreSlowMethods: ({ renderPageDataUrl: true, epubInfo: true,
+    readonly property var coreSlowMethods: ({ renderPageDataUrl: true, epubInfo: true, drawCover: true,
         countPdfPages: true, pageCount: true, epubChapters: true })
 
     function pumpCoreQueue() {
@@ -4259,17 +4259,24 @@ Item {
                 || !files || typeof files.writeAll !== "function")
             return
         files.writeAll(path, bytes, function (ok) {
-            if (!ok) return
-            var set = readDrawnCovers()
-            var next = {}
-            var k
-            for (k in set) next[k] = true
-            next[cid] = true
-            drawnCoverSet = next
-            saved.drawnCovers = JSON.stringify(Object.keys(next))
-            coverFileRev++
-            drawnCoverSaved(cid)
+            if (ok) noteDrawnCoverSaved(cid)
         })
+    }
+
+    // The cover for `cid` is on disk at drawnCoverPath(cid) (core's
+    // drawCover saves it itself; rememberDrawnCover writes it from here).
+    function noteDrawnCoverSaved(cid) {
+        cid = Catalog.cleanText(cid, 200)
+        if (!cid || hasDrawnCover(cid)) return
+        var set = readDrawnCovers()
+        var next = {}
+        var k
+        for (k in set) next[k] = true
+        next[cid] = true
+        drawnCoverSet = next
+        saved.drawnCovers = JSON.stringify(Object.keys(next))
+        coverFileRev++
+        drawnCoverSaved(cid)
     }
 
     // ---- Last-resort cover source ---------------------------------------

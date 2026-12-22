@@ -52,6 +52,10 @@ Item {
     property bool readingEpub: false
     property var readingEpubInfo: null
     property int readingChapter: 0
+    // True while the next EPUB chapter is read from disk. The previous
+    // chapter is still on screen then, so page turns and position saves wait:
+    // a second Next would otherwise skip a whole chapter.
+    property bool epubChapterLoading: false
     property var readingChapterCache: ({})
     property int epubLoadGen: 0
     property bool readingTextMode: false
@@ -1587,18 +1591,25 @@ Item {
         var chapters = root.readingEpubInfo.chapters || []
         if (chapterIdx < 0 || chapterIdx >= chapters.length) return
         var gen = ++root.epubLoadGen
+        var shownChapter = root.readingChapter
         root.readingChapter = chapterIdx
         var cached = root.readingChapterCache[chapterIdx]
         if (cached && cached.length) {
+            root.epubChapterLoading = false
             root.readingNote = ""
             reader.setTextBlocks(cached, targetBlock || 0, !!goToEnd, targetPart || 0, targetScreen, targetWidth)
             return
         }
+        root.epubChapterLoading = true
         root.readingNote = "Loading chapter…"
         disk.epubChapter(work.cid, chapterIdx, function (ch, err) {
             if (gen !== root.epubLoadGen || !root.isOpen(root.reading, work))
                 return
+            root.epubChapterLoading = false
             if (!ch || !ch.blocks || !ch.blocks.length) {
+                // The old chapter is still on screen: count it as the
+                // current one again, so Next asks for the same chapter.
+                root.readingChapter = shownChapter
                 root.readingNote = err || "Could not load this chapter."
                 return
             }
@@ -1704,6 +1715,7 @@ Item {
             readerSaveNote = ""
             readingEpubInfo = null
             readingChapter = 0
+            epubChapterLoading = false
             readingChapterCache = ({})
             readingTextMode = false
             pdfTextCache = ({})
@@ -1801,6 +1813,7 @@ Item {
         readingFailed = false
         readingEpubInfo = null
         readingChapter = 0
+        epubChapterLoading = false
         readingChapterCache = ({})
         readingTextMode = false
         pdfTextCache = ({})
@@ -2615,6 +2628,7 @@ Item {
         textMode: root.readingTextMode
         textChapters: (root.readingEpubInfo && root.readingEpubInfo.chapters) ? root.readingEpubInfo.chapters : []
         textChapter: root.readingChapter
+        chapterLoading: root.epubChapterLoading
         textFontSize: root.textFontSize
         isKept: (library.keptRev >= 0) && root.reading !== null && !root.isOwn(root.reading) && root.isKept(root.reading)
         canEdit: (library.keptRev >= 0) && root.reading !== null && (root.isOwn(root.reading) || !root.isKept(root.reading))

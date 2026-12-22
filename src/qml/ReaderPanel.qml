@@ -16,6 +16,9 @@ Rectangle {
     property bool textMode: false
     property var textChapters: []
     property int textChapter: 0
+    // The next chapter is still loading: ignore Next/Previous at the chapter
+    // edge and do not save a position (the old chapter is still showing).
+    property bool chapterLoading: false
     property int textFontSize: 17
     property bool chaptersOpen: false
     readonly property bool showingPdf: String(pdfBytes).indexOf("%PDF-") === 0
@@ -1252,7 +1255,7 @@ Rectangle {
             onPositionChanged: function (blockIndex, screenIndex, screenCount, blockPart) {
                 if (panel.inTextReader) {
                     jump.text = screenCount > 0 ? String(screenIndex + 1) : ""
-                    if (panel.visible && textReader.layoutReady)
+                    if (panel.visible && textReader.layoutReady && !panel.chapterLoading)
                         panel.textPositionChanged(
                             panel.showingEpub ? panel.textChapter : 0,
                             blockIndex,
@@ -1263,10 +1266,14 @@ Rectangle {
                 }
             }
             onRequestNextChapter: {
+                if (panel.chapterLoading)
+                    return
                 if (panel.showingEpub && panel.textChapter + 1 < panel.textChapters.length)
                     panel.chapterRequested(panel.textChapter + 1, false)
             }
             onRequestPrevChapter: {
+                if (panel.chapterLoading)
+                    return
                 if (panel.showingEpub && panel.textChapter > 0)
                     panel.chapterRequested(panel.textChapter - 1, true)
             }

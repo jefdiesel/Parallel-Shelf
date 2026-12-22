@@ -222,7 +222,7 @@ Item {
                     onClicked: box.up()
                 }
 
-                Text {
+                ShelfText {
                     anchors.left: upBtn.right
                     anchors.leftMargin: 10
                     anchors.right: parent.right
@@ -287,7 +287,7 @@ Item {
                         opacity: 0.6
                     }
 
-                    Text {
+                    ShelfText {
                         anchors.left: parent.left
                         anchors.leftMargin: 8
                         anchors.bottom: parent.bottom
@@ -319,7 +319,7 @@ Item {
                         anchors.rightMargin: 8
                         spacing: 3
 
-                        Text {
+                        ShelfText {
                             width: parent.width
                             elide: Text.ElideMiddle
                             textFormat: Text.PlainText
@@ -342,7 +342,7 @@ Item {
                                 border.width: 1
                                 border.color: box.pal ? box.pal.line : "#d5cec0"
 
-                                Text {
+                                ShelfText {
                                     id: kindLabel
                                     anchors.centerIn: parent
                                     textFormat: Text.PlainText
@@ -352,7 +352,7 @@ Item {
                                 }
                             }
 
-                            Text {
+                            ShelfText {
                                 anchors.verticalCenter: parent.verticalCenter
                                 textFormat: Text.PlainText
                                 color: box.pal ? box.pal.mute : "#5c675f"
@@ -368,7 +368,7 @@ Item {
                         }
                     }
 
-                    Text {
+                    ShelfText {
                         visible: rowItem.isFolder
                         anchors.fill: parent
                         anchors.leftMargin: 8
@@ -403,7 +403,7 @@ Item {
                 }
             }
 
-            Text {
+            ShelfText {
                 anchors.centerIn: parent
                 width: Math.max(0, parent.width - 24)
                 horizontalAlignment: Text.AlignHCenter

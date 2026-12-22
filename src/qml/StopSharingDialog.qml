@@ -45,7 +45,7 @@ Rectangle {
             font.family: "Georgia"
         }
 
-        Text {
+        ShelfText {
             objectName: "shelf.stop.body"
             width: parent.width
             wrapMode: Text.WordWrap
@@ -59,7 +59,7 @@ Rectangle {
                      : "")
         }
 
-        Text {
+        ShelfText {
             id: resultMsg
             objectName: "shelf.stop.result"
             width: parent.width

@@ -772,7 +772,7 @@ Rectangle {
             text: panel.work ? panel.work.title : ""
         }
 
-        Text {
+        ShelfText {
             objectName: "readerAuthor"
             width: parent.width
             elide: Text.ElideRight
@@ -814,7 +814,7 @@ Rectangle {
                         textFormat: Text.PlainText
                         color: panel.pal.tealDeep
                         font.pixelSize: 11
-                        font.family: "Avenir Next"
+                        font.family: "Public Sans"
                         font.bold: true
                     }
                 }
@@ -895,7 +895,7 @@ Rectangle {
                 anchors.margins: 10
                 spacing: 6
 
-                Text {
+                ShelfText {
                     objectName: "readerRemoveConfirmText"
                     width: parent.width
                     wrapMode: Text.WordWrap
@@ -949,7 +949,7 @@ Rectangle {
             textFormat: Text.PlainText
             color: panel.pal.mute
             font.pixelSize: 12
-            font.family: "Avenir Next"
+            font.family: "Public Sans"
             text: panel.saveNote
         }
     }
@@ -976,7 +976,7 @@ Rectangle {
         height: (panel.showingPdf && !panel.textMode) ? 28 : 0
         visible: panel.showingPdf && !panel.textMode
 
-        Text {
+        ShelfText {
             id: zoomLabel
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
@@ -1035,7 +1035,7 @@ Rectangle {
             }
         }
 
-        Text {
+        ShelfText {
             id: zoomPct
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
@@ -1083,7 +1083,7 @@ Rectangle {
         textFormat: Text.PlainText
         color: panel.pal.ink
         font.pixelSize: 11
-        font.family: "Avenir Next"
+        font.family: "Public Sans"
     }
 
     Item {
@@ -1447,7 +1447,7 @@ Rectangle {
                     border.width: index === panel.textChapter ? 1 : 0
                     border.color: panel.pal.teal
 
-                    Text {
+                    ShelfText {
                         anchors.fill: parent
                         anchors.leftMargin: 8
                         anchors.rightMargin: 8
@@ -1484,7 +1484,7 @@ Rectangle {
         spacing: 14
         visible: !panel.hasActiveContent
 
-        Text {
+        ShelfText {
             objectName: "readerNoteText"
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
@@ -1557,7 +1557,7 @@ Rectangle {
         height: wideMode ? 44 : (twoRowMode ? (row2Y + 44) : (row3Y + 44))
 
         // Unconstrained probe so elide in narrow mode can never shrink the measured width.
-        Text {
+        ShelfText {
             id: pageIndicatorMeasure
             visible: false
             font.pixelSize: 12
@@ -1578,7 +1578,7 @@ Rectangle {
             }
         }
 
-        Text {
+        ShelfText {
             id: goToLabel
             visible: turner.showGoTo
             x: turner.centerGroupX
@@ -1623,7 +1623,7 @@ Rectangle {
             }
         }
 
-        Text {
+        ShelfText {
             id: pageIndicator
             objectName: "pageIndicator"
             x: turner.wideMode ? (goBtn.x + goBtn.width + turner.gap) : 0

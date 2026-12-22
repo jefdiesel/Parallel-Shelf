@@ -52,7 +52,7 @@ Rectangle {
             font.family: "Georgia"
         }
 
-        Text {
+        ShelfText {
             objectName: "shelf.edit.explain"
             width: parent.width
             wrapMode: Text.WordWrap
@@ -81,7 +81,7 @@ Rectangle {
             maximumLength: Catalog.AUTHOR_MAX
         }
 
-        Text {
+        ShelfText {
             objectName: "shelf.edit.note"
             width: parent.width
             wrapMode: Text.WordWrap

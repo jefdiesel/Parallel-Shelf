@@ -45,6 +45,7 @@ FocusScope {
         color: box.pal ? box.pal.ink : "#1c2321"
         selectionColor: box.pal ? box.pal.teal : "#6a838b"
         font.pixelSize: 14
+        font.family: "Public Sans"
         clip: true
         wrapMode: box.wrap ? TextInput.WrapAnywhere : TextInput.NoWrap
         selectByMouse: true
@@ -76,7 +77,7 @@ FocusScope {
         }
     }
 
-    Text {
+    ShelfText {
         anchors.fill: input
         verticalAlignment: box.wrap ? Text.AlignTop : Text.AlignVCenter
         text: box.placeholder

@@ -10,6 +10,7 @@ What changed in each version of Parallel Shelf, newest first.
 - **Room for many more books.** A shelf holds up to 20,000 books instead of 2,000. Cards far off screen are let go and come back when you scroll to them, a list that brings nothing new is skipped at once, and only what changed is updated.
 - **No more freezes from signature checks.** Every signed book in every announcement used to be checked, about a quarter of a second each. A signature is now checked only when someone takes a book back, which is the only time it matters.
 - **Covers that arrive late reach the right book.** When several covers came in on a second try, only the last one was announced, so the other cards kept waiting.
+- **Logos fonts and buttons.** Text is in Public Sans and the logs in Fira Code, the fonts Logos uses; both come with the app. Headings stay in Georgia. Buttons have the shape and orange of the Logos design system.
 - Less work on disk: files that did not change are not written again.
 - Unused code was removed.
 

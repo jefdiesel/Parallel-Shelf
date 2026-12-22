@@ -387,7 +387,7 @@ Rectangle {
             font.family: "Georgia"
         }
 
-        Text {
+        ShelfText {
             objectName: "shelf.add.warning"
             width: parent.width
             wrapMode: Text.WordWrap
@@ -396,7 +396,7 @@ Rectangle {
             text: "Only add a work you have the right to share. Everyone with Parallel Shelf can open it. You can stop sharing later, but copies people already downloaded stay with them."
         }
 
-        Text {
+        ShelfText {
             id: incomingHint
             objectName: "shelf.add.incomingHint"
             width: parent.width
@@ -436,7 +436,7 @@ Rectangle {
             }
         }
 
-        Text {
+        ShelfText {
             id: metaHint
             objectName: "shelf.add.metaHint"
             width: parent.width
@@ -463,7 +463,7 @@ Rectangle {
             }
         }
 
-        Text {
+        ShelfText {
             width: parent.width
             elide: Text.ElideMiddle
             textFormat: Text.PlainText
@@ -473,7 +473,7 @@ Rectangle {
                   : (pathField.text ? Catalog.fileNameOf(pathField.text) : "or drop a file here")
         }
 
-        Text {
+        ShelfText {
             id: moreWaysLink
             objectName: "shelf.add.moreWays"
             color: panel.pal.tealDeep
@@ -547,7 +547,7 @@ Rectangle {
             }
         }
 
-        Text {
+        ShelfText {
             id: chainSizeLine
             objectName: "shelf.add.size"
             width: parent.width
@@ -559,7 +559,7 @@ Rectangle {
             text: panel.chainSizeText
         }
 
-        Text {
+        ShelfText {
             color: panel.pal.mute
             font.pixelSize: 11
             text: "Books: pdf, epub, txt, md."
@@ -585,7 +585,7 @@ Rectangle {
             }
         }
 
-        Text {
+        ShelfText {
             id: noteText
             objectName: "shelf.add.note"
             width: parent.width

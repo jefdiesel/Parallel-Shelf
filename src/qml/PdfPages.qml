@@ -51,7 +51,7 @@ Item {
         anchors.fill: parent
         color: "#f4f1ea"
         visible: pageCount > 0 && pageImage.status !== Image.Ready
-        Text {
+        ShelfText {
             objectName: "pdfFallbackText"
             anchors.centerIn: parent
             anchors.verticalCenterOffset: view.pageRastering ? 28 : 0

@@ -12,6 +12,13 @@ Item {
     clip: true
     focus: true
 
+    // The Logos fonts, for every text in the app. Headings use Georgia: the
+    // Logos heading font (Rhymes) needs a paid license to ship.
+    FontLoader { source: "fonts/PublicSans-Regular.ttf" }
+    FontLoader { source: "fonts/PublicSans-Medium.ttf" }
+    FontLoader { source: "fonts/PublicSans-Bold.ttf" }
+    FontLoader { source: "fonts/FiraCode.ttf" }
+
     property var pal: Palette.tokens()
     readonly property var roomPal: ({
         paper: "#2a1c14",
@@ -2446,7 +2453,7 @@ Item {
             elide: Text.ElideRight
             color: "#f5fbff"
             font.pixelSize: 12
-            font.family: "Avenir Next"
+            font.family: "Public Sans"
             style: Text.Outline
             styleColor: "#071018"
             text: root.networkLine()
@@ -2464,7 +2471,7 @@ Item {
             anchors.bottom: root.narrow ? countText.bottom : statusText.bottom
             color: "#d0e4f0"
             font.pixelSize: 12
-            font.family: "Avenir Next"
+            font.family: "Public Sans"
             font.underline: true
             style: Text.Outline
             styleColor: "#071018"
@@ -2491,7 +2498,7 @@ Item {
             anchors.bottom: dashboardToggle.bottom
             color: "#d0e4f0"
             font.pixelSize: 12
-            font.family: "Avenir Next"
+            font.family: "Public Sans"
             font.underline: true
             style: Text.Outline
             styleColor: "#071018"
@@ -2514,7 +2521,7 @@ Item {
             anchors.bottomMargin: root.narrow ? Math.max(32, statusText.height + 14) : 16
             color: "#f5fbff"
             font.pixelSize: 12
-            font.family: "Avenir Next"
+            font.family: "Public Sans"
             style: Text.Outline
             styleColor: "#071018"
             text: root.bookCountLine()
@@ -2725,7 +2732,7 @@ Item {
                     text: "Parallel Shelf"
                     color: "#f5fbff"
                     font.pixelSize: 26
-                    font.family: "Avenir Next"
+                    font.family: "Georgia"
                     font.letterSpacing: 0.4
                     style: Text.Outline
                     styleColor: "#071018"
@@ -2736,7 +2743,7 @@ Item {
                     wrapMode: Text.WordWrap
                     color: "#f5fbff"
                     font.pixelSize: 14
-                    font.family: "Avenir Next"
+                    font.family: "Public Sans"
                     style: Text.Outline
                     styleColor: "#071018"
                     text: "A public library where anyone can add books."
@@ -2749,13 +2756,13 @@ Item {
             objectName: "shelf.notice"
             z: 9
             x: 18
-            y: root.narrow ? gutenberg.y + gutenberg.height + 6 : heading.y + heading.height + 2
+            y: root.narrow ? gutenberg.y + gutenberg.height + 6 : heading.y + heading.height + 6
             width: root.narrow ? parent.width - 36 : add.x - 18
             wrapMode: Text.WordWrap
             textFormat: Text.PlainText
             color: "#f5fbff"
             font.pixelSize: 12
-            font.family: "Avenir Next"
+            font.family: "Public Sans"
             style: Text.Outline
             styleColor: "#071018"
             visible: root.notice.length > 0

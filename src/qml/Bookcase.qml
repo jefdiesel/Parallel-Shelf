@@ -697,7 +697,7 @@ Item {
             wrapMode: Text.WordWrap
             color: "#f5fbff"
             font.pixelSize: 12
-            font.family: "Avenir Next"
+            font.family: "Public Sans"
             text: bay.note
         }
 
@@ -716,7 +716,7 @@ Item {
         anchors.topMargin: 6
         color: "#f5fbff"
         font.pixelSize: 16
-        font.family: "Avenir Next"
+        font.family: "Georgia"
         font.letterSpacing: 1.4
         width: Math.min(implicitWidth, bay.width - 24)
         elide: Text.ElideRight
@@ -1360,7 +1360,7 @@ Item {
                                 textFormat: Text.PlainText
                                 color: "#e0e8ee"
                                 font.pixelSize: 11
-                                font.family: "Avenir Next"
+                                font.family: "Public Sans"
                                 text: card.modelData ? (card.modelData.author || "") : ""
                             }
 
@@ -1372,7 +1372,7 @@ Item {
                                 visible: !!(card.modelData && card.modelData.kind === "audiobook")
                                 color: "#ffe7b3"
                                 font.pixelSize: 10
-                                font.family: "Avenir Next"
+                                font.family: "Public Sans"
                                 text: "Audio playback is not available in this Basecamp. Open it and use Download."
                             }
                         }
@@ -1418,7 +1418,7 @@ Item {
                             textFormat: Text.PlainText
                             color: "#f5fbff"
                             font.pixelSize: 9
-                            font.family: "Avenir Next"
+                            font.family: "Public Sans"
                         }
                     }
 
@@ -1443,7 +1443,7 @@ Item {
                             textFormat: Text.PlainText
                             color: "#f5fbff"
                             font.pixelSize: 9
-                            font.family: "Avenir Next"
+                            font.family: "Public Sans"
                         }
                     }
 
@@ -1471,7 +1471,7 @@ Item {
                             textFormat: Text.PlainText
                             color: "#f5fbff"
                             font.pixelSize: 9
-                            font.family: "Avenir Next"
+                            font.family: "Public Sans"
                         }
                     }
 
@@ -1526,7 +1526,7 @@ Item {
                             style: Text.Outline
                             styleColor: "#000000"
                             font.pixelSize: 11
-                            font.family: "Avenir Next"
+                            font.family: "Public Sans"
                             font.weight: Font.DemiBold
                         }
                     }
@@ -1595,7 +1595,7 @@ Item {
                             style: Text.Outline
                             styleColor: "#000000"
                             font.pixelSize: 14
-                            font.family: "Avenir Next"
+                            font.family: "Public Sans"
                             font.weight: Font.DemiBold
                             text: card.modelData ? (card.modelData.title || "") : ""
                         }
@@ -1612,7 +1612,7 @@ Item {
                             style: Text.Outline
                             styleColor: "#000000"
                             font.pixelSize: 14
-                            font.family: "Avenir Next"
+                            font.family: "Public Sans"
                             text: card.modelData ? (card.modelData.author || "") : ""
                         }
                     }
@@ -1630,7 +1630,7 @@ Item {
                     }
                 }
 
-                Text {
+                ShelfText {
                     objectName: "cardSize"
                     visible: false
                     text: card.modelData ? Catalog.sizeLabel(card.modelData.size) : ""
@@ -1701,7 +1701,7 @@ Item {
                 style: Text.Outline
                 styleColor: "#071018"
                 font.pixelSize: 14
-                font.family: "Avenir Next"
+                font.family: "Public Sans"
                 text: parent.holding ? bay.loadingLine : bay.emptyLine
             }
 
@@ -1731,7 +1731,7 @@ Item {
                     text: bay.retrying ? "Retrying…" : "Retry"
                     color: "#1c120c"
                     font.pixelSize: 13
-                    font.family: "Avenir Next"
+                    font.family: "Public Sans"
                 }
 
                 MouseArea {
@@ -1751,7 +1751,7 @@ Item {
                 wrapMode: Text.WordWrap
                 color: "#f5fbff"
                 font.pixelSize: 12
-                font.family: "Avenir Next"
+                font.family: "Public Sans"
             }
         }
     }

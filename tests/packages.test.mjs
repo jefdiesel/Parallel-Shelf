@@ -561,7 +561,7 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   assert.match(bookcase, /objectName: "cardHoverTitle"/)
   assert.match(bookcase, /objectName: "cardHoverAuthor"/)
   assert.match(bookcase, /visible: hover.containsMouse/)
-  assert.match(bookcase, /font.family: "Avenir Next"/)
+  assert.match(bookcase, /font.family: "Public Sans"/)
   assert.match(bookcase, /font.pixelSize: 14/)
   assert.match(bookcase, /#f5fbff/)
   assert.match(bookcase, /styleColor: "#071018"/)
@@ -826,4 +826,12 @@ test("free books wires Project Gutenberg + OpenAlex core methods, string args, a
   assert.doesNotMatch(upload, /shelf\.add\.freeBooks/)
   assert.match(upload, /FreeBooks\.qml/)
   assert.match(main, /onFreeBookReady/)
+})
+
+test("the Logos fonts the app loads are in the package, with their licenses", () => {
+  const at = (p) => readFileSync(new URL("../src/qml/" + p, import.meta.url))
+  const fonts = [...String(at("Main.qml")).matchAll(/FontLoader \{ source: "([^"]+)" \}/g)].map((m) => m[1])
+  assert.equal(fonts.length, 4)
+  for (const f of fonts) assert.equal(at(f).readUInt32BE(0), 0x00010000, f + " is a TrueType font")
+  for (const n of ["PublicSans", "FiraCode"]) assert.match(String(at("fonts/" + n + "-OFL.txt")), /SIL OPEN FONT LICENSE/i)
 })

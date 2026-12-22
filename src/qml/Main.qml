@@ -56,6 +56,13 @@ Item {
     // chapter is still on screen then, so page turns and position saves wait:
     // a second Next would otherwise skip a whole chapter.
     property bool epubChapterLoading: false
+    // Pages per EPUB chapter at the reader's current layout (-1 = not yet),
+    // so the reader can number pages across the whole book. Counted one
+    // chapter per tick in the background; counted again when the font or
+    // reader size changes.
+    property var epubPageCounts: []
+    property int epubCountGen: 0
+    property bool epubCountBusy: false
     property var readingChapterCache: ({})
     property int epubLoadGen: 0
     property bool readingTextMode: false
@@ -1571,6 +1578,7 @@ Item {
                 return
             }
             root.readingEpubInfo = info
+            root.restartEpubPageCount()
             if (info.coverDataUrl && root.hasSandboxImagesApi())
                 root.paintCover(work.cid)
             var savedPos = library.savedReadingPosition(work.cid)
@@ -1585,6 +1593,62 @@ Item {
             root.loadEpubChapter(work, startChapter, startBlock, false, startPart, startScreen, startWidth)
         })
     }
+
+    function restartEpubPageCount() {
+        root.epubCountGen++
+        root.epubCountBusy = false
+        var n = (root.readingEpub && root.readingEpubInfo && root.readingEpubInfo.chapters)
+            ? root.readingEpubInfo.chapters.length : 0
+        var counts = []
+        for (var i = 0; i < n; i++) counts.push(-1)
+        root.epubPageCounts = counts
+        if (n) epubCountTick.restart()
+        else epubCountTick.stop()
+    }
+
+    function countNextEpubChapter() {
+        var work = root.reading
+        if (!work || !root.readingEpub || !root.readingEpubInfo || root.epubCountBusy) return
+        var counts = root.epubPageCounts || []
+        var i = 0
+        while (i < counts.length && counts[i] >= 0) i++
+        if (i >= counts.length) return
+        var blocks = root.readingChapterCache[i]
+        if (blocks && blocks.length) {
+            var n = reader.countTextScreens(blocks)
+            if (n < 0) {           // the reader has no size yet
+                epubCountTick.restart()
+                return
+            }
+            var next = counts.slice()
+            next[i] = n
+            root.epubPageCounts = next
+            epubCountTick.restart()
+            return
+        }
+        var gen = root.epubCountGen
+        root.epubCountBusy = true
+        disk.epubChapter(work.cid, i, function (ch, err) {
+            if (gen !== root.epubCountGen || !root.isOpen(root.reading, work))
+                return
+            root.epubCountBusy = false
+            var got = ch && ch.blocks ? ch.blocks : []
+            if (got.length) {
+                var cache = root.readingChapterCache || ({})
+                cache[i] = got
+                root.readingChapterCache = cache
+            } else {
+                // A chapter with no text (a picture-only page) has no pages.
+                var zero = (root.epubPageCounts || []).slice()
+                zero[i] = 0
+                root.epubPageCounts = zero
+            }
+            epubCountTick.restart()
+        })
+    }
+
+    Timer { id: epubCountTick; interval: 40; repeat: false; onTriggered: root.countNextEpubChapter() }
+    Timer { id: epubRecountSoon; interval: 400; repeat: false; onTriggered: root.restartEpubPageCount() }
 
     function loadEpubChapter(work, chapterIdx, targetBlock, goToEnd, targetPart, targetScreen, targetWidth) {
         if (!work || !root.isOpen(root.reading, work) || !root.readingEpubInfo) return
@@ -1702,6 +1766,8 @@ Item {
             paintGen++
             paintFailed = false
             epubLoadGen++
+            epubCountGen++
+            epubPageCounts = []
             pdfTextGen++
             reading = work
             readingPages = []
@@ -1802,6 +1868,8 @@ Item {
         paintGen++
         paintFailed = false
         epubLoadGen++
+        epubCountGen++
+        epubPageCounts = []
         pdfTextGen++
         reading = null
         readingEpub = false
@@ -2629,6 +2697,12 @@ Item {
         textChapters: (root.readingEpubInfo && root.readingEpubInfo.chapters) ? root.readingEpubInfo.chapters : []
         textChapter: root.readingChapter
         chapterLoading: root.epubChapterLoading
+        chapterPageCounts: root.epubPageCounts
+        onTextLayoutKeyChanged: if (root.readingEpub && root.readingEpubInfo) epubRecountSoon.restart()
+        onChapterScreenRequested: function (chapterIndex, screenIndex, layoutWidth) {
+            if (root.reading && root.readingEpub)
+                root.loadEpubChapter(root.reading, chapterIndex, 0, false, 0, screenIndex, layoutWidth)
+        }
         textFontSize: root.textFontSize
         isKept: (library.keptRev >= 0) && root.reading !== null && !root.isOwn(root.reading) && root.isKept(root.reading)
         canEdit: (library.keptRev >= 0) && root.reading !== null && (root.isOwn(root.reading) || !root.isKept(root.reading))

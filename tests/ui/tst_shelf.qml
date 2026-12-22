@@ -289,6 +289,7 @@ Item {
                     kind: "book",
                     filename: "cathedral.pdf",
                     cid: "zDvDeliveryCathedral",
+                    cover: "zDvDeliveryCathedralCover",   // shown on Parallel Shelf needs a cover source (0.3.9)
                     size: 976300,
                     addedAt: 1
                 },
@@ -299,6 +300,7 @@ Item {
                     kind: "book",
                     filename: "farewell.pdf",
                     cid: "zDvDeliveryFarewell",
+                    cover: "zDvDeliveryFarewellCover",   // shown on Parallel Shelf needs a cover source (0.3.9)
                     size: 2276462,
                     addedAt: 2
                 }
@@ -617,9 +619,12 @@ Item {
                 ana.shelf.closeReader()
                 works.push(w)
             }
-            for (var k = 0; k < 9; k++)
-                verify(ana.basecamp.held["memory:" + works[k].cid] !== undefined,
-                       "book " + (k + 1) + "'s memory copy was kept")
+            // Copies are written in the background after each open.
+            for (var k = 0; k < 9; k++) {
+                var heldCid = works[k].cid
+                tryVerify(function () { return ana.basecamp.held["memory:" + heldCid] !== undefined }, 5000,
+                          "book " + (k + 1) + "'s memory copy was kept")
+            }
 
             // The 9th book's downloaded file is gone and the view holds
             // nothing: it opens from its memory copy, not from Storage.
@@ -1337,8 +1342,8 @@ Item {
             running(ana)
             share(ana, "Card Bottom", "Ana", file("card-bottom.pdf", "%PDF- bottom"))
             tryVerify(function () { return ana.shelf.shown.length === 1 }, 2000)
-            wait(80)
-            verify(findChild(ana.shelf, "cardFace"), "the card is on the shelf")
+            // Cards are revealed a few at a time as their covers load.
+            tryVerify(function () { return !!findChild(ana.shelf, "cardFace") }, 8000, "the card is on the shelf")
             compare(ana.shelf.downloadButton(), null, "Download is only in the book view")
             compare(findChild(ana.shelf, "cardEditButton"), null, "Edit is only in the book view")
             compare(findChild(ana.shelf, "cardStopSharingButton"), null, "Stop sharing is only in the book view")
@@ -1561,6 +1566,7 @@ Item {
             network.files[cid] = Bytes.readFile(dir + "/farewell-to-westphalia-foss-edition.pdf")
             var work = farewellWork("empty-fetch-id")
             work.cid = cid
+            work.cover = "zDvFarewellCoverCid"   // someone else's book needs a cover source (0.3.9)
             ana.shelf.library.works = [work]
             ana.shelf.refreshNow()
             var t0 = new Date().getTime()
@@ -1610,11 +1616,12 @@ Item {
         function test_three_farewells_collapse_to_one_card() {
             var ana = install()
             running(ana)
-            ana.shelf.library.works = Catalog.merge([], [
-                farewellWork("id1"),
-                farewellWork("id2"),
-                farewellWork("id3")
-            ])
+            // Someone else's book needs a cover source to be shown (0.3.9).
+            ana.shelf.library.works = Catalog.merge([], ["id1", "id2", "id3"].map(function (id) {
+                var w = farewellWork(id)
+                w.cover = "zDvFarewellCoverCid"
+                return w
+            }))
             ana.shelf.refreshNow()
             compare(ana.shelf.library.works.length, 1)
             compare(ana.shelf.shown.length, 1)
@@ -1652,6 +1659,7 @@ Item {
             network.files[cid] = bytes
             var work = farewellWork("retry-local-miss")
             work.cid = cid
+            work.cover = "zDvFarewellCoverCid"   // someone else's book needs a cover source (0.3.9)
             ana.shelf.library.works = [work]
             ana.shelf.refreshNow()
             ana.shelf.open(ana.shelf.shown[0])
@@ -1700,6 +1708,14 @@ Item {
             running(ana)
             share(ana, "Scanned Pages", "", file("scan-qml-dest.pdf", "%PDF- qml dest"))
             var work = ana.shelf.shown[0]
+            // Your own book opens from the view's copy or the core's hold
+            // first; only a download needs a dest. Remove those copies.
+            waitPersist(ana, work.cid, work.size)
+            wipeHold(ana, work.cid)
+            wipeRam(ana)
+            dropSource(ana, work.cid)
+            wipeSource(ana, work.cid)
+            work = ana.shelf.shown[0]
             var before = ana.basecamp.calls.length
             ana.shelf.open(work)
             tryVerify(function () { return openedPdf(ana) }, 5000)

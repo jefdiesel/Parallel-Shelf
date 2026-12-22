@@ -474,7 +474,9 @@ Item {
                 size: 500000,
                 addedAt: 1,
                 chain: epubCid,
-                name: "pride-and-prejudice-epub"
+                name: "pride-and-prejudice-epub",
+                // Someone else's EPUB needs a cover source to be shown (0.3.9).
+                cover: "zDvStalledEpubCoverCid"
             }
             ben.shelf.library.works = [stalledWork]
             ben.shelf.refreshNow()

@@ -2,6 +2,17 @@
 
 What changed in each version of Parallel Shelf, newest first.
 
+## 0.3.15
+
+- **Every opened book can stay in memory.** 0.3.14 held at most 8 books in memory and quietly refused the 9th and every one after it. Now books opened here are always kept, up to 600 MB in all; when that fills up, the book you used longest ago is let go first (it is still on disk). A book whose file has gone opens from its memory copy instead of downloading it again. Downloads still in progress have their own small limit. The Dashboard log says when a copy is let go or refused.
+- **The app's own copies of shared books are limited too.** The view kept a whole copy of every book you shared until you quit. Now those copies stay under a budget, and the oldest are let go first.
+- **Your books always show on Your Shelf.** A book you shared or kept could be hidden until a background file check answered, and stayed hidden if the check failed, which also hid its **Stop sharing** button.
+- **Text books from other people show on Parallel Shelf.** A TXT or MD book has no cover picture, so other people never saw it. Its title card is now its cover.
+- **Announcements no longer get stuck after opening a book.** After a PDF or text book opened, the app held back every announcement of your shelf until you opened another book.
+- **A stuck Delivery no longer stops the connection check for good.** If Delivery does not answer within 30 seconds, the app asks again.
+- **The shelf updates at once** after something you do (Stop sharing, an edit); only bursts of changes are merged.
+- The screen tests pass again (they had been red since before 0.3.12).
+
 ## 0.3.14
 
 - **Safer signing keys.** Each install signs the books it shares, so other people can tell a "stop sharing" message really came from you. Until now the key was made from the clock and a weak random number, which someone could have guessed. New keys now come from your computer's secure random source. On the first start of this version, Parallel Shelf makes a new key and announces your books again, signed with it. The old key is kept only so **Stop sharing** still works for books you shared before. If a new key cannot be made, the app says so and does not make a weak one.

@@ -376,7 +376,7 @@ Item {
     // the same QFile helper the core module ships (tests/TestFileBytes). The
     // view never imports that plugin; it only calls callModuleAsync.
     function shelfCore(method, args) {
-        if (method === "snapshot") return ok('{"version":"0.3.14"}')
+        if (method === "snapshot") return ok('{"version":"0.3.15"}')
         // The real core reads QRandomGenerator::system(). Tests need distinct,
         // well-formed seeds, not secret ones: 32 bytes counted up per call.
         if (method === "newSeed") {

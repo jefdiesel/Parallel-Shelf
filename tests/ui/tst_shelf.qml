@@ -393,6 +393,17 @@ Item {
             running(carol)
             has(carol, 1)
             tryVerify(function () { return carol.basecamp.pending.length === 0 }, 5000)
+            // has() waits for library.works; Parallel Shelf (shownOthers) is
+            // rebuilt by refresh() a moment later. Wait for it, and say how
+            // long it took, or what the shelf held if it never filled.
+            var t0 = Date.now()
+            while (carol.shelf.shownOthers.length !== 1 && Date.now() - t0 < 12000)
+                wait(50)
+            verify(carol.shelf.shownOthers.length === 1,
+                   "the book known from Delivery shows on Parallel Shelf (works="
+                   + carol.shelf.library.works.length + ", shownOthers=" + carol.shelf.shownOthers.length
+                   + ", shownMine=" + carol.shelf.shownMine.length + ")")
+            console.log("parallel-shelf-test: Parallel Shelf filled " + (Date.now() - t0) + " ms after works")
             compare(carol.shelf.shownOthers[0].title, "Offline Catalog Book")
             compare(chunksFor(carol, catCid), 0, "history inline catalog causes zero downloadChunks calls")
             compare(carol.basecamp.downloads, 0)
@@ -2365,6 +2376,16 @@ Item {
             ana.shelf.closeReader()
         }
 
+        // Rendering is a slow core call: it may wait in the core queue
+        // before it reaches the fake. Wait for the count, then make sure no
+        // extra call follows.
+        function settledRenderCalls(person, cid, page, since, want, msg) {
+            tryVerify(function () { return renderPageCalls(person, cid, page, since) >= want }, 3000,
+                      msg || ("renderPage reached the core " + want + " time(s)"))
+            wait(150)
+            compare(renderPageCalls(person, cid, page, since), want, msg || "")
+        }
+
         function renderPageCalls(person, cid, page, since) {
             var n = 0
             var i
@@ -2392,22 +2413,21 @@ Item {
             disk.renderPage("zDvDedupeDest", 0, 640, function (u) { r1 = u }, pathHelper)
             disk.renderPage("zDvDedupeDest", 0, 640, function (u) { r2 = u }, pathHelper)
             disk.renderPage("zDvDedupeDest", 0, 640, function (u) { r3 = u }, pathHelper)
-            compare(renderPageCalls(ana, "zDvDedupeDest", 0, before), 1,
-                    "overlapping dest renderPage calls dedupe to one core call")
+            settledRenderCalls(ana, "zDvDedupeDest", 0, before, 1, "overlapping dest renderPage calls dedupe to one core call")
             compare(r1, "page-zDvDedupeDest-0.png")
             compare(r2, "page-zDvDedupeDest-0.png")
             compare(r3, "page-zDvDedupeDest-0.png")
 
             // A different page for the same cid is not deduped against page 0
             disk.renderPage("zDvDedupeDest", 1, 640, function () {}, pathHelper)
-            compare(renderPageCalls(ana, "zDvDedupeDest", 1, before), 1)
+            settledRenderCalls(ana, "zDvDedupeDest", 1, before, 1)
 
             ana.basecamp.flushRenderPage()
             tryVerify(function () { return ana.basecamp.pending.length === 0 }, 3000)
 
             // Once settled, a new request is allowed to run
             disk.renderPage("zDvDedupeDest", 0, 640, function () {}, pathHelper)
-            compare(renderPageCalls(ana, "zDvDedupeDest", 0, before), 2)
+            settledRenderCalls(ana, "zDvDedupeDest", 0, before, 2)
             ana.basecamp.flushRenderPage()
             tryVerify(function () { return ana.basecamp.pending.length === 0 }, 3000)
 
@@ -2418,8 +2438,7 @@ Item {
             var e2 = ""
             disk.renderPage("zDvDedupeAsk", 2, 640, function (u, e) { e1 = e }, null)
             disk.renderPage("zDvDedupeAsk", 2, 640, function (u, e) { e2 = e }, null)
-            compare(renderPageCalls(ana, "zDvDedupeAsk", 2, beforeAsk), 1,
-                    "overlapping askCore renderPage calls dedupe to one core call")
+            settledRenderCalls(ana, "zDvDedupeAsk", 2, beforeAsk, 1, "overlapping askCore renderPage calls dedupe to one core call")
             compare(e1, "")
             compare(e2, "")
             ana.basecamp.flushRenderPage()

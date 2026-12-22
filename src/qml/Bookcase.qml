@@ -274,6 +274,19 @@ Item {
         Qt.callLater(bay.pumpWarm)
     }
 
+    // One log line per book whose card ends up with no picture, with what
+    // the shelf list gave for it, so a missing cover can be traced.
+    property var coverlessLogged: ({})
+    function noteCoverless(work, why) {
+        var cid = work && work.cid ? String(work.cid) : ""
+        if (!cid || coverlessLogged[cid]) return
+        coverlessLogged[cid] = true
+        console.log("parallel-shelf: card without cover \"" + Catalog.cleanText(work.title || work.filename, 60)
+                    + "\" file=" + Catalog.cleanText(work.filename, 80) + " size=" + (Number(work.size) || 0)
+                    + " kind=" + (work.kind || "") + " cover=" + (work.cover ? "yes" : "no")
+                    + " small=" + (work.coverPng ? String(work.coverPng).length : 0) + ": " + why)
+    }
+
     // Dest raster only when the dest file is already on disk. Parallel cards
     // without a dest fetch work.cover from Storage; inline coverPng is last.
     function requestCoverUrl(work, done) {
@@ -1014,6 +1027,7 @@ Item {
                                     // Ask for the file (one card on screen at a time, small
                                     // books only); coverSourceFetched re-arms this card.
                                     function askForSource() {
+                                        bay.noteCoverless(card.modelData, "no cover found")
                                         if (bay.app && typeof bay.app.fetchCoverSource === "function"
                                                 && card.modelData)
                                             bay.app.fetchCoverSource(card.modelData)
@@ -1085,7 +1099,9 @@ Item {
                                             && (library.destLooksReady(card.modelData)
                                                 || (isEpub && typeof library.isMine === "function"
                                                     && library.isMine(card.modelData))
-                                                || (isEpub && typeof library.destKnownPath === "function"
+                                                // A known path is only a guess that the file is here:
+                                                // a book with its own shared cover uses that first.
+                                                || (isEpub && !catalogCover && typeof library.destKnownPath === "function"
                                                     && String(library.destKnownPath(card.modelData) || "").charAt(0) === "/"))
                                             && bay.app && typeof bay.app.requestShelfCover === "function") {
                                         coverWait = true
@@ -1103,6 +1119,7 @@ Item {
                                     return
                                 }
                                 coverArt.releaseCoverSandbox()
+                                if (!coverRel) bay.noteCoverless(card.modelData, "no image path in this Basecamp")
                                 var cid = card.modelData ? card.modelData.cid : ""
                                 coverArt.setCoverSrc(coverRel)
                                 if (coverRel && status !== Image.Ready) {

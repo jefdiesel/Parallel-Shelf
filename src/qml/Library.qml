@@ -2390,18 +2390,24 @@ Item {
     function flushDelayQ() {
         var now = Date.now()
         var keep = []
+        var due = []
         var q = _delayQ || []
         var i
         for (i = 0; i < q.length; i++) {
-            if (q[i] && q[i].at <= now) {
-                try { q[i].fn() } catch (e) {}
-            } else if (q[i]) {
-                keep.push(q[i])
-            }
+            if (!q[i]) continue
+            if (q[i].at <= now) due.push(q[i])
+            else keep.push(q[i])
         }
+        // Take the due calls out before running them: a call that schedules
+        // another (afterMs) adds to _delayQ, and that must not be lost.
         _delayQ = keep
-        if (!keep.length)
+        for (i = 0; i < due.length; i++) {
+            try { due[i].fn() } catch (e) {}
+        }
+        if (!(_delayQ || []).length)
             delayTick.stop()
+        else if (!delayTick.running)
+            delayTick.start()
     }
 
     function afterMs(ms, fn) {
@@ -7740,7 +7746,10 @@ Item {
         coverFetches = next
         var coverSettled = false
 
-        function settle(path) {
+        // fresh: the cover was just downloaded. One already on disk is not
+        // news: announcing it made every card ask again, find it again, and
+        // announce it again, without end.
+        function settle(path, fresh) {
             if (coverSettled)
                 return
             coverSettled = true
@@ -7752,9 +7761,11 @@ Item {
             }
             coverFetches = rest
             if (path) {
-                stampLog("Cover arrived for " + bookPhraseForCid(coverCid) + ".")
                 clearCoverRetry(coverCid)
-                catalogCoverReady(coverCid)
+                if (fresh) {
+                    stampLog("Cover arrived for " + bookPhraseForCid(coverCid) + ".")
+                    catalogCoverReady(coverCid)
+                }
             } else {
                 stampLog("Could not fetch a cover for " + bookPhraseForCid(coverCid) + ".")
             }
@@ -7764,9 +7775,9 @@ Item {
             }
         }
 
-        function ready(n) {
+        function ready(n, fresh) {
             if (n >= 24) {
-                settle(dest)
+                settle(dest, !!fresh)
                 return true
             }
             return false
@@ -7785,7 +7796,7 @@ Item {
                 return
             }
             files.probe(dest, function (n) {
-                if (ready(n)) {
+                if (ready(n, true)) {
                     clearCoverRetry(coverCid)
                     return
                 }

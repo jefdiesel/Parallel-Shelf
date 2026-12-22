@@ -315,6 +315,15 @@ std::string ParallelShelfCoreImpl::copyFile(const std::string& src, const std::s
     return reply(true, QJsonValue(parallelShelfResolvePath(to)), QString());
 }
 
+static QString whyNoPage(const QString &cid)
+{
+    if (parallelShelfPdfForCid(cid.trimmed()).isEmpty())
+        return QStringLiteral("No local copy of this book.");
+    if (parallelShelfPdftoppmBin().isEmpty())
+        return QStringLiteral("pdftoppm is missing from this install.");
+    return QStringLiteral("pdftoppm could not be run.");
+}
+
 std::string ParallelShelfCoreImpl::renderPage(const std::string& cid, int64_t page, int64_t width,
                                              const std::string& dest)
 {
@@ -333,14 +342,7 @@ std::string ParallelShelfCoreImpl::renderPage(const std::string& cid, int64_t pa
             || !path.endsWith(QLatin1String(".png"))
             || !parallelShelfAllowDiskRead(path)
             || parallelShelfFileSize(path) < 32) {
-        if (parallelShelfPdfForCid(qcid.trimmed()).isEmpty())
-            return reply(false, QJsonValue(),
-                         QStringLiteral("No local copy of this book."));
-        if (parallelShelfPdftoppmBin().isEmpty())
-            return reply(false, QJsonValue(),
-                         QStringLiteral("pdftoppm is missing from this install."));
-        return reply(false, QJsonValue(),
-                     QStringLiteral("pdftoppm could not be run."));
+        return reply(false, QJsonValue(), whyNoPage(qcid));
     }
     return reply(true, QJsonValue(path), QString());
 }
@@ -354,14 +356,7 @@ std::string ParallelShelfCoreImpl::renderPageDataUrl(const std::string& cid, int
     if (dataUrl.isEmpty() || !dataUrl.startsWith(QLatin1String("data:image/png;base64,"))) {
         if (!err.isEmpty())
             return reply(false, QJsonValue(), err);
-        if (parallelShelfPdfForCid(qcid.trimmed()).isEmpty())
-            return reply(false, QJsonValue(),
-                         QStringLiteral("No local copy of this book."));
-        if (parallelShelfPdftoppmBin().isEmpty())
-            return reply(false, QJsonValue(),
-                         QStringLiteral("pdftoppm is missing from this install."));
-        return reply(false, QJsonValue(),
-                     QStringLiteral("pdftoppm could not be run."));
+        return reply(false, QJsonValue(), whyNoPage(qcid));
     }
     return reply(true, QJsonValue(dataUrl), QString());
 }

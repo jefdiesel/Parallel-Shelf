@@ -659,6 +659,24 @@ inline QHash<QString, QString> parallelShelfParseTagAttrs(const QString &attrTex
     return attrs;
 }
 
+// Where the tag that is open at `p` ends: its '>' outside quotes, or the
+// length of `src` when it never ends.
+inline int parallelShelfEpubTagEnd(const QString &src, int p)
+{
+    QChar quote;
+    for (; p < src.size(); ++p) {
+        const QChar c = src.at(p);
+        if (!quote.isNull()) {
+            if (c == quote) quote = QChar();
+        } else if (c == QLatin1Char('"') || c == QLatin1Char('\'')) {
+            quote = c;
+        } else if (c == QLatin1Char('>')) {
+            break;
+        }
+    }
+    return p;
+}
+
 // Convert spine XHTML/HTML bytes into reading blocks.
 // Optionally populates idToBlock mapping element id/name -> block index.
 inline QVector<ParallelShelfEpubBlock> parallelShelfParseXhtmlBlocks(
@@ -917,19 +935,7 @@ inline QVector<ParallelShelfEpubBlock> parallelShelfParseXhtmlBlocks(
         }
 
         // Regular start/end tag: scan to matching '>' outside quotes
-        int p = lt + 1;
-        QChar quote;
-        while (p < n) {
-            const QChar c = src.at(p);
-            if (!quote.isNull()) {
-                if (c == quote) quote = QChar();
-            } else if (c == QLatin1Char('"') || c == QLatin1Char('\'')) {
-                quote = c;
-            } else if (c == QLatin1Char('>')) {
-                break;
-            }
-            ++p;
-        }
+        const int p = parallelShelfEpubTagEnd(src, lt + 1);
         if (p >= n) {
             // Unclosed '<', treat literally
             if (skipDepth == 0)
@@ -1116,19 +1122,7 @@ inline QVector<ParallelShelfEpubTocEntry> parallelShelfParseEpub3Nav(
             i = (end < 0) ? n : (end + 3);
             continue;
         }
-        int p = lt + 1;
-        QChar quote;
-        while (p < n) {
-            const QChar c = src.at(p);
-            if (!quote.isNull()) {
-                if (c == quote) quote = QChar();
-            } else if (c == QLatin1Char('"') || c == QLatin1Char('\'')) {
-                quote = c;
-            } else if (c == QLatin1Char('>')) {
-                break;
-            }
-            ++p;
-        }
+        const int p = parallelShelfEpubTagEnd(src, lt + 1);
         if (p >= n)
             break;
 
@@ -1313,6 +1307,32 @@ inline QString parallelShelfEpubFirstImageHref(const QByteArray &xhtmlBytes)
     return QString();
 }
 
+// META-INF/container.xml names the book's package file.
+inline QString parallelShelfEpubFindOpfPath(const QByteArray &containerBytes)
+{
+    QString opfPath;
+    QString firstRoot;
+    QXmlStreamReader xml(containerBytes);
+    while (!xml.atEnd()) {
+        if (xml.readNext() == QXmlStreamReader::StartElement
+                && xml.name().toString().compare(QLatin1String("rootfile"), Qt::CaseInsensitive) == 0) {
+            const QString fullPath = xml.attributes().value(QLatin1String("full-path")).toString().trimmed();
+            const QString mediaType = xml.attributes().value(QLatin1String("media-type")).toString().trimmed();
+            if (!fullPath.isEmpty()) {
+                if (firstRoot.isEmpty())
+                    firstRoot = fullPath;
+                if (mediaType.compare(QLatin1String("application/oebps-package+xml"), Qt::CaseInsensitive) == 0) {
+                    opfPath = fullPath;
+                    break;
+                }
+            }
+        }
+    }
+    if (opfPath.isEmpty())
+        opfPath = firstRoot;
+    return parallelShelfEpubResolvePath(QString(), opfPath);
+}
+
 inline bool parallelShelfParseEpubBytes(const QByteArray &epubBytes,
                                         ParallelShelfEpubBook *bookOut,
                                         QString *errorOut = nullptr)
@@ -1331,29 +1351,7 @@ inline bool parallelShelfParseEpubBytes(const QByteArray &epubBytes,
                                    &containerBytes, errorOut))
         return false;
 
-    QString opfPath;
-    {
-        QXmlStreamReader xml(containerBytes);
-        QString firstRoot;
-        while (!xml.atEnd()) {
-            if (xml.readNext() == QXmlStreamReader::StartElement
-                    && xml.name().toString().compare(QLatin1String("rootfile"), Qt::CaseInsensitive) == 0) {
-                const QString fullPath = xml.attributes().value(QLatin1String("full-path")).toString().trimmed();
-                const QString mediaType = xml.attributes().value(QLatin1String("media-type")).toString().trimmed();
-                if (!fullPath.isEmpty()) {
-                    if (firstRoot.isEmpty())
-                        firstRoot = fullPath;
-                    if (mediaType.compare(QLatin1String("application/oebps-package+xml"), Qt::CaseInsensitive) == 0) {
-                        opfPath = fullPath;
-                        break;
-                    }
-                }
-            }
-        }
-        if (opfPath.isEmpty())
-            opfPath = firstRoot;
-    }
-    opfPath = parallelShelfEpubResolvePath(QString(), opfPath);
+    const QString opfPath = parallelShelfEpubFindOpfPath(containerBytes);
     if (opfPath.isEmpty()) {
         if (errorOut) *errorOut = QStringLiteral("EPUB container.xml has no valid OPF rootfile.");
         return false;

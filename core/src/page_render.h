@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDevice>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -441,6 +442,72 @@ inline void parallelShelfKillProc(QProcess *proc)
     proc->waitForFinished(1000);
 }
 
+// The candidates that are really there, as full paths.
+inline QStringList parallelShelfPresentTools(const QStringList &candidates)
+{
+    QStringList present;
+    for (const QString &c : candidates) {
+        if (parallelShelfPpmLooksPresent(c))
+            present << QFileInfo(c).absoluteFilePath();
+    }
+    return present;
+}
+
+// A poppler tool finds its libraries only in its own bin/ folder. Not in the
+// plugin folder: that re-exposes poppler on logoscore's load path.
+inline void parallelShelfUseToolFolder(QProcess *proc, const QString &bin)
+{
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    const QString libdir = QFileInfo(bin).absolutePath();
+    for (const char *name : { "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH" })
+        env.insert(QString::fromLatin1(name), libdir);
+    proc->setProcessEnvironment(env);
+}
+
+// Runs a tool to the end; true when it said it went well.
+inline bool parallelShelfRunTool(const QString &bin, const QStringList &args)
+{
+    QProcess proc;
+    parallelShelfUseToolFolder(&proc, bin);
+    proc.start(bin, args);
+    if (!proc.waitForStarted(2000) || !proc.waitForFinished(8000)) {
+        parallelShelfKillProc(&proc);
+        return false;
+    }
+    return proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
+}
+
+// Runs a tool and takes what it writes, at most maxBytes (*tooBig when it
+// writes more) and for at most timeoutMs.
+inline bool parallelShelfReadTool(const QString &bin, const QStringList &args, qint64 timeoutMs,
+                                  qint64 maxBytes, QByteArray *out, bool *tooBig)
+{
+    QProcess proc;
+    parallelShelfUseToolFolder(&proc, bin);
+    proc.start(bin, args, QIODevice::ReadOnly);
+    if (!proc.waitForStarted(2000)) {
+        parallelShelfKillProc(&proc);
+        return false;
+    }
+    out->clear();
+    QElapsedTimer timer;
+    timer.start();
+    bool running = true;
+    while (running) {
+        running = proc.state() != QProcess::NotRunning;
+        const qint64 remaining = timeoutMs - timer.elapsed();
+        if (running && remaining > 0)
+            proc.waitForReadyRead(int(qMin<qint64>(150, remaining)));
+        out->append(proc.readAllStandardOutput());
+        *tooBig = out->size() > maxBytes;
+        if (*tooBig || (running && remaining <= 0)) {
+            parallelShelfKillProc(&proc);
+            return false;
+        }
+    }
+    return proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
+}
+
 // `dest` already is a ready PNG of `src`'s size (the same render).
 inline bool parallelShelfSamePngThere(const QString &src, const QString &dest)
 {
@@ -500,12 +567,7 @@ inline QString parallelShelfRasterPng(const QString &cid, const QString &pdf, in
     }
     dest = sized;
 
-    const QStringList cands = parallelShelfPdftoppmCandidates();
-    QStringList present;
-    for (const QString &c : cands) {
-        if (parallelShelfPpmLooksPresent(c))
-            present << QFileInfo(c).absoluteFilePath();
-    }
+    const QStringList present = parallelShelfPresentTools(parallelShelfPdftoppmCandidates());
     if (present.isEmpty())
         return QString();
 
@@ -540,15 +602,6 @@ inline QString parallelShelfRasterPng(const QString &cid, const QString &pdf, in
         const QString bin = parallelShelfPreparePdftoppm(rawBin);
         if (bin.isEmpty())
             return false;
-        QProcess proc;
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        // Only the bin/ dir (pdftoppm + its dylibs). Do not add the plugin
-        // directory — that re-exposes poppler on logoscore's load path.
-        const QString libdir = QFileInfo(bin).absolutePath();
-        env.insert(QStringLiteral("LD_LIBRARY_PATH"), libdir);
-        env.insert(QStringLiteral("DYLD_LIBRARY_PATH"), libdir);
-        env.insert(QStringLiteral("DYLD_FALLBACK_LIBRARY_PATH"), libdir);
-        proc.setProcessEnvironment(env);
         QStringList args;
         args << QStringLiteral("-png");
         if (single)
@@ -560,16 +613,7 @@ inline QString parallelShelfRasterPng(const QString &cid, const QString &pdf, in
             args << QStringLiteral("-scale-to-x") << QString::number(wantWidth);
         args << resolvedPdf
              << prefix;
-        proc.start(bin, args);
-        if (!proc.waitForStarted(2000)) {
-            parallelShelfKillProc(&proc);
-            return false;
-        }
-        if (!proc.waitForFinished(8000)) {
-            parallelShelfKillProc(&proc);
-            return false;
-        }
-        return proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
+        return parallelShelfRunTool(bin, args);
     };
     bool ran = false;
     for (const QString &raw : present) {

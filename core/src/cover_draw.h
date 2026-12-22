@@ -18,8 +18,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
-#include <QProcess>
-#include <QProcessEnvironment>
 #include <QStringList>
 #include <atomic>
 
@@ -61,37 +59,19 @@ inline QString parallelShelfRenderCoverPng(const QString &cid, int width)
     const QString got = prefix + QStringLiteral(".png");
 
     bool ran = false;
-    for (const QString &cand : parallelShelfPdftoppmCandidates()) {
-        if (!parallelShelfPpmLooksPresent(cand))
-            continue;
-        const QString bin = parallelShelfPreparePdftoppm(QFileInfo(cand).absoluteFilePath());
+    for (const QString &raw : parallelShelfPresentTools(parallelShelfPdftoppmCandidates())) {
+        const QString bin = parallelShelfPreparePdftoppm(raw);
         if (bin.isEmpty())
             continue;
-        QProcess proc;
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        // Only pdftoppm's own folder (see parallelShelfRasterPng).
-        const QString libdir = QFileInfo(bin).absolutePath();
-        env.insert(QStringLiteral("LD_LIBRARY_PATH"), libdir);
-        env.insert(QStringLiteral("DYLD_LIBRARY_PATH"), libdir);
-        env.insert(QStringLiteral("DYLD_FALLBACK_LIBRARY_PATH"), libdir);
-        proc.setProcessEnvironment(env);
-        proc.start(bin, QStringList()
+        ran = parallelShelfRunTool(bin, QStringList()
                    << QStringLiteral("-png") << QStringLiteral("-singlefile")
                    << QStringLiteral("-f") << QStringLiteral("1")
                    << QStringLiteral("-l") << QStringLiteral("1")
                    << QStringLiteral("-scale-to-x") << QString::number(w)
                    << QStringLiteral("-scale-to-y") << QStringLiteral("-1")
-                   << resolvedPdf << prefix);
-        if (!proc.waitForStarted(2000) || !proc.waitForFinished(8000)) {
-            parallelShelfKillProc(&proc);
-            QFile::remove(got);
-            continue;
-        }
-        if (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0
-                && QFile::exists(got)) {
-            ran = true;
+                   << resolvedPdf << prefix) && QFile::exists(got);
+        if (ran)
             break;
-        }
         QFile::remove(got);
     }
     if (!ran)

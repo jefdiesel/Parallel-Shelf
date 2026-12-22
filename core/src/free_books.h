@@ -1476,38 +1476,7 @@ inline QString parallelShelfFreeBooksStagePath(const QString &safeFilename)
             || safeFilename.contains(QLatin1Char('\\')) || safeFilename.contains(QChar(0)))
         return QString();
 
-    QString dir = parallelShelfWorkDir();
-    if (dir.isEmpty() || dir.at(0) != QLatin1Char('/') || parallelShelfIsGlobalTmp(dir)
-            || dir.contains(QLatin1String("/Downloads/"))
-            || parallelShelfIsInsideInstallDir(dir)
-            || !parallelShelfAllowMkdir(dir)) {
-        dir = parallelShelfCacheDir();
-    }
-    if (dir.isEmpty() || dir.at(0) != QLatin1Char('/') || parallelShelfIsGlobalTmp(dir)
-            || dir.contains(QLatin1String("/Downloads/"))
-            || parallelShelfIsInsideInstallDir(dir)
-            || !parallelShelfAllowMkdir(dir)) {
-        return QString();
-    }
-
-    static std::atomic<quint64> stageSeq{0};
-    const QString subDir = QDir(dir).filePath(
-        QStringLiteral("parallel-shelf-stage-%1-%2")
-            .arg(QString::number(QDateTime::currentMSecsSinceEpoch()),
-                 QString::number(++stageSeq)));
-    if (parallelShelfIsInsideInstallDir(subDir) || !parallelShelfAllowMkdir(subDir))
-        return QString();
-    QDir().mkpath(subDir);
-
-    const QString rawDest = QDir(subDir).filePath(safeFilename);
-    if (rawDest.contains(QLatin1String("/Downloads/")) || parallelShelfIsGlobalTmp(rawDest)
-            || parallelShelfIsInsideInstallDir(rawDest) || !parallelShelfAllowDiskWrite(rawDest))
-        return QString();
-    const QString dest = parallelShelfResolvePath(rawDest);
-    if (dest.isEmpty() || dest.at(0) != QLatin1Char('/')
-            || parallelShelfIsInsideInstallDir(dest) || !parallelShelfAllowDiskWrite(dest))
-        return QString();
-    return dest;
+    return parallelShelfNewStagePath(safeFilename);
 }
 
 // ── HTTPS GET with manual redirects, host/DNS checks, streaming & caps ──────

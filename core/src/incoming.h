@@ -309,6 +309,20 @@ inline QJsonArray parallelShelfReadIncomingLocked(const QString &resolvedPath)
     return valid;
 }
 
+// The inbox file, "" if core may not write it.
+inline QString parallelShelfIncomingFile(QString *errOut)
+{
+    const QString path = parallelShelfIncomingPath();
+    if (!path.isEmpty() && path.at(0) == QLatin1Char('/') && parallelShelfAllowDiskWrite(path)) {
+        const QString resolved = parallelShelfResolvePath(path);
+        if (!resolved.isEmpty() && parallelShelfAllowDiskWrite(resolved))
+            return resolved;
+    }
+    if (errOut)
+        *errOut = QStringLiteral("Could not access the Parallel Shelf inbox.");
+    return QString();
+}
+
 inline QJsonObject parallelShelfQueueIncoming(const QString &rawSource,
                                               const QString &rawTitle,
                                               QString *errOut = nullptr)
@@ -322,18 +336,9 @@ inline QJsonObject parallelShelfQueueIncoming(const QString &rawSource,
         return QJsonObject();
     }
     const QString title = parallelShelfCleanIncomingTitle(rawTitle);
-    const QString path = parallelShelfIncomingPath();
-    if (path.isEmpty() || path.at(0) != QLatin1Char('/') || !parallelShelfAllowDiskWrite(path)) {
-        if (errOut)
-            *errOut = QStringLiteral("Could not access the Parallel Shelf inbox.");
+    const QString resolved = parallelShelfIncomingFile(errOut);
+    if (resolved.isEmpty())
         return QJsonObject();
-    }
-    const QString resolved = parallelShelfResolvePath(path);
-    if (resolved.isEmpty() || !parallelShelfAllowDiskWrite(resolved)) {
-        if (errOut)
-            *errOut = QStringLiteral("Could not access the Parallel Shelf inbox.");
-        return QJsonObject();
-    }
 
     QMutexLocker lock(&parallelShelfIncomingLock());
     QJsonArray items = parallelShelfReadIncomingLocked(resolved);
@@ -359,18 +364,9 @@ inline QJsonObject parallelShelfQueueIncoming(const QString &rawSource,
 
 inline QJsonObject parallelShelfTakeIncoming(QString *errOut = nullptr)
 {
-    const QString path = parallelShelfIncomingPath();
-    if (path.isEmpty() || path.at(0) != QLatin1Char('/') || !parallelShelfAllowDiskWrite(path)) {
-        if (errOut)
-            *errOut = QStringLiteral("Could not access the Parallel Shelf inbox.");
+    const QString resolved = parallelShelfIncomingFile(errOut);
+    if (resolved.isEmpty())
         return QJsonObject();
-    }
-    const QString resolved = parallelShelfResolvePath(path);
-    if (resolved.isEmpty() || !parallelShelfAllowDiskWrite(resolved)) {
-        if (errOut)
-            *errOut = QStringLiteral("Could not access the Parallel Shelf inbox.");
-        return QJsonObject();
-    }
 
     QMutexLocker lock(&parallelShelfIncomingLock());
     QJsonArray items = parallelShelfReadIncomingLocked(resolved);

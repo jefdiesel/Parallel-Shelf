@@ -910,6 +910,58 @@ void testEndToEndThroughFakeRpc()
 
 } // namespace
 
+// Names come from strangers: whatever they send, the file stays in its own
+// new folder under core's staging folder.
+void testStageNames()
+{
+    const struct { const char *raw; const char *want; } names[] = {
+        { "book.pdf", "book.pdf" },
+        { "../../etc/book.pdf", "book.pdf" },
+        { "C:\\books\\a:b?.pdf", "a_b_.pdf" },
+        { "...book.pdf", "book.pdf" },
+        { ". .. book.pdf", "book.pdf" },
+        { "bo\x01ok.pdf", "book.pdf" },
+        { "..", "" }, { ". ..", "" }, { ". . ..", "" }, { "a/", "" }, { "", "" },
+    };
+    for (const auto &n : names) {
+        const QString raw = QString::fromLatin1(n.raw);
+        const QString want = QString::fromLatin1(n.want);
+        check(parallelShelfCleanFileName(raw) == want, n.raw);
+        const QString lez = parallelShelfLezStagePath(raw, QStringLiteral("application/pdf"), true);
+        check(QFileInfo(lez).fileName() == (want.isEmpty() ? QStringLiteral("lez-fetch.pdf") : want), n.raw);
+        check(QFileInfo(QFileInfo(lez).absolutePath()).fileName().startsWith(QLatin1String("parallel-shelf-stage-")),
+              "a fetched file gets its own folder");
+        check(parallelShelfStageDest(raw).isEmpty() == want.isEmpty(), "no name, no staging path");
+    }
+    check(parallelShelfStageDest(QStringLiteral("book.exe")).isEmpty(), "only shareable files are staged");
+}
+
+void testCopyBytes()
+{
+    QTemporaryDir dir;
+    const auto at = [&](const char *name) { return dir.filePath(QString::fromLatin1(name)); };
+    const auto put = [](const QString &path, const QByteArray &bytes) {
+        QFile f(path);
+        return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size();
+    };
+    const auto get = [](const QString &path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("(none)");
+    };
+    const QByteArray big(65536 * 2 + 7, 'x');
+    check(put(at("big"), big) && put(at("empty"), QByteArray()) && put(at("old"), "old"), "write the sources");
+    check(parallelShelfCopyBytes(at("big"), at("copy"), QIODevice::NewOnly) && get(at("copy")) == big,
+          "a file over two blocks is copied whole");
+    check(!parallelShelfCopyBytes(at("big"), at("old"), QIODevice::NewOnly) && get(at("old")) == "old",
+          "a new copy never touches a file that is there");
+    check(parallelShelfCopyBytes(at("big"), at("old"), QIODevice::Truncate) && get(at("old")) == big,
+          "a copy may replace a file");
+    check(!parallelShelfCopyBytes(at("empty"), at("none"), QIODevice::Truncate) && !QFile::exists(at("none")),
+          "an empty file leaves nothing behind");
+    check(!parallelShelfCopyBytes(at("missing"), at("none"), QIODevice::Truncate) && !QFile::exists(at("none")),
+          "a missing file leaves nothing behind");
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -925,6 +977,8 @@ int main(int argc, char **argv)
     qunsetenv("XDG_CACHE_HOME");
     qunsetenv("XDG_DATA_HOME");
 
+    testStageNames();
+    testCopyBytes();
     testCidParsing();
     testNetworkSettings();
     testManifestLimits();

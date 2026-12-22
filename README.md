@@ -66,7 +66,7 @@ Project Gutenberg's books are in the public domain in the USA. Check the law whe
 
 <img src="docs/reader.png" alt="The reader, open on a page of Pride and Prejudice" width="560">
 
-Click a book to read it. EPUB books have a chapter list and page numbers for the whole book. You can change the text size in EPUB books and zoom in on PDFs.
+Click a book to read it. EPUB books have a chapter list and page numbers for the whole book. You can change the text size in EPUB, TXT and MD books, and zoom in on PDFs.
 
 | Key | What it does |
 | --- | --- |
@@ -74,7 +74,7 @@ Click a book to read it. EPUB books have a chapter list and page numbers for the
 | `←`, `Page Up` or `Shift`+`Space` | Previous page |
 | `↑` `↓` | Scroll |
 | `Home` `End` | First or last page |
-| `Ctrl`/`Cmd` with `+` or `−` | Text size (EPUB) |
+| `Ctrl`/`Cmd` with `+` or `−` | Text size (EPUB, TXT and MD) |
 | `Esc` | Leave full screen, or close the book |
 
 ### Keep

@@ -2,6 +2,11 @@
 
 What changed in each version of Parallel Shelf, newest first.
 
+## Unreleased
+
+- **No more near-empty pages in EPUB books.** A long paragraph that did not fit under a chapter title moved to the next page as a whole and left the title alone. Now it starts on the same page and goes on on the next one, and a heading always stays with its text. Books have fewer pages.
+- **Text size in TXT and MD books.** **A−** and **A+** change it, as in an EPUB. The zoom buttons that were there did nothing.
+
 ## 0.3.16
 
 - **Both shelves show right away at start.** Parallel Shelf used to stay empty until Delivery had connected and the Store had answered. The books you heard from others are now saved, and the next start shows them at once; new ones are added when the Store answers. Books that were taken back or hidden in the meantime do not show. Until the new list arrives, a note at the foot of Parallel Shelf says it is showing last time's books and waiting for Delivery; if Delivery is not running, tap the note to try again.

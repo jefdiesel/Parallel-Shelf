@@ -236,15 +236,17 @@ Item {
         return out
     }
 
-    // Split a single tall styled block into slices that each fit within maxHeight.
-    function splitBlockToFit(blockIndex, kind, styledText, st, maxHeight) {
+    // Split a styled block into slices: the first fits within firstHeight (what
+    // is left of the page), the others within maxHeight (a whole page).
+    function splitBlockToFit(blockIndex, kind, styledText, st, maxHeight, firstHeight) {
         var out = []
         var rest = String(styledText || "")
         var first = true
         var guard = 0
         while (rest.length > 0 && guard++ < 200) {
+            var limit = first ? firstHeight : maxHeight
             var h = measureTextHeight(rest, st)
-            if (h <= maxHeight) {
+            if (h <= limit) {
                 out.push({
                     blockIndex: blockIndex,
                     kind: kind,
@@ -273,7 +275,7 @@ Item {
                 var mid = Math.floor((lo + hi) / 2)
                 var cand = rest.substring(0, pts[mid].pos) + closeTags(pts[mid].stack)
                 var ch = measureTextHeight(cand, st)
-                if (ch <= maxHeight) {
+                if (ch <= limit) {
                     best = mid
                     bestH = ch
                     lo = mid + 1
@@ -357,6 +359,24 @@ Item {
             curH = 0
         }
 
+        // Starts a new page. Headings at the foot of this one go along with
+        // the text they belong to.
+        function breakPage() {
+            var heads = []
+            while (curItems.length > 1 && curItems[curItems.length - 1].bold)
+                heads.unshift(curItems.pop())
+            pushScreen()
+            heads.forEach(function (head) {
+                if (!curItems.length) head.topMargin = 0
+                curItems.push(head)
+                curH += head.topMargin + head.height + head.bottomMargin
+            })
+        }
+
+        function roomFor(st) {
+            return maxH - curH - (curItems.length ? st.topMargin : 0)
+        }
+
         var i
         for (i = 0; i < list.length; i++) {
             var b = list[i]
@@ -367,11 +387,24 @@ Item {
             var st = styleFor(kind)
             var slices
             if (st.isHr) {
+                if (roomFor(st) < 12) breakPage()
                 slices = [{ blockIndex: i, kind: "hr", text: "", height: 12, isContinuation: false }]
             } else {
                 var h = measureTextHeight(text, st)
-                if (h > maxH)
-                    slices = splitBlockToFit(i, kind, text, st, maxH)
+                var firstH = roomFor(st)
+                if (h > firstH && curItems.length) {
+                    // Start here if two lines fit and two are left for the
+                    // next page; a heading is never cut in two.
+                    var two = measureTextHeight("x<br>x", st)
+                    firstH = Math.min(firstH, h - two + 1)
+                    if (st.bold || firstH < two) {
+                        breakPage()
+                        firstH = roomFor(st)
+                        if (h > firstH && firstH < two) firstH = maxH
+                    }
+                }
+                if (h > firstH)
+                    slices = splitBlockToFit(i, kind, text, st, maxH, firstH)
                 else
                     slices = [{ blockIndex: i, kind: kind, text: text, height: h, isContinuation: false }]
             }
@@ -391,6 +424,7 @@ Item {
                     part: j,
                     kind: sl.kind,
                     text: sl.text,
+                    height: sl.height,
                     isContinuation: sl.isContinuation,
                     topMargin: topM,
                     bottomMargin: botM,

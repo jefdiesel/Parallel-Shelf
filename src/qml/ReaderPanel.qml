@@ -74,6 +74,9 @@ Rectangle {
     property bool chaptersOpen: false
     readonly property bool showingPdf: String(pdfBytes).indexOf("%PDF-") === 0
     readonly property bool inTextReader: panel.showingEpub || (panel.showingPdf && panel.textMode)
+    // TXT and MD books.
+    readonly property bool plainText: panel.pages.length > 0 && !panel.showingPdf && !panel.showingEpub
+    readonly property bool sizesText: panel.inTextReader || panel.plainText
     readonly property bool hasActiveContent: panel.inTextReader
             ? textReader.screenCount > 0
             : panel.pages.length > 0
@@ -495,7 +498,7 @@ Rectangle {
         if (jump.editing)
             return
         var mods = event.modifiers
-        if (panel.inTextReader && (mods & (Qt.ControlModifier | Qt.MetaModifier))) {
+        if (panel.sizesText && (mods & (Qt.ControlModifier | Qt.MetaModifier))) {
             if (event.key === Qt.Key_Minus || event.key === Qt.Key_Underscore) {
                 panel.decreaseFontSize()
                 event.accepted = true
@@ -655,7 +658,7 @@ Rectangle {
         ShelfButton {
             objectName: "zoomOutButton"
             pal: panel.pal
-            visible: !panel.inTextReader
+            visible: !panel.sizesText
             text: "−"
             onClicked: {
                 panel.zoomOut()
@@ -665,7 +668,7 @@ Rectangle {
         ShelfButton {
             objectName: "fitButton"
             pal: panel.pal
-            visible: !panel.inTextReader
+            visible: !panel.sizesText
             text: "Fit"
             onClicked: {
                 panel.fitPage()
@@ -675,7 +678,7 @@ Rectangle {
         ShelfButton {
             objectName: "zoomInButton"
             pal: panel.pal
-            visible: !panel.inTextReader
+            visible: !panel.sizesText
             text: "+"
             onClicked: {
                 panel.zoomIn()
@@ -686,7 +689,7 @@ Rectangle {
             id: fontDecBtn
             objectName: "fontDecreaseButton"
             pal: panel.pal
-            visible: panel.inTextReader
+            visible: panel.sizesText
             enabled: panel.textFontSize > 12
             text: "A−"
             onClicked: {
@@ -698,7 +701,7 @@ Rectangle {
             id: fontIncBtn
             objectName: "fontIncreaseButton"
             pal: panel.pal
-            visible: panel.inTextReader
+            visible: panel.sizesText
             enabled: panel.textFontSize < 28
             text: "A+"
             onClicked: {
@@ -1145,7 +1148,7 @@ Rectangle {
         anchors.bottomMargin: 14
         contentHeight: body.height
         clip: true
-        visible: panel.pages.length > 0 && !panel.showingPdf && !panel.showingEpub
+        visible: panel.plainText
 
         // Plain text on purpose. The book comes from a stranger, so it is
         // never treated as markup.
@@ -1155,7 +1158,7 @@ Rectangle {
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
             color: panel.pal.ink
-            font.pixelSize: 15
+            font.pixelSize: panel.textFontSize
             font.family: "Georgia"
             lineHeight: 1.35
             text: panel.pages.length ? panel.pages[panel.page] : ""

@@ -88,6 +88,7 @@ Item {
 
     signal shared(string title, bool announced)
     signal shareFailed(string why)
+    signal identityFailed(string why)
     signal textReady(var work, string text)
     signal fileReady(var work, string path)
     signal bytesReady(var work, string bytes)
@@ -245,7 +246,7 @@ Item {
     property var coreQueueSlow: []
     property int coreQueuePeak: 0
     readonly property var coreSlowMethods: ({ renderPageDataUrl: true, epubInfo: true,
-        countPdfPages: true, pageCount: true })
+        countPdfPages: true, pageCount: true, epubChapters: true })
 
     function pumpCoreQueue() {
         while (coreInFlight < coreMaxInFlight
@@ -383,6 +384,13 @@ Item {
     property var myRetracts: []
     property var retractClaims: []
     property bool publisherLoadDone: false
+    // A new signing key is asked of the core (newSeed). While that call is
+    // out nothing else asks; after a failure the app says so and waits.
+    property bool identityRequesting: false
+    property bool identityKeyTried: false
+    property int identitySeedTries: 0
+    property bool identityWantsSeed: false
+    property string identityError: ""
     // Authored claims waiting for their Ed25519 check (pumpClaims), and Store
     // messages waiting to be applied (pumpHistory). Both drain a little per
     // tick so the GUI thread keeps painting.
@@ -496,12 +504,57 @@ Item {
             return publisher
         if (!publisherLoadDone)
             return null
-        var id = Catalog.newIdentity(String(Date.now()) + "|" + Math.random()
-            + "|" + destFolder() + "|" + String(works.length))
-        if (!id) return null
-        publisher = id
-        persistPublisher()
-        return publisher
+        requestSecureIdentity()
+        return null
+    }
+
+    // Every new signing key starts from 32 bytes of the operating system's
+    // random source, read by the core. If the core cannot give them, no key
+    // is made: shares stay unsigned until it can, and the app says why.
+    // With an old key (made before keys came from the core) loaded, the new key replaces it and the
+    // old one is kept for retracts only.
+    function requestSecureIdentity() {
+        if (identityRequesting || isSettingsTestOrg()) return
+        if (!lib.bridge) {
+            // findBridge() asks again once Basecamp's modules can be called.
+            identityWantsSeed = true
+            return
+        }
+        identityWantsSeed = false
+        identityRequesting = true
+        call("parallel_shelf_core", "newSeed", [], function (r) {
+            identityRequesting = false
+            var seed = r && r.ok ? String(r.value || "") : ""
+            var old = publisher && publisher.pub && publisher.seed ? publisher : null
+            var id = old ? Catalog.replaceIdentityKey(old, seed) : Catalog.newIdentity(seed)
+            if (!id && identitySeedTries < 5) {
+                // The core may still be starting (the bridge is found a
+                // moment after this view loads). Ask again shortly.
+                identitySeedTries++
+                lib.afterMs(1000 * identitySeedTries, lib.requestSecureIdentity)
+                return
+            }
+            if (!id) {
+                identityKeyTried = true
+                var why = "Could not make a signing key: Parallel Shelf Core did not answer. "
+                    + (old ? "Your books are still signed with the old key. "
+                           : "Books you share are not signed yet. ")
+                    + "Restart Basecamp to try again."
+                identityError = why
+                stampLog(why, "newSeed: " + String((r && r.error) || "no seed"))
+                identityFailed(why)
+                return
+            }
+            identityError = ""
+            identitySeedTries = 0
+            publisher = id
+            persistPublisher()
+            if (old)
+                stampLog("New signing key made; your books are announced again with it.",
+                    "old key " + String(old.pub).substring(0, 12) + "… kept for Stop sharing only\n"
+                    + "new key " + String(id.pub).substring(0, 12) + "…")
+            afterIdentityReady()
+        }, 15000)
     }
 
     function persistPublisher() {
@@ -632,6 +685,10 @@ Item {
     }
 
     function afterIdentityReady() {
+        if (Catalog.identityNeedsNewKey(publisher) && !identityKeyTried) {
+            requestSecureIdentity()
+            return
+        }
         var n = claimOwnedFromShelf()
         if (deliveryState === "running" && (n > 0 || hasAnnounceWorks))
             scheduleReannounceOwn()
@@ -846,12 +903,19 @@ Item {
             markOwned(cid, 1)
             ident = publisher
         }
-        if (!Catalog.identityOwns(ident, cid)) {
+        var ownsNow = Catalog.identityOwns(ident, cid)
+        if (!ownsNow && !Catalog.retiredOwns(ident, cid)) {
             if (typeof done === "function") done(false)
             return
         }
-        var seq = Catalog.ownedSeq(ident, cid) + 1
-        var event = Catalog.retractEvent(ident, cid, seq, Date.now())
+        var now = Date.now()
+        // Apps that learned this book under a key this install used before
+        // the core made keys only accept a retract signed by that key, so one goes out
+        // per old key too. The current key's retract goes last.
+        var events = Catalog.retiredRetracts(ident, cid, now)
+        var event = ownsNow ? Catalog.retractEvent(ident, cid, Catalog.ownedSeq(ident, cid) + 1, now) : null
+        if (event) events.push(event)
+        else if (events.length) event = events[events.length - 1]
         if (!event) {
             if (typeof done === "function") done(false)
             return
@@ -862,7 +926,8 @@ Item {
             if (myRetracts[i] && myRetracts[i].cid !== cid)
                 nextMine.push(myRetracts[i])
         }
-        nextMine.push(event)
+        for (i = 0; i < events.length; i++)
+            nextMine.push(events[i])
         myRetracts = nextMine
         var claimId = Catalog.safeId(work && work.id)
         if (claimId) {
@@ -875,16 +940,20 @@ Item {
             retractClaims = nextClaims
         }
         takeVerifiedRetract(event)
-        publishersJson = Catalog.rememberPublisher(publishersJson, cid, ident.pub)
+        publishersJson = Catalog.rememberPublisher(publishersJson, cid, event.pub)
         persistSignState()
         if (deliveryState !== "running") {
             if (typeof done === "function") done(false)
             return
         }
-        var payload = Catalog.retractDocument(event)
-        call("delivery_module", "send", [lib.catalogTopic, payload], function (sent) {
-            if (typeof done === "function") done(!!(sent && sent.ok))
-        }, Math.max(200, Math.min(15000, lib.shareTimeoutMs)))
+        var left = events.length
+        var anyOk = false
+        for (i = 0; i < events.length; i++) {
+            call("delivery_module", "send", [lib.catalogTopic, Catalog.retractDocument(events[i])], function (sent) {
+                if (sent && sent.ok) anyOk = true
+                if (--left === 0 && typeof done === "function") done(anyOk)
+            }, Math.max(200, Math.min(15000, lib.shareTimeoutMs)))
+        }
     }
 
     onHostChanged: if (lib.host && !lib.bridge) lib.findBridge()
@@ -896,7 +965,10 @@ Item {
     Timer { id: deliveryProbe; interval: 1500; repeat: true; onTriggered: lib.probeDelivery() }
     Timer { id: historyFallback; interval: lib.historyFallbackMs; repeat: false; onTriggered: lib.onReconnectTimer() }
     Timer { id: reconnectTimer; interval: 5000; repeat: false; onTriggered: lib.onReconnectTimer() }
-    Timer { id: connectionPoll; interval: 2000; repeat: true; onTriggered: lib.pollConnection() }
+    // Every 2 s until Connected, then every 10 s; never a second question
+    // while Delivery has not answered the last one.
+    Timer { id: connectionPoll; interval: lib.deliveryConnected ? 10000 : 2000; repeat: true; onTriggered: lib.pollConnection() }
+    property bool connectionPollBusy: false
     Timer { id: connectedGiveUp; interval: 120000; repeat: false; onTriggered: lib.onConnectedGiveUp() }
     Timer { id: persistSyncLogTimer; interval: 800; repeat: false; onTriggered: lib.flushSyncLog() }
     Timer { id: delayTick; interval: 100; repeat: true; onTriggered: lib.flushDelayQ() }
@@ -1169,6 +1241,8 @@ Item {
         }
         if (bridge) {
             bridgeSearch.stop()
+            if (identityWantsSeed)
+                requestSecureIdentity()
             restoreShelf()
             listen()
             giveUp.start()
@@ -2319,18 +2393,24 @@ Item {
     function flushDelayQ() {
         var now = Date.now()
         var keep = []
+        var due = []
         var q = _delayQ || []
         var i
         for (i = 0; i < q.length; i++) {
-            if (q[i] && q[i].at <= now) {
-                try { q[i].fn() } catch (e) {}
-            } else if (q[i]) {
-                keep.push(q[i])
-            }
+            if (!q[i]) continue
+            if (q[i].at <= now) due.push(q[i])
+            else keep.push(q[i])
         }
+        // Take the due calls out before running them: a call that schedules
+        // another (afterMs) adds to _delayQ, and that must not be lost.
         _delayQ = keep
-        if (!keep.length)
+        for (i = 0; i < due.length; i++) {
+            try { due[i].fn() } catch (e) {}
+        }
+        if (!(_delayQ || []).length)
             delayTick.stop()
+        else if (!delayTick.running)
+            delayTick.start()
     }
 
     function afterMs(ms, fn) {
@@ -2608,7 +2688,11 @@ Item {
     }
 
     function pollConnection() {
+        if (connectionPollBusy)
+            return
+        connectionPollBusy = true
         call("delivery_module", "getConnectionStatus", [], function (r) {
+            connectionPollBusy = false
             if (!r)
                 return
             if (r.ok)
@@ -4047,18 +4131,39 @@ Item {
     property var epubPrefetchQueue: []
 
     function wantsEpubPrefetch(work) {
-        if (!work || !work.cid || String(work.cid).indexOf("zBigShelfTest") === 0) return false
-        var ext = Catalog.extensionOf(work.filename)
-        if ((ext !== "epub" && ext !== "pdf") || work.kind === "audiobook") return false
-        if (isMine(work) || hasDrawnCover(work.cid) || epubPrefetchTried[work.cid]) return false
-        if (destLooksReady(work)) return false
-        var n = Number(work.size) || 0
-        return n > 0 && n <= epubPrefetchMaxBytes
+        return epubPrefetchBlock(work) === ""
     }
+
+    // Why a book's cover is not fetched from its file ("" when it is).
+    function epubPrefetchBlock(work) {
+        if (!work || !work.cid || String(work.cid).indexOf("zBigShelfTest") === 0) return "no book"
+        var ext = Catalog.extensionOf(work.filename)
+        if (work.kind === "audiobook") return "audiobook"
+        if (ext !== "epub" && ext !== "pdf") return "file type ." + (ext || "none")
+        if (isMine(work)) return "your own book"
+        if (hasDrawnCover(work.cid)) return "cover already saved"
+        if (epubPrefetchTried[work.cid]) return "already tried"
+        if (destLooksReady(work)) return "file already here"
+        var n = Number(work.size) || 0
+        if (n <= 0) return "size unknown"
+        if (n > epubPrefetchMaxBytes) return "file too big (" + Math.round(n / 1048576) + " MB)"
+        return ""
+    }
+    property var epubPrefetchSkipLogged: ({})
 
     function prefetchEpubCover(work, done) {
         if (typeof done !== "function") done = function () {}
-        if (!wantsEpubPrefetch(work)) { done(false); return }
+        var block = epubPrefetchBlock(work)
+        if (block) {
+            var cidKey = work && work.cid ? String(work.cid) : ""
+            if (cidKey && block !== "already tried" && !epubPrefetchSkipLogged[cidKey]) {
+                epubPrefetchSkipLogged[cidKey] = true
+                console.log("parallel-shelf: no cover from file for \""
+                            + Catalog.cleanText(work.title || work.filename, 60) + "\": " + block)
+            }
+            done(false)
+            return
+        }
         var tried = {}
         for (var k in epubPrefetchTried) tried[k] = true
         tried[work.cid] = true
@@ -4817,6 +4922,8 @@ Item {
         jobGrace.stop()
         chainFallbackWatch.stop()
         var droppedCid = job ? job.cid : ""
+        if (job && job.cid && !job.path)
+            discardHeld(job.cid, "cancelled")
         job = null
         jobBytes = ""
         jobWant = 0
@@ -6266,6 +6373,19 @@ Item {
         fileReady(openWork, path)
     }
 
+    // Frees RAM the core holds for a transfer that will not finish: the
+    // memory:<cid> mirror of a download, or a Share's pending buffer.
+    // Books you shared keep their RAM copy (shareHold) for quick opening.
+    function discardHeld(key, why) {
+        key = Catalog.cleanText(key, 240)
+        if (!key || shareHold[key]) return
+        call("parallel_shelf_core", "discardPending", [key], function (r) {
+            var freed = Number(r && r.ok ? r.value : 0) || 0
+            if (freed > 0)
+                log("freed " + freed + " held bytes for " + key + (why ? " (" + why + ")" : ""))
+        }, 15000)
+    }
+
     function finishJob(ok, why) {
         if (!job) return
         if (!ok && job.kind !== "catalog" && job.kind !== "save" && job.kind !== "add" && !job.triedHold) {
@@ -6273,6 +6393,8 @@ Item {
             return
         }
         var done = job
+        if (!ok && done.cid && !done.path)
+            discardHeld(done.cid, "failed")
         var bytes = jobBytes
         if (done.cid) {
             if (ok)
@@ -7449,6 +7571,8 @@ Item {
     }
 
     function endShare() {
+        if (fileHold)
+            discardHeld(fileHold, "share ended")
         shareWatch.stop()
         sharePullWatch.stop()
         shareGen++
@@ -7621,6 +7745,14 @@ Item {
             existing.waiters.push(done)
             return
         }
+        // Failed lately and waiting out its retry: answer at once. Cards and
+        // the shelf preload ask again often; only the retry schedule
+        // (15 s, 45 s, then every 2 min) downloads it again.
+        var dueAt = coverRetryDue ? Number(coverRetryDue[coverCid] || 0) : 0
+        if (dueAt > Date.now() && !(files.fileSize(dest) >= 24)) {
+            done("")
+            return
+        }
         var rec = { waiters: [done] }
         var next = {}
         var k
@@ -7629,7 +7761,10 @@ Item {
         coverFetches = next
         var coverSettled = false
 
-        function settle(path) {
+        // fresh: the cover was just downloaded. One already on disk is not
+        // news: announcing it made every card ask again, find it again, and
+        // announce it again, without end.
+        function settle(path, fresh) {
             if (coverSettled)
                 return
             coverSettled = true
@@ -7641,9 +7776,11 @@ Item {
             }
             coverFetches = rest
             if (path) {
-                stampLog("Cover arrived for " + bookPhraseForCid(coverCid) + ".")
                 clearCoverRetry(coverCid)
-                catalogCoverReady(coverCid)
+                if (fresh) {
+                    stampLog("Cover arrived for " + bookPhraseForCid(coverCid) + ".")
+                    catalogCoverReady(coverCid)
+                }
             } else {
                 stampLog("Could not fetch a cover for " + bookPhraseForCid(coverCid) + ".")
             }
@@ -7653,9 +7790,9 @@ Item {
             }
         }
 
-        function ready(n) {
+        function ready(n, fresh) {
             if (n >= 24) {
-                settle(dest)
+                settle(dest, !!fresh)
                 return true
             }
             return false
@@ -7674,7 +7811,7 @@ Item {
                 return
             }
             files.probe(dest, function (n) {
-                if (ready(n)) {
+                if (ready(n, true)) {
                     clearCoverRetry(coverCid)
                     return
                 }
@@ -8013,7 +8150,7 @@ Item {
             // Step 4: add CID to local withdrawn list (capped at 500).
             if (originallyPublishedHere(work) && !Catalog.identityOwns(publisher, cid))
                 markOwned(cid, 1)
-            var canRetract = Catalog.identityOwns(publisher, cid)
+            var canRetract = Catalog.identityOwns(publisher, cid) || Catalog.retiredOwns(publisher, cid)
             dropCachedBytes(cid)
             var k
             var nextFiles = {}

@@ -132,6 +132,13 @@ g++ -std=c++17 -fPIC -o "$work/hold_map" \
 "$work/hold_map"
 
 # shellcheck disable=SC2086
+g++ -std=c++17 -fPIC -o "$work/held_memory" \
+  -I"$repo/core/src" \
+  "$here/held_memory.cpp" \
+  $qt_core_flags
+"$work/held_memory"
+
+# shellcheck disable=SC2086
 g++ -std=c++17 -fPIC -o "$work/incoming" \
   -I"$repo/core/src" \
   "$here/incoming.cpp" \

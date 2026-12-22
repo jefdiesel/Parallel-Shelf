@@ -398,8 +398,24 @@ Item {
         }
         files.caller("parallel_shelf_core", "holdRead",
                      [path, offset, size, String(key || "")], function (r) {
-            done(r && r.ok && r.value !== undefined && r.value !== null ? String(r.value) : "")
+            var ok = r && r.ok && r.value !== undefined && r.value !== null
+            if (!ok && key)
+                files.discardPending(key)
+            done(ok ? String(r.value) : "")
         }, 60000)
+    }
+
+    // Frees what the core holds in RAM under `key` (a Share's pending
+    // buffer, or memory:<key>). Call it on every cancel and error.
+    function discardPending(key, done) {
+        key = String(key || "")
+        if (!key || typeof files.caller !== "function") {
+            if (typeof done === "function") done(0)
+            return
+        }
+        files.caller("parallel_shelf_core", "discardPending", [key], function (r) {
+            if (typeof done === "function") done(Number(r && r.ok ? r.value : 0) || 0)
+        }, 15000)
     }
 
     function keepHold(key, cid, done) {
@@ -909,6 +925,26 @@ Item {
             }
             done(null, (r && r.error) ? String(r.error) : "Could not read chapter.")
         }, 30000)
+    }
+
+    // Several chapters from one parse of the book (the core caps the size):
+    // { first, total, next (-1 at the end), chapters: [{ index, title, blocks }] }.
+    function epubChapters(cid, first, maxCount, done) {
+        if (typeof done !== "function") return
+        cid = Catalog.cleanText(cid, 200)
+        var from = Math.max(0, Math.floor(Number(first) || 0))
+        var count = Math.max(1, Math.floor(Number(maxCount) || 1))
+        if (!cid || typeof files.caller !== "function") {
+            done(null, "Could not read chapters.")
+            return
+        }
+        files.caller("parallel_shelf_core", "epubChapters", [cid, from, count], function (r) {
+            if (r && r.ok && r.value && typeof r.value === "object") {
+                done(r.value, "")
+                return
+            }
+            done(null, (r && r.error) ? String(r.error) : "Could not read chapters.")
+        }, 60000)
     }
 
     function pdfText(cid, done) {

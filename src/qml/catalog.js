@@ -382,15 +382,11 @@ function cryptoTakeSignedDirty() {
     return false
 }
 
-function cryptoMakeSeed(entropy) {
-    try {
-        if (typeof Sign !== "undefined" && typeof Sign.makeSeed === "function")
-            return Sign.makeSeed(entropy)
-    } catch (e4) {
-    }
-    if (typeof makeSeed === "function")
-        return makeSeed(entropy)
-    return ""
+// A signing seed is 32 bytes, base64. New ones come only from the core's
+// newSeed() (the operating system's random source); the view never makes one.
+function seedIsWellFormed(seed) {
+    var text = String(seed === null || seed === undefined ? "" : seed)
+    return /^[A-Za-z0-9+/]{43}=$/.test(text)
 }
 
 function workSignText(pub, cid, id, addedAt, seq) {
@@ -409,16 +405,8 @@ function retractSignText(pub, cid, seq, ts) {
         + String(stampAddedAt(ts))
 }
 
-function readIdentity(raw) {
-    var obj = typeof raw === "string" ? readJson(raw) : raw
-    if (!obj || typeof obj !== "object" || obj.kind !== IDENTITY_KIND)
-        return null
-    var pub = cleanText(obj.pub, 88)
-    var seed = cleanText(obj.seed, 88)
-    if (!pub || !seed || cryptoPubFromSeed(seed) !== pub)
-        return null
+function readOwnedMap(src) {
     var owned = {}
-    var src = obj.owned
     if (src && typeof src === "object" && !Array.isArray(src)) {
         var k
         for (k in src) {
@@ -428,55 +416,98 @@ function readIdentity(raw) {
             if (cid) owned[cid] = { seq: seq }
         }
     }
+    return owned
+}
+
+// Keys this install used before, kept only to sign retracts for the books
+// they announced: other apps remember the first key that signed each book.
+var RETIRED_KEYS_MAX = 4
+
+function readRetiredKeys(list) {
+    var out = []
+    if (!Array.isArray(list)) return out
+    var i
+    for (i = 0; i < list.length && out.length < RETIRED_KEYS_MAX; i++) {
+        var r = list[i]
+        if (!r || typeof r !== "object") continue
+        var pub = cleanText(r.pub, 88)
+        var seed = cleanText(r.seed, 88)
+        if (!pub || !seed || cryptoPubFromSeed(seed) !== pub) continue
+        out.push({ pub: pub, seed: seed, owned: readOwnedMap(r.owned) })
+    }
+    return out
+}
+
+function makeIdentity(pub, seed, createdAt, owned, secure, retired) {
     return {
         kind: IDENTITY_KIND,
         version: 1,
         pub: pub,
         seed: seed,
-        createdAt: stampAddedAt(obj.createdAt) || 0,
-        owned: owned
+        createdAt: createdAt || 0,
+        owned: owned || {},
+        secure: !!secure,
+        retired: retired || []
     }
+}
+
+function readIdentity(raw) {
+    var obj = typeof raw === "string" ? readJson(raw) : raw
+    if (!obj || typeof obj !== "object" || obj.kind !== IDENTITY_KIND)
+        return null
+    var pub = cleanText(obj.pub, 88)
+    var seed = cleanText(obj.seed, 88)
+    if (!pub || !seed || cryptoPubFromSeed(seed) !== pub)
+        return null
+    return makeIdentity(pub, seed, stampAddedAt(obj.createdAt) || 0, readOwnedMap(obj.owned),
+        obj.secure === true, readRetiredKeys(obj.retired))
 }
 
 function identityDocument(id) {
     var ident = readIdentity(id)
     if (!ident) return ""
-    return JSON.stringify({
+    var doc = {
         kind: IDENTITY_KIND,
         version: 1,
         pub: ident.pub,
         seed: ident.seed,
         createdAt: ident.createdAt,
         owned: ident.owned
-    })
+    }
+    if (ident.secure) doc.secure = true
+    if (ident.retired.length) doc.retired = ident.retired
+    return JSON.stringify(doc)
 }
 
-function newIdentity(entropy) {
-    var seed = cryptoMakeSeed(String(entropy || "") + "|" + Date.now() + "|" + Math.random())
+// `seed` must come from the core's newSeed(). Anything else is refused, so a
+// failed core call can never quietly fall back to a guessable key.
+function newIdentity(seed, retired) {
+    if (!seedIsWellFormed(seed)) return null
     var pub = cryptoPubFromSeed(seed)
-    if (!seed || !pub) return null
-    return {
-        kind: IDENTITY_KIND,
-        version: 1,
-        pub: pub,
-        seed: seed,
-        createdAt: Date.now(),
-        owned: {}
-    }
+    if (!pub) return null
+    return makeIdentity(pub, seed, Date.now(), {}, true, readRetiredKeys(retired || []))
+}
+
+// Keys made before the core gave seeds came from a clock-and-Math.random hash.
+function identityNeedsNewKey(identity) {
+    var ident = readIdentity(identity)
+    return !!ident && !ident.secure
+}
+
+// A fresh secure identity that keeps the old key (and the keys it retired)
+// for retracts only. Books are claimed again under the new key afterwards.
+function replaceIdentityKey(identity, seed) {
+    var old = readIdentity(identity)
+    if (!old) return newIdentity(seed)
+    var retired = [{ pub: old.pub, seed: old.seed, owned: old.owned }].concat(old.retired)
+    return newIdentity(seed, retired)
 }
 
 function identityFromSeed(seed) {
     seed = cleanText(seed, 88)
     var pub = cryptoPubFromSeed(seed)
     if (!seed || !pub) return null
-    return {
-        kind: IDENTITY_KIND,
-        version: 1,
-        pub: pub,
-        seed: seed,
-        createdAt: 0,
-        owned: {}
-    }
+    return makeIdentity(pub, seed, 0, {}, false, [])
 }
 
 function identityOwns(identity, cid) {
@@ -494,14 +525,7 @@ function ownPublished(identity, cid, seq) {
     var k
     for (k in ident.owned) nextOwned[k] = ident.owned[k]
     nextOwned[cid] = { seq: Math.max(1, Math.floor(Number(seq) || 1)) }
-    return {
-        kind: IDENTITY_KIND,
-        version: 1,
-        pub: ident.pub,
-        seed: ident.seed,
-        createdAt: ident.createdAt,
-        owned: nextOwned
-    }
+    return makeIdentity(ident.pub, ident.seed, ident.createdAt, nextOwned, ident.secure, ident.retired)
 }
 
 function mergeOwnedIdentities(a, b) {
@@ -568,6 +592,38 @@ function retractEvent(identity, cid, seq, ts) {
         ts: ts,
         sig: sig
     }
+}
+
+// Does a retired key of this install own `cid`? Then Stop sharing still
+// signs a retract with it, for apps that learned that key for the book.
+function retiredOwns(identity, cid) {
+    var ident = readIdentity(identity)
+    cid = cleanText(cid, 200)
+    if (!ident || !cid) return false
+    var i
+    for (i = 0; i < ident.retired.length; i++)
+        if (ident.retired[i].owned[cid]) return true
+    return false
+}
+
+// One retract per retired key that announced `cid`, oldest key last. They
+// ride next to the current key's retract; each app accepts the one signed
+// by the key it remembers for the book and ignores the others.
+function retiredRetracts(identity, cid, ts) {
+    var ident = readIdentity(identity)
+    cid = cleanText(cid, 200)
+    var out = []
+    if (!ident || !cid) return out
+    ts = stampAddedAt(ts) || Date.now()
+    var i
+    for (i = 0; i < ident.retired.length; i++) {
+        var r = ident.retired[i]
+        if (!r.owned[cid]) continue
+        var old = makeIdentity(r.pub, r.seed, 0, r.owned, false, [])
+        var ev = retractEvent(old, cid, ownedSeq(old, cid) + 1, ts)
+        if (ev) out.push(ev)
+    }
+    return out
 }
 
 function retractDocument(event) {

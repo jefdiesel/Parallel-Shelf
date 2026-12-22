@@ -16,6 +16,60 @@ Rectangle {
     property bool textMode: false
     property var textChapters: []
     property int textChapter: 0
+    // The next chapter is still loading: ignore Next/Previous at the chapter
+    // edge and do not save a position (the old chapter is still showing).
+    property bool chapterLoading: false
+
+    // EPUB page numbers across the whole book: screens per chapter at the
+    // current layout, counted in the background (Main). -1 = not counted yet.
+    property var chapterPageCounts: []
+    // Counting could not finish (an older core): number pages per chapter.
+    property bool pageCountFailed: false
+    readonly property bool countingBookPages: panel.showingEpub && panel.textChapters.length > 1
+                                              && panel.bookPageTotal === 0 && !panel.pageCountFailed
+    // Changes whenever pages would split differently; Main counts again.
+    readonly property string textLayoutKey: textReader.layoutWidth + "x" + textReader.pageHeight
+                                            + "@" + panel.textFontSize
+    readonly property int bookPageTotal: {
+        var c = panel.chapterPageCounts || []
+        if (!panel.showingEpub || c.length !== panel.textChapters.length || !c.length) return 0
+        var sum = 0
+        for (var i = 0; i < c.length; i++) {
+            if (!(c[i] >= 0)) return 0
+            sum += (i === panel.textChapter && textReader.screenCount > 0) ? textReader.screenCount : c[i]
+        }
+        return sum
+    }
+    function pagesBeforeChapter(ch) {
+        var c = panel.chapterPageCounts || []
+        var sum = 0
+        for (var i = 0; i < ch && i < c.length; i++) sum += Math.max(0, c[i])
+        return sum
+    }
+    // The number Go to and the page label show for the screen in view.
+    function textPageNumber() {
+        if (!textReader.screenCount) return 0
+        if (panel.bookPageTotal > 0)
+            return panel.pagesBeforeChapter(panel.textChapter) + textReader.screenIndex + 1
+        return textReader.screenIndex + 1
+    }
+    function textJumpText() {
+        if (panel.countingBookPages) return ""
+        var n = panel.textPageNumber()
+        return n > 0 ? String(n) : ""
+    }
+    function countTextScreens(blocks) {
+        return textReader.countScreens(blocks)
+    }
+
+    onBookPageTotalChanged: {
+        if (panel.inTextReader && !jump.editing)
+            jump.text = panel.textJumpText()
+    }
+    onCountingBookPagesChanged: {
+        if (panel.inTextReader && !jump.editing)
+            jump.text = panel.textJumpText()
+    }
     property int textFontSize: 17
     property bool chaptersOpen: false
     readonly property bool showingPdf: String(pdfBytes).indexOf("%PDF-") === 0
@@ -63,6 +117,7 @@ Rectangle {
     signal textModeToggled(bool enabled)
     signal fontSizeChangeRequested(int newSize)
     signal chapterRequested(int chapterIndex, bool goToEnd)
+    signal chapterScreenRequested(int chapterIndex, int screenIndex, int layoutWidth)
     signal textPositionChanged(int chapterIndex, int blockIndex, int blockPart, int screenIndex, int layoutWidth)
     signal editRequested(var work)
     signal downloadRequested(var work)
@@ -139,7 +194,7 @@ Rectangle {
         panel.resetWheelState()
         textReader.setBlocks(blocks || [], targetBlock || 0, !!goToEnd, targetPart || 0, targetScreen, targetWidth)
         if (panel.inTextReader)
-            jump.text = textReader.screenCount ? String(textReader.screenIndex + 1) : ""
+            jump.text = panel.textJumpText()
     }
 
     function currentTextBlock() {
@@ -248,6 +303,36 @@ Rectangle {
             scroll.contentY = maxScrollY
         else
             scroll.contentY = 0
+    }
+
+    // Up/Down arrow keys: scroll the page; at its top or bottom edge (or when
+    // the whole page fits) turn the page, as the mouse wheel does.
+    readonly property int arrowStep: 60
+    function arrowScroll(dir) {
+        if (!panel.visible || !panel.hasActiveContent)
+            return
+        var f = null
+        if (!panel.inTextReader) {
+            if (paperPan.visible && paperPan.contentHeight > paperPan.height + 1)
+                f = paperPan
+            else if (scroll.visible)
+                f = scroll
+        }
+        if (!f || panel.pageFitsInView(f)) {
+            if (dir > 0) panel.nextPage("")
+            else panel.prevPage("")
+            return
+        }
+        var maxY = Math.max(0, f.contentHeight - f.height)
+        if (dir > 0 && f.contentY >= maxY - 1) {
+            panel.nextPage("top")
+            return
+        }
+        if (dir < 0 && f.contentY <= 1) {
+            panel.prevPage("bottom")
+            return
+        }
+        f.contentY = Math.max(0, Math.min(maxY, f.contentY + dir * panel.arrowStep))
     }
 
     function handlePageWheel(wheel, flick) {
@@ -432,7 +517,10 @@ Rectangle {
         }
         if (mods & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
             return
-        if (event.key === Qt.Key_Right || event.key === Qt.Key_PageDown) {
+        if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
+            panel.arrowScroll(event.key === Qt.Key_Down ? 1 : -1)
+            event.accepted = true
+        } else if (event.key === Qt.Key_Right || event.key === Qt.Key_PageDown) {
             panel.nextPage("")
             event.accepted = true
         } else if (event.key === Qt.Key_Left || event.key === Qt.Key_PageUp) {
@@ -457,6 +545,30 @@ Rectangle {
         var n = parseInt(String(raw !== undefined ? raw : jump.text), 10)
         if (isNaN(n))
             return
+        if (panel.inTextReader && panel.bookPageTotal > 0 && !panel.chapterLoading) {
+            var total = panel.bookPageTotal
+            if (n < 1) n = 1
+            if (n > total) n = total
+            jump.text = String(n)
+            var c = panel.chapterPageCounts
+            var before = 0
+            for (var ch = 0; ch < c.length; ch++) {
+                var count = (ch === panel.textChapter && textReader.screenCount > 0) ? textReader.screenCount : c[ch]
+                if (n <= before + count) {
+                    if (ch === panel.textChapter)
+                        textReader.goToScreen(n - before - 1)
+                    else
+                        panel.chapterScreenRequested(ch, n - before - 1, textReader.layoutWidth)
+                    return
+                }
+                before += count
+            }
+            return
+        }
+        if (panel.inTextReader && panel.countingBookPages) {
+            jump.text = ""
+            return
+        }
         if (panel.inTextReader) {
             var lastScreen = textReader.screenCount
             if (lastScreen < 1)
@@ -483,7 +595,7 @@ Rectangle {
     onInTextReaderChanged: {
         panel.resetWheelState()
         if (panel.inTextReader)
-            jump.text = textReader.screenCount ? String(textReader.screenIndex + 1) : ""
+            jump.text = panel.textJumpText()
         else
             jump.text = panel.pages.length ? String(panel.page + 1) : ""
     }
@@ -1210,16 +1322,16 @@ Rectangle {
             hasNextChapter: panel.showingEpub && panel.textChapter + 1 < panel.textChapters.length
             onScreenIndexChanged: {
                 if (panel.inTextReader)
-                    jump.text = textReader.screenCount > 0 ? String(textReader.screenIndex + 1) : ""
+                    jump.text = panel.textJumpText()
             }
             onScreenCountChanged: {
                 if (panel.inTextReader)
-                    jump.text = textReader.screenCount > 0 ? String(textReader.screenIndex + 1) : ""
+                    jump.text = panel.textJumpText()
             }
             onPositionChanged: function (blockIndex, screenIndex, screenCount, blockPart) {
                 if (panel.inTextReader) {
-                    jump.text = screenCount > 0 ? String(screenIndex + 1) : ""
-                    if (panel.visible && textReader.layoutReady)
+                    jump.text = panel.textJumpText()
+                    if (panel.visible && textReader.layoutReady && !panel.chapterLoading)
                         panel.textPositionChanged(
                             panel.showingEpub ? panel.textChapter : 0,
                             blockIndex,
@@ -1230,10 +1342,14 @@ Rectangle {
                 }
             }
             onRequestNextChapter: {
+                if (panel.chapterLoading)
+                    return
                 if (panel.showingEpub && panel.textChapter + 1 < panel.textChapters.length)
                     panel.chapterRequested(panel.textChapter + 1, false)
             }
             onRequestPrevChapter: {
+                if (panel.chapterLoading)
+                    return
                 if (panel.showingEpub && panel.textChapter > 0)
                     panel.chapterRequested(panel.textChapter - 1, true)
             }
@@ -1527,8 +1643,10 @@ Rectangle {
             font.pixelSize: 12
             text: {
                 if (panel.inTextReader) {
-                    if (panel.showingEpub && panel.textChapters.length > 1)
-                        return "Chapter " + (panel.textChapter + 1) + " · page " + (textReader.screenIndex + 1) + " of " + textReader.screenCount
+                    if (panel.showingEpub && panel.bookPageTotal > 0)
+                        return "Page " + panel.textPageNumber() + " of " + panel.bookPageTotal
+                    if (panel.countingBookPages)
+                        return "Counting pages…"
                     return "Page " + (textReader.screenIndex + 1) + " of " + textReader.screenCount
                 }
                 return "Page " + (panel.page + 1) + " of " + panel.pages.length

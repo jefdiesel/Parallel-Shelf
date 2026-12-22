@@ -161,7 +161,7 @@ Item {
                       "Ben hides the listing after verified retract")
             compare(ana.shelf.shownMine.length, 0)
 
-            var other = Catalog.identityFromSeed(Catalog.cryptoMakeSeed("forger"))
+            var other = Catalog.identityFromSeed("Zm9yZ2VyLXNlZWQtZm9yLXRlc3RzLW9ubHktMzJieXQ=")
             var fakeEvent = Catalog.retractEvent(other, anaCid, 9, Date.now())
             network.send(null, Catalog.TOPIC, Catalog.retractDocument(fakeEvent))
             wait(120)

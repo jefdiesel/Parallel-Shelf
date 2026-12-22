@@ -17,6 +17,18 @@ Item {
     property bool retrying: false
     property string retryNote: ""
     property int retryWaitMs: 20000
+    // Up/Down arrow keys: one step is a third of a shelf row.
+    readonly property bool pointerInside: caseHover.hovered
+    function scrollByKey(dir) {
+        var maxY = Math.max(0, grid.contentHeight - grid.height)
+        if (maxY <= 0) return false
+        var step = Math.max(40, Math.round(grid.cellHeight / 3))
+        grid.contentY = Math.max(0, Math.min(maxY, grid.contentY + dir * step))
+        return true
+    }
+
+    HoverHandler { id: caseHover }
+
     function startRetry() {
         if (bay.retrying) return
         bay.retrying = true
@@ -260,6 +272,19 @@ Item {
         if (!cid || bay.cardReady[cid]) return
         bay.cardReady[cid] = true
         Qt.callLater(bay.pumpWarm)
+    }
+
+    // One log line per book whose card ends up with no picture, with what
+    // the shelf list gave for it, so a missing cover can be traced.
+    property var coverlessLogged: ({})
+    function noteCoverless(work, why) {
+        var cid = work && work.cid ? String(work.cid) : ""
+        if (!cid || coverlessLogged[cid]) return
+        coverlessLogged[cid] = true
+        console.log("parallel-shelf: card without cover \"" + Catalog.cleanText(work.title || work.filename, 60)
+                    + "\" file=" + Catalog.cleanText(work.filename, 80) + " size=" + (Number(work.size) || 0)
+                    + " kind=" + (work.kind || "") + " cover=" + (work.cover ? "yes" : "no")
+                    + " small=" + (work.coverPng ? String(work.coverPng).length : 0) + ": " + why)
     }
 
     // Dest raster only when the dest file is already on disk. Parallel cards
@@ -834,7 +859,14 @@ Item {
                             id: coverArt
                             objectName: "cardCoverImage"
                             anchors.fill: parent
-                            fillMode: Image.PreserveAspectCrop
+                            // Fill the face when the picture's shape is close to it;
+                            // a much wider or taller picture is shown whole on the
+                            // cloth instead of losing its title or edges to the crop.
+                            readonly property real faceRatio: (width > 0 && height > 0) ? width / height : 0.7
+                            readonly property real picRatio: (implicitWidth > 0 && implicitHeight > 0)
+                                                             ? implicitWidth / implicitHeight : faceRatio
+                            readonly property bool showWhole: Math.abs(picRatio / faceRatio - 1) > 0.08
+                            fillMode: showWhole ? Image.PreserveAspectFit : Image.PreserveAspectCrop
                             sourceSize: bay.coverDecodeSize
                             // Synchronous on purpose: the preload already put
                             // this pixmap in the cache, so the card is Ready in
@@ -925,6 +957,11 @@ Item {
                                         if (was && was !== warmed
                                                 && typeof bay.app.releaseSandboxImageUrl === "function")
                                             bay.app.releaseSandboxImageUrl(was)
+                                        // A preloaded small thumbnail: ask for a sharp cover too.
+                                        if (card.modelData && !Catalog.cleanText(card.modelData.cover, 200)
+                                                && Catalog.cleanInlineCover(card.modelData.coverPng)
+                                                && bay.app && typeof bay.app.fetchCoverSource === "function")
+                                            bay.app.fetchCoverSource(card.modelData)
                                         return
                                     }
                                     var ext = card.modelData ? Catalog.extensionOf(card.modelData.filename) : ""
@@ -962,6 +999,11 @@ Item {
                                             if (prev && prev !== gotUrl && bay.app
                                                     && typeof bay.app.releaseSandboxImageUrl === "function")
                                                 bay.app.releaseSandboxImageUrl(prev)
+                                            // Only the sharer's small thumbnail: show it now, and
+                                            // draw a sharp cover from the book file when one can be
+                                            // had (same quiet one-at-a-time fetch as cover-less books).
+                                            if (res && res.small)
+                                                askForSource()
                                             return
                                         }
                                         if (coverArt.holdReadyCover())
@@ -985,6 +1027,7 @@ Item {
                                     // Ask for the file (one card on screen at a time, small
                                     // books only); coverSourceFetched re-arms this card.
                                     function askForSource() {
+                                        bay.noteCoverless(card.modelData, "no cover found")
                                         if (bay.app && typeof bay.app.fetchCoverSource === "function"
                                                 && card.modelData)
                                             bay.app.fetchCoverSource(card.modelData)
@@ -1056,7 +1099,9 @@ Item {
                                             && (library.destLooksReady(card.modelData)
                                                 || (isEpub && typeof library.isMine === "function"
                                                     && library.isMine(card.modelData))
-                                                || (isEpub && typeof library.destKnownPath === "function"
+                                                // A known path is only a guess that the file is here:
+                                                // a book with its own shared cover uses that first.
+                                                || (isEpub && !catalogCover && typeof library.destKnownPath === "function"
                                                     && String(library.destKnownPath(card.modelData) || "").charAt(0) === "/"))
                                             && bay.app && typeof bay.app.requestShelfCover === "function") {
                                         coverWait = true
@@ -1074,6 +1119,7 @@ Item {
                                     return
                                 }
                                 coverArt.releaseCoverSandbox()
+                                if (!coverRel) bay.noteCoverless(card.modelData, "no image path in this Basecamp")
                                 var cid = card.modelData ? card.modelData.cid : ""
                                 coverArt.setCoverSrc(coverRel)
                                 if (coverRel && status !== Image.Ready) {
@@ -1142,17 +1188,23 @@ Item {
                             }
                         }
 
+                        // Look again later for a cover that is not here yet:
+                        // 20 s, then twice as long each time, at most 5 min.
                         Timer {
                             id: coverLater
                             objectName: "coverLaterTimer"
-                            interval: 20000
+                            property int waits: 0
+                            interval: Math.min(300000, 20000 * Math.pow(2, Math.min(4, waits)))
                             repeat: true
                             running: !!(card.modelData && card.modelData.cid)
                                      && coverArt.useSandboxImages
                                      && coverArt.status !== Image.Ready
                                      && !coverArt.everReady
                                      && !coverArt.coverWait
-                            onTriggered: coverArt.armCover()
+                            onTriggered: {
+                                waits++
+                                coverArt.armCover()
+                            }
                         }
 
                         Timer {

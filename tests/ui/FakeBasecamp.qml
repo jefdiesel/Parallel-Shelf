@@ -290,6 +290,10 @@ Item {
 
     // ---- Helpers ----------------------------------------------------------
 
+    property int fakeSeedCount: 0
+    property bool fakeSeedFails: false
+    property var discarded: []
+
     function ok(value) {
         return { success: true, value: value === undefined ? null : value, error: "" }
     }
@@ -329,7 +333,21 @@ Item {
     // the same QFile helper the core module ships (tests/TestFileBytes). The
     // view never imports that plugin; it only calls callModuleAsync.
     function shelfCore(method, args) {
-        if (method === "snapshot") return ok('{"version":"0.2.0"}')
+        if (method === "snapshot") return ok('{"version":"0.3.14"}')
+        // The real core reads QRandomGenerator::system(). Tests need distinct,
+        // well-formed seeds, not secret ones: 32 bytes counted up per call.
+        if (method === "newSeed") {
+            if (fakeSeedFails) return failed("no seed")
+            fakeSeedCount++
+            var raw = ""
+            var i
+            for (i = 0; i < 32; i++) raw += String.fromCharCode((fakeSeedCount * 31 + i * 7) & 127)
+            return ok(Qt.btoa(raw))
+        }
+        if (method === "discardPending") {
+            discarded.push(String(args[0] || ""))
+            return ok(0)
+        }
         if (method === "fetchDest") {
             if (wrong(method, args, ["string", "string"])) return failed("bad arguments")
             var dest = TestFileBytes.fetchDest(args[0], args[1])

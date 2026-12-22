@@ -52,6 +52,22 @@ Item {
     property bool readingEpub: false
     property var readingEpubInfo: null
     property int readingChapter: 0
+    // True while the next EPUB chapter is read from disk. The previous
+    // chapter is still on screen then, so page turns and position saves wait:
+    // a second Next would otherwise skip a whole chapter.
+    property bool epubChapterLoading: false
+    // Pages per EPUB chapter at the reader's current layout (-1 = not yet),
+    // so the reader can number pages across the whole book. Counted one
+    // chapter per tick in the background; counted again when the font or
+    // reader size changes.
+    property var epubPageCounts: []
+    property int epubCountGen: 0
+    property bool epubCountAsking: false
+    property bool epubCountFailed: false
+    property double epubCountStarted: 0
+    // The layout the counts were made for. A size that flickers (a note
+    // shown while a chapter loads) and settles back keeps them.
+    property string epubCountKey: ""
     property var readingChapterCache: ({})
     property int epubLoadGen: 0
     property bool readingTextMode: false
@@ -393,12 +409,30 @@ Item {
         }
     }
 
+    // A cover the book file could not give (file not here, no picture in
+    // it) is not asked for again for a while: each try is core work.
+    property var shelfCoverMissUntil: ({})
+    readonly property int shelfCoverMissMs: 300000
+
+    // The file arrived: its cover can be read now.
+    function forgetShelfCoverMiss(cid) {
+        cid = Catalog.cleanText(cid, 200)
+        if (!cid) return
+        delete root.shelfCoverMissUntil["pdf:" + cid]
+        delete root.shelfCoverMissUntil["epub:" + cid]
+    }
+
     function requestShelfCover(work, kind, onDone) {
         var cid = Catalog.cleanText(work && work.cid, 200)
         var api = root.sandboxImagesApi()
         if (!cid || !api || (kind !== "pdf" && kind !== "epub")) {
             if (typeof onDone === "function")
                 onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+            return
+        }
+        if (Number(root.shelfCoverMissUntil[kind + ":" + cid] || 0) > Date.now()) {
+            if (typeof onDone === "function")
+                onDone({ ok: false, source: "", code: "not_found", reason: "cover not in the file (tried lately)" })
             return
         }
         var reg = root.ensureSandboxRegistry()
@@ -484,6 +518,8 @@ Item {
             settled = true
             root.coverJobsActive = Math.max(0, root.coverJobsActive - 1)
             if (job.kind === "pdf") root.pdfJobsActive = Math.max(0, root.pdfJobsActive - 1)
+            if (res && res.code === "not_found")
+                root.shelfCoverMissUntil[job.kind + ":" + job.cid] = Date.now() + root.shelfCoverMissMs
             var i
             for (i = 0; i < job.waiters.length; i++) {
                 try {
@@ -545,7 +581,7 @@ Item {
             var inlineKey = Catalog.inlineCoverKey(inlinePng)
             var inlineHit = SandboxImg.lookupCachedSandboxImage(reg, inlineKey)
             if (inlineHit)
-                return { ok: true, source: inlineHit, code: "ok", reason: "" }
+                return { ok: true, source: inlineHit, code: "ok", reason: "", small: true }
             var dataUrl = Catalog.inlineCoverDataUrl(inlinePng)
             var inlineRes = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) {
                 return images.sourceFor(u)
@@ -555,7 +591,7 @@ Item {
                 + " -> " + (inlineRes.ok ? "ok" : ("failed " + (inlineRes.reason || inlineRes.code || ""))))
             if (inlineRes.ok && inlineRes.source) {
                 SandboxImg.registerSandboxImage(reg, inlineKey, inlineRes.source)
-                return { ok: true, source: inlineRes.source, code: "ok", reason: "" }
+                return { ok: true, source: inlineRes.source, code: "ok", reason: "", small: true }
             }
             return null
         }
@@ -784,6 +820,26 @@ Item {
     Component.onDestruction: {
         root.readingPdfUrl = ""
         root.releaseAllSandboxImages()
+    }
+
+    // Up/Down arrow keys scroll: the Dashboard when it is open, otherwise
+    // the shelf under the pointer (Your Shelf if neither). The reader takes
+    // its own arrow keys while a book is open.
+    Keys.onPressed: function (event) {
+        if (event.key !== Qt.Key_Up && event.key !== Qt.Key_Down)
+            return
+        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+            return
+        if (reading || editingWork || stoppingWork)
+            return
+        var dir = event.key === Qt.Key_Down ? 1 : -1
+        if (dashboardOpen) {
+            dashboardPanel.scrollByKey(dir)
+        } else {
+            var target = rightCase.pointerInside ? rightCase : leftCase
+            target.scrollByKey(dir)
+        }
+        event.accepted = true
     }
 
     Keys.onEscapePressed: {
@@ -1547,38 +1603,160 @@ Item {
                 return
             }
             root.readingEpubInfo = info
+            root.restartEpubPageCount()
             if (info.coverDataUrl && root.hasSandboxImagesApi())
                 root.paintCover(work.cid)
-            var savedPos = library.savedReadingPosition(work.cid)
-            var startChapter = savedPos
-                ? Math.max(0, Math.min(info.chapters.length - 1, savedPos.chapter))
-                : 0
-            var startBlock = savedPos ? Math.max(0, savedPos.block) : 0
-            var startPart = savedPos ? Math.max(0, savedPos.part || 0) : 0
-            var startScreen = (savedPos && savedPos.screen !== undefined && savedPos.width > 0)
-                ? Math.max(0, savedPos.screen) : -1
-            var startWidth = (savedPos && savedPos.width > 0) ? savedPos.width : 0
-            root.loadEpubChapter(work, startChapter, startBlock, false, startPart, startScreen, startWidth)
+            // Every book opens on page 1.
+            root.loadEpubChapter(work, 0, 0, false, 0, 0, 0)
         })
     }
+
+    // After the layout settles: count again only if pages split differently.
+    function maybeRecountEpubPages() {
+        if (!root.readingEpub || !root.readingEpubInfo) return
+        if (reader.textLayoutKey === root.epubCountKey && (root.epubPageCounts || []).length)
+            return
+        root.restartEpubPageCount()
+    }
+
+    function restartEpubPageCount() {
+        root.epubCountKey = reader.textLayoutKey
+        root.epubCountGen++
+        root.epubCountAsking = false
+        root.epubCountFailed = false
+        root.epubCountStarted = Date.now()
+        var n = (root.readingEpub && root.readingEpubInfo && root.readingEpubInfo.chapters)
+            ? root.readingEpubInfo.chapters.length : 0
+        var counts = []
+        for (var i = 0; i < n; i++) counts.push(-1)
+        root.epubPageCounts = counts
+        if (n) {
+            console.log("parallel-shelf: counting book pages: " + n + " chapters at " + reader.textLayoutKey)
+            epubCountTick.restart()
+        } else {
+            epubCountTick.stop()
+        }
+    }
+
+    // One chapter is counted per tick (layout runs on this thread). Chapters
+    // not read yet come from the core in groups (epubChapters: one parse of
+    // the book per group), one request at a time, and only while the core has
+    // nothing else waiting, so covers, opening and sharing never queue behind.
+    function countNextEpubChapter() {
+        var work = root.reading
+        if (!work || !root.readingEpub || !root.readingEpubInfo) return
+        var counts = root.epubPageCounts || []
+        var i
+        var missing = -1
+        // Count chapters already read for about 12 ms per tick, then yield
+        // so scrolling and page turns stay smooth.
+        var next = null
+        var t0 = Date.now()
+        for (i = 0; i < counts.length; i++) {
+            if ((next ? next[i] : counts[i]) >= 0) continue
+            var blocks = root.readingChapterCache[i]
+            if (blocks && blocks.length) {
+                if (Date.now() - t0 > 12) {
+                    if (next) root.epubPageCounts = next
+                    epubCountTick.restart()
+                    return
+                }
+                var n = reader.countTextScreens(blocks)
+                if (n < 0) {           // the reader has no size yet
+                    if (next) root.epubPageCounts = next
+                    epubCountTick.restart()
+                    return
+                }
+                if (!next) next = counts.slice()
+                next[i] = n
+                continue
+            }
+            if (missing < 0) missing = i
+        }
+        if (next) {
+            root.epubPageCounts = next
+            if (next.indexOf(-1) < 0) {
+                var total = 0
+                for (var t = 0; t < next.length; t++) total += next[t]
+                console.log("parallel-shelf: counted book pages: " + total + " in " + next.length
+                            + " chapters, " + (Date.now() - root.epubCountStarted) + " ms")
+                return
+            }
+        }
+        if (missing < 0 || root.epubCountAsking || root.epubCountFailed) return
+        var coreBusy = library.coreInFlight > 0
+            || library.coreQueueFast.length > 0 || library.coreQueueSlow.length > 0
+        if (coreBusy) {
+            epubCountIdle.restart()
+            return
+        }
+        askEpubChaptersForCount(work, missing)
+    }
+
+    function askEpubChaptersForCount(work, first) {
+        var gen = root.epubCountGen
+        root.epubCountAsking = true
+        disk.epubChapters(work.cid, first, 200, function (group, err) {
+            if (gen !== root.epubCountGen || !root.isOpen(root.reading, work))
+                return
+            root.epubCountAsking = false
+            var list = group && group.chapters ? group.chapters : []
+            if (!list.length) {
+                // An older core, or a book it cannot read: keep the
+                // per-chapter page label instead.
+                root.epubCountFailed = true
+                console.log("parallel-shelf: counting pages stopped: " + (err || "no chapters"))
+                return
+            }
+            var cache = root.readingChapterCache || ({})
+            var zero = (root.epubPageCounts || []).slice()
+            var zeroed = false
+            for (var k = 0; k < list.length; k++) {
+                var ch = list[k]
+                var idx = Math.floor(Number(ch && ch.index))
+                if (!(idx >= 0)) continue
+                var blocks = ch.blocks || []
+                if (blocks.length) {
+                    if (!cache[idx]) cache[idx] = blocks
+                } else if (idx < zero.length) {
+                    zero[idx] = 0    // a picture-only chapter has no text pages
+                    zeroed = true
+                }
+            }
+            root.readingChapterCache = cache
+            if (zeroed) root.epubPageCounts = zero
+            epubCountTick.restart()
+        })
+    }
+
+    Timer { id: epubCountIdle; interval: 700; repeat: false; onTriggered: root.countNextEpubChapter() }
+    Timer { id: epubCountTick; interval: 40; repeat: false; onTriggered: root.countNextEpubChapter() }
+    Timer { id: epubRecountSoon; interval: 400; repeat: false; onTriggered: root.maybeRecountEpubPages() }
 
     function loadEpubChapter(work, chapterIdx, targetBlock, goToEnd, targetPart, targetScreen, targetWidth) {
         if (!work || !root.isOpen(root.reading, work) || !root.readingEpubInfo) return
         var chapters = root.readingEpubInfo.chapters || []
         if (chapterIdx < 0 || chapterIdx >= chapters.length) return
         var gen = ++root.epubLoadGen
+        var shownChapter = root.readingChapter
         root.readingChapter = chapterIdx
         var cached = root.readingChapterCache[chapterIdx]
         if (cached && cached.length) {
+            root.epubChapterLoading = false
             root.readingNote = ""
             reader.setTextBlocks(cached, targetBlock || 0, !!goToEnd, targetPart || 0, targetScreen, targetWidth)
             return
         }
+        root.epubChapterLoading = true
         root.readingNote = "Loading chapter…"
         disk.epubChapter(work.cid, chapterIdx, function (ch, err) {
             if (gen !== root.epubLoadGen || !root.isOpen(root.reading, work))
                 return
+            root.epubChapterLoading = false
             if (!ch || !ch.blocks || !ch.blocks.length) {
+                // The old chapter is still on screen: count it as the
+                // current one again, so Next asks for the same chapter.
+                root.readingChapter = shownChapter
                 root.readingNote = err || "Could not load this chapter."
                 return
             }
@@ -1641,10 +1819,9 @@ Item {
         if (!work || !root.isOpen(root.reading, work) || root.readingEpub) return
         var n = root.readingPages.length
         if (!n) return
-        var saved = library.savedReadingPosition(work.cid)
-        var target = saved ? Math.max(0, Math.min(n - 1, saved.chapter)) : 0
-        if (target > 0 && reader.page !== target)
-            reader.page = target
+        // Every book opens on page 1.
+        if (reader.page !== 0)
+            reader.page = 0
         root.readingPosReady = true
     }
 
@@ -1671,6 +1848,8 @@ Item {
             paintGen++
             paintFailed = false
             epubLoadGen++
+            epubCountGen++
+            epubPageCounts = []
             pdfTextGen++
             reading = work
             readingPages = []
@@ -1684,6 +1863,7 @@ Item {
             readerSaveNote = ""
             readingEpubInfo = null
             readingChapter = 0
+            epubChapterLoading = false
             readingChapterCache = ({})
             readingTextMode = false
             pdfTextCache = ({})
@@ -1770,6 +1950,8 @@ Item {
         paintGen++
         paintFailed = false
         epubLoadGen++
+        epubCountGen++
+        epubPageCounts = []
         pdfTextGen++
         reading = null
         readingEpub = false
@@ -1781,6 +1963,7 @@ Item {
         readingFailed = false
         readingEpubInfo = null
         readingChapter = 0
+        epubChapterLoading = false
         readingChapterCache = ({})
         readingTextMode = false
         pdfTextCache = ({})
@@ -1861,6 +2044,8 @@ Item {
         onWorksChanged: root.refresh()
         onCoverFileRevChanged: root.refresh()
 
+        onCoverSourceFetched: function (cid) { root.forgetShelfCoverMiss(cid) }
+
         onCatalogCoverReady: function (coverCid) {
             coverCid = Catalog.cleanText(coverCid, 200)
             if (!coverCid)
@@ -1928,6 +2113,10 @@ Item {
         }
 
         onShareFailed: function (why) {
+            upload.note = why
+        }
+
+        onIdentityFailed: function (why) {
             upload.note = why
         }
 
@@ -2013,6 +2202,7 @@ Item {
         }
 
         onEpubReady: function (work, path) {
+            root.forgetShelfCoverMiss(work && work.cid)
             if (!root.isOpen(root.reading, work)) return
             root.readingPath = path || ""
             root.readingEpub = true
@@ -2020,6 +2210,7 @@ Item {
         }
 
         onFileReady: function (work, path) {
+            root.forgetShelfCoverMiss(work && work.cid)
             if (root.isOpen(root.listening, work)) {
                 root.listeningPath = path
                 if (root.player) {
@@ -2061,6 +2252,7 @@ Item {
         }
 
         onWorkAvailable: function (work) {
+            root.forgetShelfCoverMiss(work && work.cid)
             if (!work) return
             var shownWork = library.displayWork(work) || work
             if (root.isOpen(root.reading, work) && !(reader && reader.hasActiveContent)) {
@@ -2075,6 +2267,7 @@ Item {
         }
 
         onSaveReady: function (work, path) {
+            root.forgetShelfCoverMiss(work && work.cid)
             root.saving = null
             var name = Catalog.fileNameOf(path) || Catalog.saveName(work)
             var msg = "Saved to Downloads/Parallel Shelf/" + name
@@ -2370,7 +2563,7 @@ Item {
             y: root.narrow ? heading.y + heading.height + 8 : 16
             pal: root.roomPal
             primary: true
-            text: "Add to Shelf (Local PDF or LNS name)"
+            text: "Add a book"
             onClicked: root.openAdd()
         }
 
@@ -2591,6 +2784,14 @@ Item {
         textMode: root.readingTextMode
         textChapters: (root.readingEpubInfo && root.readingEpubInfo.chapters) ? root.readingEpubInfo.chapters : []
         textChapter: root.readingChapter
+        chapterLoading: root.epubChapterLoading
+        chapterPageCounts: root.epubPageCounts
+        pageCountFailed: root.epubCountFailed
+        onTextLayoutKeyChanged: if (root.readingEpub && root.readingEpubInfo) epubRecountSoon.restart()
+        onChapterScreenRequested: function (chapterIndex, screenIndex, layoutWidth) {
+            if (root.reading && root.readingEpub)
+                root.loadEpubChapter(root.reading, chapterIndex, 0, false, 0, screenIndex, layoutWidth)
+        }
         textFontSize: root.textFontSize
         isKept: (library.keptRev >= 0) && root.reading !== null && !root.isOwn(root.reading) && root.isKept(root.reading)
         canEdit: (library.keptRev >= 0) && root.reading !== null && (root.isOwn(root.reading) || !root.isKept(root.reading))
@@ -2755,6 +2956,7 @@ Item {
         }
 
         DashboardPanel {
+            id: dashboardPanel
             anchors.fill: parent
             pal: root.pal
             yours: root.dashYours

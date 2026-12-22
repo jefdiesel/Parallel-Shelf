@@ -5,6 +5,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import vm from "node:vm"
+import { createHash } from "node:crypto"
 
 // catalog.js is a QML script, not a module, so load it into a sandbox and
 // read its functions back out. Strip QML `.import` and load sign.js first.
@@ -23,6 +24,11 @@ const c = sandbox
 // Objects made inside the sandbox have a different prototype, so compare
 // through JSON.
 const same = (got, want) => assert.equal(JSON.stringify(got), JSON.stringify(want))
+
+// Fixed test keys: the first 32 bytes of SHA-512(label). The app itself gets
+// seeds only from the core's newSeed().
+const randomSeed = () => Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(32))).toString("base64")
+const seedFor = (label) => createHash("sha512").update(label).digest().subarray(0, 32).toString("base64")
 
 const base64 = (text) => Buffer.from(text, "utf8").toString("base64")
 const bytes = (text) => Buffer.from(text, "utf8").toString("latin1")
@@ -1891,7 +1897,7 @@ test("identity lives under module_data parallel-shelf, never plugins", () => {
 })
 
 test("signed announce and retract: verify, forge ignored, 0.3.6 still parses", () => {
-  const ident = c.identityFromSeed(c.cryptoMakeSeed("ana-seed-1"))
+  const ident = c.identityFromSeed(seedFor("ana-seed-1"))
   assert.ok(ident && ident.pub && ident.seed)
   const owned = c.ownPublished(ident, river.cid, 1)
   assert.equal(c.identityOwns(owned, river.cid), true)
@@ -1918,7 +1924,7 @@ test("signed announce and retract: verify, forge ignored, 0.3.6 still parses", (
   const retract = c.retractEvent(owned, river.cid, 2, 1000)
   assert.equal(c.verifyRetract(retract), true)
   assert.equal(c.retractMatchesPublisher(retract, owned.pub), true)
-  const other = c.identityFromSeed(c.cryptoMakeSeed("ben-seed-1"))
+  const other = c.identityFromSeed(seedFor("ben-seed-1"))
   assert.equal(c.retractMatchesPublisher(retract, other.pub), false)
 
   const forged = Object.assign({}, retract, { pub: other.pub })
@@ -2010,7 +2016,7 @@ test("signed announce and retract: verify, forge ignored, 0.3.6 still parses", (
 })
 
 test("a later catalog list does not revive a retracted CID unless it is kept", () => {
-  const ident = c.identityFromSeed(c.cryptoMakeSeed("ana-seed-relist"))
+  const ident = c.identityFromSeed(seedFor("ana-seed-relist"))
   const retract = c.retractEvent(ident, river.cid, 2, 1000)
   const retracted = c.addRetracted("[]", retract)
   const after = c.filterRetracted([river, tide], retracted, {})
@@ -2027,7 +2033,7 @@ test("a later catalog list does not revive a retracted CID unless it is kept", (
 })
 
 test("retroactive owned merge and claimWorks prove publisher after drop", () => {
-  const ident = c.identityFromSeed(c.cryptoMakeSeed("ana-seed-retro"))
+  const ident = c.identityFromSeed(seedFor("ana-seed-retro"))
   const disk = c.ownPublished(ident, river.cid, 1)
   const memory = c.ownPublished(ident, tide.cid, 1)
   const merged = c.mergeOwnedIdentities(disk, memory)
@@ -2037,7 +2043,7 @@ test("retroactive owned merge and claimWorks prove publisher after drop", () => 
   assert.equal(c.identityOwns(parsed, river.cid), true)
   assert.equal(c.identityOwns(parsed, tide.cid), true)
 
-  const other = c.identityFromSeed(c.cryptoMakeSeed("ben-seed-retro"))
+  const other = c.identityFromSeed(seedFor("ben-seed-retro"))
   const mixed = c.mergeOwnedIdentities(disk, other)
   assert.equal(mixed.pub, disk.pub)
   assert.equal(c.identityOwns(mixed, river.cid), true)
@@ -2089,7 +2095,7 @@ const memoWorks = Array.from({ length: 5 }, (_, i) => ({
 
 test("Ed25519 work happens once: signatures and checks are remembered, known publishers skipped", () => {
   const { s, n } = countingSandbox()
-  let owned = s.identityFromSeed(s.cryptoMakeSeed("memo-seed"))
+  let owned = s.identityFromSeed(seedFor("memo-seed"))
   for (const w of memoWorks) owned = s.ownPublished(owned, w.cid, 1)
   const opts = { identity: owned, ownedCids: {}, retracts: [] }
   const first = s.catalogPointer("zDvMemoCat", memoWorks, {}, opts)
@@ -2117,7 +2123,7 @@ test("Ed25519 work happens once: signatures and checks are remembered, known pub
 
 test("signatures survive a restart through the sign-state file, junk is ignored", () => {
   const { s } = countingSandbox()
-  let owned = s.identityFromSeed(s.cryptoMakeSeed("memo-seed-2"))
+  let owned = s.identityFromSeed(seedFor("memo-seed-2"))
   for (const w of memoWorks) owned = s.ownPublished(owned, w.cid, 1)
   const opts = { identity: owned, ownedCids: {}, retracts: [] }
   const first = s.catalogPointer("zDvMemoCat", memoWorks, {}, opts)
@@ -2140,7 +2146,7 @@ test("signatures survive a restart through the sign-state file, junk is ignored"
 
 test("a shrunk announce is signed once, over the CIDs it really lists", () => {
   const { s, n } = countingSandbox()
-  const ident = s.identityFromSeed(s.cryptoMakeSeed("shrink-seed"))
+  const ident = s.identityFromSeed(seedFor("shrink-seed"))
   const works = Array.from({ length: 12 }, (_, i) => s.publicWork({
     id: "s" + i, title: "Shrink " + i, author: "A", filename: "s" + i + ".pdf",
     cid: "zDvShrink" + i, size: 10, addedAt: 100 + i,
@@ -2193,7 +2199,7 @@ test("cleanInlineCover checks only magic and length, with the same answers as a 
 
 test("warming claim signatures one at a time leaves only the list signature for the announce", () => {
   const { s, n } = countingSandbox()
-  let owned = s.identityFromSeed(s.cryptoMakeSeed("warm-seed"))
+  let owned = s.identityFromSeed(seedFor("warm-seed"))
   for (const w of memoWorks) owned = s.ownPublished(owned, w.cid, 1)
   const claim = { cid: "zDvWarmGone", id: "gone1", addedAt: 99 }
   owned = s.ownPublished(owned, claim.cid, 1)
@@ -2414,4 +2420,100 @@ test("warm list keeps only a few placed-but-unpainted cards when capped", () => 
   same(got, ["c0", "c1", "c2", "c3", "c4", "c30", "c31", "c32"])
   // Uncapped keeps every waiting card (old behaviour).
   same(c.warmCids(order, revealed, {}, {}, 3).length, 33)
+})
+
+test("a new identity takes only a 32-byte seed from the core, never a made-up one", () => {
+  assert.equal(c.newIdentity(""), null)
+  assert.equal(c.newIdentity(undefined), null)
+  assert.equal(c.newIdentity("not base64 at all"), null)
+  assert.equal(c.newIdentity(Buffer.alloc(16, 7).toString("base64")), null, "16 bytes refused")
+  assert.equal(c.newIdentity(Buffer.alloc(33, 7).toString("base64")), null, "33 bytes refused")
+  assert.equal(c.newIdentity("Date.now()|0.123|/Users/x"), null, "entropy text is not a seed")
+  const seed = randomSeed()
+  const ident = c.newIdentity(seed)
+  assert.ok(ident && ident.pub, "a real seed makes a key")
+  assert.equal(ident.secure, true)
+  assert.equal(Buffer.from(ident.seed, "base64").length, 32)
+  assert.equal(c.identityNeedsNewKey(ident), false)
+  assert.equal(typeof c.cryptoMakeSeed, "undefined", "the old hash-of-entropy seed maker is gone")
+  assert.equal(typeof sandbox.makeSeed, "undefined", "sign.js no longer makes seeds")
+})
+
+test("no code path makes key material from Math.random or the clock", () => {
+  const sign = readFileSync(new URL("../src/qml/sign.js", import.meta.url), "utf8")
+  const library = readFileSync(new URL("../src/qml/Library.qml", import.meta.url), "utf8")
+  assert.doesNotMatch(sign, /Math\.random/, "sign.js")
+  assert.doesNotMatch(sign, /function makeSeed/, "sign.js")
+  // catalog.js: Math.random may appear only outside key and identity code.
+  const fnAt = (text, at) => {
+    const head = text.slice(0, at)
+    const m = [...head.matchAll(/^function (\w+)\(/gm)].pop()
+    return m ? m[1] : ""
+  }
+  for (const m of catalogText.matchAll(/Math\.random/g)) {
+    const fn = fnAt(catalogText, m.index)
+    const line = catalogText.slice(catalogText.lastIndexOf("\n", m.index) + 1, m.index)
+    if (line.trim().startsWith("//")) continue // a comment about old keys
+    assert.doesNotMatch(fn, /seed|ident|key|sign|crypto/i, "Math.random in " + fn)
+  }
+  // Library.qml: every new identity comes from the core's newSeed answer.
+  assert.match(library, /call\("parallel_shelf_core", "newSeed", \[\]/)
+  for (const m of library.matchAll(/Catalog\.(newIdentity|replaceIdentityKey)\(/g)) {
+    const around = library.slice(Math.max(0, m.index - 600), m.index)
+    assert.match(around, /"newSeed"/, "newIdentity is fed from newSeed")
+  }
+  const fns = [...library.matchAll(/function (ensurePublisherSync|requestSecureIdentity)\([^)]*\) \{[\s\S]*?\n    \}\n/g)]
+  assert.equal(fns.length, 2)
+  for (const f of fns) assert.doesNotMatch(f[0], /Math\.random|Date\.now\(\)\s*\+|makeSeed/)
+})
+
+test("an old key is replaced: books are re-signed with the new key, Stop sharing still retracts with the old", () => {
+  // An install from before 0.3.14: its identity file has no `secure` flag.
+  let old = c.identityFromSeed(seedFor("pre-0.3.14-key"))
+  old = c.ownPublished(old, river.cid, 1)
+  old = c.ownPublished(old, tide.cid, 2)
+  const oldDoc = c.identityDocument(old)
+  assert.equal(c.identityNeedsNewKey(oldDoc), true)
+
+  const fresh = c.replaceIdentityKey(c.readIdentity(oldDoc), randomSeed())
+  assert.ok(fresh && fresh.secure)
+  assert.notEqual(fresh.pub, old.pub)
+  assert.equal(c.identityOwns(fresh, river.cid), false, "books are claimed again by the app")
+  assert.equal(c.retiredOwns(fresh, river.cid), true)
+  assert.equal(c.retiredOwns(fresh, night.cid), false)
+
+  // The file keeps the old key for retracts across restarts.
+  const back = c.readIdentity(c.identityDocument(fresh))
+  same(back.retired.map((r) => r.pub), [old.pub])
+  assert.equal(back.secure, true)
+  assert.equal(c.identityNeedsNewKey(back), false)
+
+  // Re-signed announce: the new key claims the book; an app that never saw
+  // the old key learns the new one.
+  const claimed = c.ownPublished(back, river.cid, 1)
+  const msg = c.catalogPointer("zDvRekeyCat", [river], { ownCids: { [river.cid]: true } },
+    { identity: claimed, ownedCids: { [river.cid]: true }, retracts: [] })
+  const ann = c.readAnnouncement(msg)
+  same(c.verifiedPublishers(ann, "{}"), { [river.cid]: claimed.pub })
+
+  // Stop sharing: one retract per key. An app that learned the old key
+  // accepts the old-key retract; one that learned the new key accepts the new.
+  const now = Date.now()
+  const oldEvents = c.retiredRetracts(claimed, river.cid, now)
+  assert.equal(oldEvents.length, 1)
+  assert.equal(oldEvents[0].pub, old.pub)
+  assert.equal(c.verifyRetract(oldEvents[0]), true)
+  const newEvent = c.retractEvent(claimed, river.cid, c.ownedSeq(claimed, river.cid) + 1, now)
+  const knowsOld = c.rememberPublisher("{}", river.cid, old.pub)
+  const knowsNew = c.rememberPublisher("{}", river.cid, claimed.pub)
+  assert.equal(c.acceptRetract(oldEvents[0], knowsOld).ok, true)
+  assert.equal(c.acceptRetract(newEvent, knowsOld).ok, false)
+  assert.equal(c.acceptRetract(newEvent, knowsNew).ok, true)
+  assert.equal(c.acceptRetract(oldEvents[0], knowsNew).ok, false)
+  assert.equal(c.retiredRetracts(claimed, night.cid, now).length, 0, "no retract for a book the old key never shared")
+
+  // Both ride the next announce, so apps that were offline still get them.
+  const withRetracts = c.readAnnouncement(c.catalogPointer("zDvRekeyCat2", [], {},
+    { identity: claimed, ownedCids: {}, retracts: oldEvents.concat([newEvent]) }))
+  same(withRetracts.retracts.map((r) => r.pub), [old.pub, claimed.pub])
 })

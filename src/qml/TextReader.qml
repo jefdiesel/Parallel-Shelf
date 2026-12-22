@@ -336,55 +336,10 @@ Item {
         return best
     }
 
-    function repaginate(keepBlock, goToEnd, keepPart, keepScreen, keepWidth, suppressEmit) {
-        var list = reader.blocks || []
-        if (!list.length) {
-            restoreTimer.stop()
-            reader._restoreActive = false
-            reader._emitAfterRestore = false
-            reader._layoutReady = false
-            reader._pendingScreen = -1
-            reader._pendingWidth = 0
-            reader._lastLayoutWidth = 0
-            reader._suppressPositionEmit = true
-            reader.screens = []
-            reader.screenIndex = 0
-            reader._suppressPositionEmit = false
-            return
-        }
-        if (reader.width < 40 || reader.height < 40) {
-            if (keepBlock !== undefined && keepBlock !== null)
-                reader._pendingBlock = Math.max(0, Math.floor(Number(keepBlock) || 0))
-            if (keepPart !== undefined && keepPart !== null)
-                reader._pendingPart = Math.max(0, Math.floor(Number(keepPart) || 0))
-            if (keepScreen !== undefined && keepScreen !== null && Number(keepScreen) >= 0)
-                reader._pendingScreen = Math.floor(Number(keepScreen))
-            if (keepWidth !== undefined && keepWidth !== null && Number(keepWidth) > 0)
-                reader._pendingWidth = Math.round(Number(keepWidth))
-            if (goToEnd !== undefined)
-                reader._pendingEnd = !!goToEnd
-            return
-        }
-
-        var anchor = (keepBlock !== undefined && keepBlock !== null)
-                     ? Math.max(0, Math.floor(Number(keepBlock) || 0))
-                     : reader.currentBlockIndex
-        var anchorPart = (keepPart !== undefined && keepPart !== null)
-                         ? Math.max(0, Math.floor(Number(keepPart) || 0))
-                         : (keepBlock !== undefined && keepBlock !== null ? 0 : reader.currentBlockPart)
-        var anchorScreen = (keepScreen !== undefined && keepScreen !== null && Number(keepScreen) >= 0)
-                           ? Math.floor(Number(keepScreen)) : -1
-        var anchorWidth = (keepWidth !== undefined && keepWidth !== null && Number(keepWidth) > 0)
-                          ? Math.round(Number(keepWidth)) : 0
-        var wantEnd = goToEnd !== undefined ? !!goToEnd : reader._pendingEnd
-        if (!suppressEmit) {
-            reader._pendingEnd = false
-            reader._pendingBlock = anchor
-            reader._pendingPart = anchorPart
-            reader._pendingScreen = -1
-            reader._pendingWidth = 0
-        }
-
+    // Splits `list` (text blocks) into screens that fit this reader's page
+    // at the current width, height and font size. Used for the chapter on
+    // screen and, through countScreens, to number pages across a whole book.
+    function buildScreens(list) {
         var maxH = reader.pageHeight
         var built = []
         var curItems = []
@@ -452,6 +407,65 @@ Item {
             }
         }
         pushScreen()
+        return built
+    }
+
+    // How many screens `list` fills at the current layout; -1 before layout.
+    function countScreens(list) {
+        if (reader.width < 40 || reader.height < 40) return -1
+        return reader.buildScreens(list || []).length
+    }
+
+    function repaginate(keepBlock, goToEnd, keepPart, keepScreen, keepWidth, suppressEmit) {
+        var list = reader.blocks || []
+        if (!list.length) {
+            restoreTimer.stop()
+            reader._restoreActive = false
+            reader._emitAfterRestore = false
+            reader._layoutReady = false
+            reader._pendingScreen = -1
+            reader._pendingWidth = 0
+            reader._lastLayoutWidth = 0
+            reader._suppressPositionEmit = true
+            reader.screens = []
+            reader.screenIndex = 0
+            reader._suppressPositionEmit = false
+            return
+        }
+        if (reader.width < 40 || reader.height < 40) {
+            if (keepBlock !== undefined && keepBlock !== null)
+                reader._pendingBlock = Math.max(0, Math.floor(Number(keepBlock) || 0))
+            if (keepPart !== undefined && keepPart !== null)
+                reader._pendingPart = Math.max(0, Math.floor(Number(keepPart) || 0))
+            if (keepScreen !== undefined && keepScreen !== null && Number(keepScreen) >= 0)
+                reader._pendingScreen = Math.floor(Number(keepScreen))
+            if (keepWidth !== undefined && keepWidth !== null && Number(keepWidth) > 0)
+                reader._pendingWidth = Math.round(Number(keepWidth))
+            if (goToEnd !== undefined)
+                reader._pendingEnd = !!goToEnd
+            return
+        }
+
+        var anchor = (keepBlock !== undefined && keepBlock !== null)
+                     ? Math.max(0, Math.floor(Number(keepBlock) || 0))
+                     : reader.currentBlockIndex
+        var anchorPart = (keepPart !== undefined && keepPart !== null)
+                         ? Math.max(0, Math.floor(Number(keepPart) || 0))
+                         : (keepBlock !== undefined && keepBlock !== null ? 0 : reader.currentBlockPart)
+        var anchorScreen = (keepScreen !== undefined && keepScreen !== null && Number(keepScreen) >= 0)
+                           ? Math.floor(Number(keepScreen)) : -1
+        var anchorWidth = (keepWidth !== undefined && keepWidth !== null && Number(keepWidth) > 0)
+                          ? Math.round(Number(keepWidth)) : 0
+        var wantEnd = goToEnd !== undefined ? !!goToEnd : reader._pendingEnd
+        if (!suppressEmit) {
+            reader._pendingEnd = false
+            reader._pendingBlock = anchor
+            reader._pendingPart = anchorPart
+            reader._pendingScreen = -1
+            reader._pendingWidth = 0
+        }
+
+        var built = reader.buildScreens(list)
 
         var curLayoutW = Math.round(reader.layoutWidth)
         var nextIdx

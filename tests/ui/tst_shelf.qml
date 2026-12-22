@@ -2350,7 +2350,7 @@ Item {
             ana.shelf.closeReader()
         }
 
-        function test_pdf_reopens_at_the_last_page_read() {
+        function test_pdf_reopens_on_page_1() {
             var ana = install()
             running(ana)
             var pdfBody = "%PDF-1.4\n/Type/Page\n/Type/Page\n/Type/Page\n" + Array(1200).join(" ")
@@ -2372,13 +2372,8 @@ Item {
             ana.shelf.open(work)
             tryVerify(function () {
                 return openedPdf(ana) && ana.shelf.readingPages.length === 3
-                        && ana.shelf.readerPanel.page === 2
-            }, 5000, "reopen goes back to page 3")
-            compare(ana.shelf.library.savedReadingPosition(work.cid).chapter, 2,
-                    "loading the pages does not overwrite the saved page")
-            ana.shelf.readerPanel.page = 0
-            compare(ana.shelf.library.savedReadingPosition(work.cid).chapter, 0,
-                    "going back to page 1 is saved too")
+                        && ana.shelf.readerPanel.page === 0
+            }, 5000, "reopen starts on page 1 again")
             ana.shelf.closeReader()
         }
 

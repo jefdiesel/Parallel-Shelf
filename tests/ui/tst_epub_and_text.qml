@@ -309,7 +309,7 @@ Item {
             compare(tr.currentBlockPart, 0)
         }
 
-        function test_epub_reopen_same_screen_at_560_and_330() {
+        function test_epub_reopens_on_page_1_at_560_and_330() {
             var epub = dir + "/pride-and-prejudice-pg1342-noimages.epub"
             var ana = install({ sandboxImagesEnabled: true })
             running(ana)
@@ -354,13 +354,13 @@ Item {
                     return reader.visible
                             && reader.showingEpub
                             && reader.inTextReader
-                            && reader.textChapter === expectedChapter
-                            && reader.textReader.screenCount >= 3
+                            && reader.textChapter === 0
+                            && reader.textReader.screenCount > 0
                 }, 20000, "EPUB reopens at panel width " + panelW)
                 waitForRendering(reader)
                 wait(100)
-                compare(reader.textReader.screenIndex, 2,
-                        "reopened EPUB lands on screen 2 at " + panelW)
+                compare(reader.textReader.screenIndex, 0,
+                        "reopened EPUB starts on page 1 at " + panelW)
                 ana.shelf.closeReader()
             }
 

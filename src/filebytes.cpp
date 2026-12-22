@@ -13,6 +13,13 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <atomic>
+#include <QFile>
+#if defined(Q_OS_MACOS)
+#include <mach/mach.h>
+#endif
+#if defined(Q_OS_UNIX)
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -310,4 +317,26 @@ QImage FileBytes::sandboxImageLookup(const QString &id)
 {
     QMutexLocker lock(&sandboxStoreMutex());
     return sandboxStore().value(id);
+}
+
+double FileBytes::processRssBytes() const
+{
+#if defined(Q_OS_MACOS)
+    mach_task_basic_info_data_t info;
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO,
+                  reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS)
+        return double(info.resident_size);
+    return -1;
+#elif defined(Q_OS_LINUX)
+    QFile f(QStringLiteral("/proc/self/statm"));
+    if (!f.open(QIODevice::ReadOnly))
+        return -1;
+    const QList<QByteArray> parts = f.readAll().split(' ');
+    if (parts.size() < 2)
+        return -1;
+    return double(parts.at(1).toLongLong()) * double(sysconf(_SC_PAGESIZE));
+#else
+    return -1;
+#endif
 }

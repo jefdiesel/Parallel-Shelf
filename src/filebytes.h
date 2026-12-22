@@ -50,6 +50,8 @@ public:
     Q_INVOKABLE bool legacyViewWrite() const;
     Q_INVOKABLE QString sandboxSourceFor(const QString &dataUrl) const;
     Q_INVOKABLE bool sandboxRelease(const QString &url) const;
+    // Resident memory of this process in bytes (scale bench; tests only).
+    Q_INVOKABLE double processRssBytes() const;
 
     static QImage sandboxImageLookup(const QString &id);
 };

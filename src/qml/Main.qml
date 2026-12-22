@@ -164,6 +164,11 @@ Item {
 
     signal coverRefreshRequested(string cid)
 
+    // Counters for the scale bench (tests/bench). Plain fields on one object:
+    // bumping them notifies nothing, so they cost nothing to keep.
+    property var benchStats: ({ refreshes: 0, lastRefreshMs: 0, maxRefreshMs: 0,
+                                coverEmits: 0, coverHandlerCalls: 0, liveCards: 0 })
+
     function sandboxImagesApi() {
         var api = root.sandboxImagesHost
         if (!api && root.logosHost && root.logosHost.sandboxImages)
@@ -906,6 +911,7 @@ Item {
         if (!cid || !disk)
             return
         if (root.hasSandboxImagesApi()) {
+            root.benchStats.coverEmits++
             root.coverRefreshRequested(cid)
             return
         }
@@ -1052,6 +1058,9 @@ Item {
         root.lastRefreshAt = t0
         root.refreshBody()
         var took = Date.now() - t0
+        root.benchStats.refreshes++
+        root.benchStats.lastRefreshMs = took
+        if (took > root.benchStats.maxRefreshMs) root.benchStats.maxRefreshMs = took
         if (took >= 100)
             console.log("parallel-shelf: shelf rebuild " + took + "ms for "
                 + (library.works || []).length + " books")
@@ -2059,8 +2068,10 @@ Item {
             var i
             for (i = 0; i < listed.length; i++) {
                 if (listed[i] && Catalog.cleanText(listed[i].cover, 200) === coverCid
-                        && listed[i].cid)
+                        && listed[i].cid) {
+                    root.benchStats.coverEmits++
                     root.coverRefreshRequested(String(listed[i].cid))
+                }
             }
         }
 

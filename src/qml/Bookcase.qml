@@ -704,6 +704,10 @@ Item {
                 Component.onCompleted: {
                     card.built = true
                     card.fadeInLater()
+                    if (bay.app && bay.app.benchStats) bay.app.benchStats.liveCards++
+                }
+                Component.onDestruction: {
+                    if (bay.app && bay.app.benchStats) bay.app.benchStats.liveCards--
                 }
                 // Do not stay at opacity 0 forever when no cover paints.
                 Timer {
@@ -1183,6 +1187,7 @@ Item {
                             target: bay.app
                             ignoreUnknownSignals: true
                             function onCoverRefreshRequested(cid) {
+                                if (bay.app && bay.app.benchStats) bay.app.benchStats.coverHandlerCalls++
                                 if (coverArt.coverDestroyed || !coverArt.useSandboxImages) return
                                 if (coverArt.holdReadyCover()) return
                                 if (!card.modelData || String(card.modelData.cid) !== String(cid)) return

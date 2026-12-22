@@ -9,7 +9,9 @@ import "../ui"
 // catalog messages from other people arrive), two in three with a cover
 // picture, then logs one BENCH line: catalog apply time, shelf refresh time,
 // cover refresh requests ("CoverEmits") and the card handlers they ran
-// ("CoverHandlerCalls"), live cards, memory.
+// ("CoverHandlerCalls"), built cards whose book object changed
+// (cardDataChanges), open-ready re-evaluations, destById reassignments,
+// live cards, memory.
 Item {
     id: bench
     width: 960
@@ -138,6 +140,9 @@ Item {
             var refreshes0 = stats.refreshes
             var emits0 = stats.coverEmits
             var calls0 = stats.coverHandlerCalls
+            var data0 = stats.cardDataChanges
+            var ready0 = stats.openReadyEvals
+            var dest0 = stats.destSets
             stats.maxRefreshMs = 0
             var per = Math.ceil(N / M)
             var applyMs = 0
@@ -170,6 +175,9 @@ Item {
             var feedRefreshes = stats.refreshes - refreshes0
             var feedEmits = stats.coverEmits - emits0
             var feedCalls = stats.coverHandlerCalls - calls0
+            var feedData = stats.cardDataChanges - data0
+            var feedReady = stats.openReadyEvals - ready0
+            var feedDest = stats.destSets - dest0
             var feedMaxRefresh = stats.maxRefreshMs
 
             // One more refresh with nothing changed: its cost on its own.
@@ -191,6 +199,7 @@ Item {
                 + " feedRefreshes=" + feedRefreshes + " feedMaxRefreshMs=" + feedMaxRefresh
                 + " feedCoverEmits=" + feedEmits + " feedCoverHandlerCalls=" + feedCalls
                 + " handlerCallsPerFeedRefresh=" + (feedRefreshes ? Math.round(feedCalls / feedRefreshes) : 0)
+                + " cardDataChanges=" + feedData + " openReadyEvals=" + feedReady + " destByIdSets=" + feedDest
                 + " idleRefreshMs=" + oneRefreshMs
                 + " idleRefreshCoverEmits=" + oneEmits + " idleRefreshHandlerCalls=" + oneCalls
                 + " liveCards=" + stats.liveCards

@@ -155,6 +155,14 @@ Item {
         var card = bay.cardByCid.get(String(cid || ""))
         if (card) card.refreshCover()
     }
+    Connections {
+        target: bay.library
+        ignoreUnknownSignals: true
+        function onCidProgressTouched(cid) {
+            var card = bay.cardByCid.get(String(cid || ""))
+            if (card) card.progressRev++
+        }
+    }
 
     property var revealed: ({})
     property var warmReady: ({})
@@ -789,7 +797,9 @@ Item {
                 Behavior on opacity {
                     NumberAnimation { duration: 600; easing.type: Easing.OutCubic }
                 }
+                onModelDataChanged: if (card.built && bay.app && bay.app.benchStats) bay.app.benchStats.cardDataChanges++
                 readonly property bool openReady: {
+                    if (bay.app && bay.app.benchStats) bay.app.benchStats.openReadyEvals++
                     if (!bay.library || !card.modelData)
                         return false
                     var _d = bay.library.downloadedRev
@@ -839,9 +849,12 @@ Item {
                     return false
                 }
                 readonly property bool cardLoading: card.fetchPending && !card.openReady
+                // Bumped by Bookcase when this book's progress changes, so
+                // a progress tick re-evaluates only this card's loadPct.
+                property int progressRev: 0
                 readonly property real loadPct: {
                     var lib = bay.library
-                    var _rev = lib ? lib.cidProgressRev : 0
+                    var _rev = card.progressRev
                     if (!lib || typeof lib.cidPct !== "function" || !card.fetchPending)
                         return 0
                     var book = lib.cidPct(card.cardCid)

@@ -172,7 +172,8 @@ Item {
     // Counters for the scale bench (tests/bench). Plain fields on one object:
     // bumping them notifies nothing, so they cost nothing to keep.
     property var benchStats: ({ refreshes: 0, lastRefreshMs: 0, maxRefreshMs: 0,
-                                coverEmits: 0, coverHandlerCalls: 0, liveCards: 0 })
+                                coverEmits: 0, coverHandlerCalls: 0, liveCards: 0,
+                                cardDataChanges: 0, openReadyEvals: 0, destSets: 0 })
 
     function sandboxImagesApi() {
         var api = root.sandboxImagesHost
@@ -960,26 +961,7 @@ Item {
     }
 
     function sameWorkItem(a, b) {
-        if (a === b) return true
-        if (!a || !b) return false
-        return String(a.id || "") === String(b.id || "")
-            && String(a.cid || "") === String(b.cid || "")
-            && String(a.title || "") === String(b.title || "")
-            && String(a.author || "") === String(b.author || "")
-            && String(a.origTitle || "") === String(b.origTitle || "")
-            && String(a.origAuthor || "") === String(b.origAuthor || "")
-            && String(a.filename || "") === String(b.filename || "")
-            && String(a.kind || "") === String(b.kind || "")
-            && Number(a.size || 0) === Number(b.size || 0)
-            && Number(a.addedAt || 0) === Number(b.addedAt || 0)
-            && String(a.chain || "") === String(b.chain || "")
-            && String(a.name || "") === String(b.name || "")
-            && !!a.mine === !!b.mine
-            && !!a.kept === !!b.kept
-            && !!a.edited === !!b.edited
-            && String(a.source || "") === String(b.source || "")
-            && String(a.holdPath || "") === String(b.holdPath || "")
-            && String(a.cover || "") === String(b.cover || "")
+        return Catalog.sameCard(a, b)
     }
 
     function sameWorkList(a, b) {
@@ -2070,6 +2052,7 @@ Item {
         }
 
         onWorksChanged: root.refresh()
+        onDestByIdChanged: root.benchStats.destSets++
         onCoverFileRevChanged: root.refresh()
 
         onCoverSourceFetched: function (cid) { root.forgetShelfCoverMiss(cid) }

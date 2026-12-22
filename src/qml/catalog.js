@@ -1247,7 +1247,21 @@ function stampAddedAt(value) {
     return n
 }
 
-function takeWork(map, order, work, keepSource) {
+// `item` (just cleaned) equals `work` field for field, with no other fields.
+function sameCleanWork(item, work) {
+    var k
+    var n = 0
+    for (k in item) {
+        n++
+        if (item[k] !== work[k]) return false
+    }
+    for (k in work) {
+        if (Object.prototype.hasOwnProperty.call(work, k)) n--
+    }
+    return n === 0
+}
+
+function takeWork(map, order, work, keepSource, shared) {
     if (!work || typeof work !== "object") return
     var title = cleanText(work.title, TITLE_MAX)
     var filename = cleanText(work.filename, 180)
@@ -1264,22 +1278,36 @@ function takeWork(map, order, work, keepSource) {
         id = safeId(id.substring(0, 34) + "-" + cidTag(cid))
     if (!existing && map[id]) existing = map[id]
     if (existing) {
+        // Before the first change to an object reused from an input list,
+        // swap in a copy of it.
+        var mine = function () {
+            if (shared && shared.has(existing)) {
+                var copy = {}
+                var key
+                for (key in existing) copy[key] = existing[key]
+                shared.delete(existing)
+                map[existing.id] = copy
+                map["cid:" + existing.cid] = copy
+                existing = copy
+            }
+            return existing
+        }
         if (addedAt > 0 && (!existing.addedAt || addedAt < existing.addedAt))
-            existing.addedAt = addedAt
+            mine().addedAt = addedAt
         if (keepSource) {
             var exSource = safeSource(work.source)
-            if (exSource && !existing.source) existing.source = exSource
+            if (exSource && !existing.source) mine().source = exSource
             var exHold = safeSource(work.holdPath)
-            if (exHold && !existing.holdPath) existing.holdPath = exHold
-            if (work.mine || exSource || exHold) {
-                existing.mine = true
+            if (exHold && !existing.holdPath) mine().holdPath = exHold
+            if ((work.mine || exSource || exHold) && (!existing.mine || existing.kept)) {
+                mine().mine = true
                 delete existing.kept
             }
         }
         var inCover = cleanText(work.cover, 200)
-        if (inCover && !existing.cover) existing.cover = inCover
+        if (inCover && !existing.cover) mine().cover = inCover
         var inPng = cleanInlineCover(work.coverPng)
-        if (inPng && !existing.coverPng) existing.coverPng = inPng
+        if (inPng && !existing.coverPng) mine().coverPng = inPng
         return
     }
     if (order.length >= WORKS_MAX) return
@@ -1309,6 +1337,10 @@ function takeWork(map, order, work, keepSource) {
     if (cover) item.cover = cover
     var png = cleanInlineCover(work.coverPng)
     if (png) item.coverPng = png
+    if (shared && sameCleanWork(item, work)) {
+        item = work
+        shared.add(item)
+    }
     map[id] = item
     map["cid:" + cid] = item
     order.push(id)
@@ -1325,14 +1357,17 @@ function merge(works, extra, keepSource) {
     var i
     var hasExtra = extra !== null && extra !== undefined
     var keepFirst = (keepSource === undefined || hasExtra) ? true : !!keepSource
+    // A book that cleaning leaves as it was keeps its object (cards then see
+    // no change); it is copied before merge changes anything in it.
+    var shared = new Set()
     if (works) {
-        for (i = 0; i < works.length; i++) takeWork(map, order, works[i], keepFirst)
+        for (i = 0; i < works.length; i++) takeWork(map, order, works[i], keepFirst, shared)
     }
     if (hasExtra) {
         if (extra.length !== undefined) {
-            for (i = 0; i < extra.length; i++) takeWork(map, order, extra[i], !!keepSource)
+            for (i = 0; i < extra.length; i++) takeWork(map, order, extra[i], !!keepSource, shared)
         } else {
-            takeWork(map, order, extra, keepSource === undefined ? true : !!keepSource)
+            takeWork(map, order, extra, keepSource === undefined ? true : !!keepSource, shared)
         }
     }
     var next = []
@@ -1541,10 +1576,38 @@ function freezeCidOrder(have, want) {
     return out
 }
 
+// Two cards show the same thing (every field a card or its book view reads).
+function sameCard(a, b) {
+    if (a === b) return true
+    if (!a || !b) return false
+    return String(a.id || "") === String(b.id || "")
+        && String(a.cid || "") === String(b.cid || "")
+        && String(a.title || "") === String(b.title || "")
+        && String(a.author || "") === String(b.author || "")
+        && String(a.origTitle || "") === String(b.origTitle || "")
+        && String(a.origAuthor || "") === String(b.origAuthor || "")
+        && String(a.filename || "") === String(b.filename || "")
+        && String(a.kind || "") === String(b.kind || "")
+        && Number(a.size || 0) === Number(b.size || 0)
+        && Number(a.addedAt || 0) === Number(b.addedAt || 0)
+        && String(a.chain || "") === String(b.chain || "")
+        && String(a.name || "") === String(b.name || "")
+        && !!a.mine === !!b.mine
+        && !!a.kept === !!b.kept
+        && !!a.edited === !!b.edited
+        && String(a.source || "") === String(b.source || "")
+        && String(a.holdPath || "") === String(b.holdPath || "")
+        && String(a.cover || "") === String(b.cover || "")
+        && String(a.coverPng || "") === String(b.coverPng || "")
+}
+
+// `next` in the frozen slot order of `prev`. A book that did not change
+// keeps its old object, so its card's bindings see no change at all.
 function freezeWorkList(prev, next) {
     var have = []
     var want = []
     var byCid = {}
+    var prevByCid = {}
     var i
     for (i = 0; i < (next || []).length; i++) {
         var w = next[i]
@@ -1556,12 +1619,17 @@ function freezeWorkList(prev, next) {
     for (i = 0; i < (prev || []).length; i++) {
         var p = prev[i]
         var pcid = p && p.cid ? String(p.cid) : ""
-        if (pcid) have.push(pcid)
+        if (!pcid) continue
+        have.push(pcid)
+        if (!prevByCid[pcid]) prevByCid[pcid] = p
     }
     var order = freezeCidOrder(have, want)
     var out = []
     for (i = 0; i < order.length; i++) {
-        if (byCid[order[i]]) out.push(byCid[order[i]])
+        var fresh = byCid[order[i]]
+        if (!fresh) continue
+        var old = prevByCid[order[i]]
+        out.push(old && sameCard(old, fresh) ? old : fresh)
     }
     return out
 }

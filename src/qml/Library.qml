@@ -112,6 +112,14 @@ Item {
     signal drawnCoverSaved(string cid)
     // A book's file was fetched only to draw its cover: cards re-arm.
     signal coverSourceFetched(string cid)
+    // This book's download progress changed (cidPct, or fetchProgress while
+    // it is the book being opened). Only its card listens (Bookcase).
+    signal cidProgressTouched(string cid)
+    onFetchProgressChanged: {
+        var open = openingWork
+        var openCid = open && open.cid ? Catalog.cleanText(open.cid, 200) : ""
+        if (openCid) cidProgressTouched(openCid)
+    }
 
     onViewVisibleChanged: {
         if (viewVisible && bridge) pollIncoming()
@@ -1780,6 +1788,7 @@ Item {
         next[cid] = { got: got, want: want, pct: pct }
         cidProgress = next
         cidProgressRev++
+        cidProgressTouched(cid)
     }
 
     function clearCidProgress(cid) {
@@ -1794,6 +1803,7 @@ Item {
         }
         cidProgress = next
         cidProgressRev++
+        cidProgressTouched(cid)
     }
 
     function noteJobProgress() {
@@ -2039,6 +2049,8 @@ Item {
         return !!(work && work.cid && shelfOwned[work.cid])
     }
 
+    // Marks your own books. A book that changes is copied first: the same
+    // object may still be in the shelf on screen (merge reuses objects).
     function stampLocals(list) {
         var locals = readLocals()
         var i
@@ -2048,8 +2060,14 @@ Item {
             var cid = Catalog.cleanText(w.cid, 200)
             if (!cid) continue
             if (shelfOwned[cid] || w.mine || Catalog.safeSource(locals[cid])) {
-                w.mine = true
-                if (w.kept) delete w.kept
+                if (!w.mine || w.kept) {
+                    var copy = {}
+                    var k
+                    for (k in w) copy[k] = w[k]
+                    copy.mine = true
+                    delete copy.kept
+                    list[i] = copy
+                }
                 if (!shelfOwned[cid]) ownCid(cid)
             }
         }
@@ -3928,15 +3946,19 @@ Item {
         path = Catalog.pathOf(path)
         if (!key || !path || path.charAt(0) !== "/" || Catalog.isGlobalTmp(path)
                 || isForbiddenWritePath(path)) return
-        var next = {}
-        var k
-        for (k in destById) next[k] = destById[k]
-        next[key] = path
         var cid = Catalog.cleanText(work && work.cid, 200)
-        if (cid && cid !== key)
-            next[cid] = path
-        destById = next
-        persistDests()
+        // Every card's open-ready binding reads destById: reassign it only
+        // when a path really changes.
+        if (destById[key] !== path || (cid && cid !== key && destById[cid] !== path)) {
+            var next = {}
+            var k
+            for (k in destById) next[k] = destById[k]
+            next[key] = path
+            if (cid && cid !== key)
+                next[cid] = path
+            destById = next
+            persistDests()
+        }
         if (Catalog.isTransientDest(path))
             stabilizeDest(work, path)
         recheckCoverFile(cid)
@@ -3950,15 +3972,17 @@ Item {
             return
         files.copyFile(path, stable, function (ok) {
             if (!ok) return
-            var next = {}
-            var k
-            for (k in destById) next[k] = destById[k]
             var key = destKey(work)
             var cid = Catalog.cleanText(work && work.cid, 200)
-            if (key) next[key] = stable
-            if (cid) next[cid] = stable
-            destById = next
-            persistDests()
+            if ((key && destById[key] !== stable) || (cid && destById[cid] !== stable)) {
+                var next = {}
+                var k
+                for (k in destById) next[k] = destById[k]
+                if (key) next[key] = stable
+                if (cid) next[cid] = stable
+                destById = next
+                persistDests()
+            }
             if (files && typeof files.rememberSource === "function" && cid)
                 files.rememberSource(cid, stable, function () {})
         })
@@ -4032,19 +4056,25 @@ Item {
 
     function applyDestMap(map) {
         if (!map || typeof map !== "object") return
-        var next = {}
-        var j
-        for (j in destById) next[j] = destById[j]
+        var next = null
         var k
         for (k in map) {
+            if (destById[k]) continue
             var p = Catalog.pathOf(map[k])
             if (!p || p.charAt(0) !== "/" || Catalog.isGlobalTmp(p)
                     || isForbiddenWritePath(p))
                 continue
+            if (!next) {
+                next = {}
+                var j
+                for (j in destById) next[j] = destById[j]
+            }
             if (!next[k])
                 next[k] = p
         }
-        destById = next
+        // Nothing new: leave destById (and every binding on it) alone.
+        if (next)
+            destById = next
     }
 
     function restoreDests() {

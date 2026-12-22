@@ -23,6 +23,10 @@ Rectangle {
     // EPUB page numbers across the whole book: screens per chapter at the
     // current layout, counted in the background (Main). -1 = not counted yet.
     property var chapterPageCounts: []
+    // Counting could not finish (an older core): number pages per chapter.
+    property bool pageCountFailed: false
+    readonly property bool countingBookPages: panel.showingEpub && panel.textChapters.length > 1
+                                              && panel.bookPageTotal === 0 && !panel.pageCountFailed
     // Changes whenever pages would split differently; Main counts again.
     readonly property string textLayoutKey: textReader.layoutWidth + "x" + textReader.pageHeight
                                             + "@" + panel.textFontSize
@@ -50,6 +54,7 @@ Rectangle {
         return textReader.screenIndex + 1
     }
     function textJumpText() {
+        if (panel.countingBookPages) return ""
         var n = panel.textPageNumber()
         return n > 0 ? String(n) : ""
     }
@@ -58,6 +63,10 @@ Rectangle {
     }
 
     onBookPageTotalChanged: {
+        if (panel.inTextReader && !jump.editing)
+            jump.text = panel.textJumpText()
+    }
+    onCountingBookPagesChanged: {
         if (panel.inTextReader && !jump.editing)
             jump.text = panel.textJumpText()
     }
@@ -554,6 +563,10 @@ Rectangle {
                 }
                 before += count
             }
+            return
+        }
+        if (panel.inTextReader && panel.countingBookPages) {
+            jump.text = ""
             return
         }
         if (panel.inTextReader) {
@@ -1632,9 +1645,8 @@ Rectangle {
                 if (panel.inTextReader) {
                     if (panel.showingEpub && panel.bookPageTotal > 0)
                         return "Page " + panel.textPageNumber() + " of " + panel.bookPageTotal
-                    if (panel.showingEpub && panel.textChapters.length > 1)
-                        return "Chapter " + (panel.textChapter + 1) + " · page " + (textReader.screenIndex + 1) + " of " + textReader.screenCount
-                            + (panel.chapterPageCounts.length ? " · counting pages…" : "")
+                    if (panel.countingBookPages)
+                        return "Counting pages…"
                     return "Page " + (textReader.screenIndex + 1) + " of " + textReader.screenCount
                 }
                 return "Page " + (panel.page + 1) + " of " + panel.pages.length

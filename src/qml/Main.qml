@@ -2769,6 +2769,7 @@ Item {
         textChapter: root.readingChapter
         chapterLoading: root.epubChapterLoading
         chapterPageCounts: root.epubPageCounts
+        pageCountFailed: root.epubCountFailed
         onTextLayoutKeyChanged: if (root.readingEpub && root.readingEpubInfo) epubRecountSoon.restart()
         onChapterScreenRequested: function (chapterIndex, screenIndex, layoutWidth) {
             if (root.reading && root.readingEpub)

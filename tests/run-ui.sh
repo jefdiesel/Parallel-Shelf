@@ -86,14 +86,21 @@ cp "$work/farewell-to-westphalia-foss-edition.pdf" \
    "$work/Users/unexpectedr/Downloads/farewell-to-westphalia-foss-edition.pdf"
 
 # Real public-domain EPUB fixture: Pride and Prejudice (Project Gutenberg #1342, noimages).
+# A copy is kept in tests/fixtures: Gutenberg often refuses or answers
+# differently to requests from CI machines, which made this step fail at
+# random. The download is only a fallback.
 epub_url="https://www.gutenberg.org/ebooks/1342.epub.noimages"
 epub_sha256="cb0d439ee71c4a14f18249759ad5bf1f753b201a298ccb0b10b53536bf5818b6"
+epub_fixture="$here/fixtures/pride-and-prejudice-pg1342-noimages.epub"
 epub_book="$book_cache/pride-and-prejudice-pg1342-noimages.epub"
-if [ ! -f "$epub_book" ] || [ "$(sha256_of "$epub_book")" != "$epub_sha256" ]; then
+if [ -f "$epub_fixture" ] && [ "$(sha256_of "$epub_fixture")" = "$epub_sha256" ]; then
+  epub_book="$epub_fixture"
+elif [ ! -f "$epub_book" ] || [ "$(sha256_of "$epub_book")" != "$epub_sha256" ]; then
   mkdir -p "$book_cache"
   curl -fsSL --retry 3 -o "$epub_book.part" "$epub_url"
   if [ "$(sha256_of "$epub_book.part")" != "$epub_sha256" ]; then
-    echo "run-ui: $epub_url does not match the pinned checksum" >&2
+    echo "run-ui: $epub_url does not match the pinned checksum" \
+         "(got $(wc -c < "$epub_book.part") bytes: $(head -c 60 "$epub_book.part" | tr -c '[:print:]' '.'))" >&2
     rm -f "$epub_book.part"
     exit 1
   fi

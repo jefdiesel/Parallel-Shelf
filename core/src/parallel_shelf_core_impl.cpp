@@ -33,6 +33,7 @@ std::string reply(bool ok, const QJsonValue &value, const QString &error)
 
 void ParallelShelfCoreImpl::onContextReady()
 {
+    parallelShelfWakePdftoppm();
 }
 
 std::string ParallelShelfCoreImpl::snapshot()

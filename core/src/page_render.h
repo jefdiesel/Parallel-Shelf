@@ -466,6 +466,23 @@ inline void parallelShelfUseToolFolder(QProcess *proc, const QString &bin)
     proc->setProcessEnvironment(env);
 }
 
+// Starts pdftoppm once without waiting for it. macOS checks a newly installed
+// program and its libraries when it first runs: about 10 seconds, which the
+// core spent stuck on the first page opened after an install.
+inline bool parallelShelfWakePdftoppm()
+{
+    const QString bin = parallelShelfPreparePdftoppm(parallelShelfPdftoppmBin());
+    if (bin.isEmpty())
+        return false;
+    QProcess proc;
+    parallelShelfUseToolFolder(&proc, bin);
+    proc.setProgram(bin);
+    proc.setArguments({ QStringLiteral("-v") });
+    proc.setStandardOutputFile(QProcess::nullDevice());
+    proc.setStandardErrorFile(QProcess::nullDevice());
+    return proc.startDetached();
+}
+
 // Runs a tool to the end; true when it said it went well.
 inline bool parallelShelfRunTool(const QString &bin, const QStringList &args)
 {

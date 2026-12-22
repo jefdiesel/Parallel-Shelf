@@ -4,12 +4,14 @@
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
 #include <QRgb>
 #include <QString>
 #include <QTemporaryDir>
+#include <QThread>
 #include <cstdio>
 
 static QByteArray makeMinimalValidPdf()
@@ -70,6 +72,34 @@ static bool packedPngIsTheSame(const QString &dir, int width, int height)
     return QFile::resize(ppm, QFileInfo(ppm).size() - 1) && !parallelShelfPpmToPng(ppm, png);
 }
 
+// The core starts the tool early and does not wait for it: a slow one here
+// takes 2 seconds.
+static bool wakesWithoutWaiting(const QString &dir)
+{
+    const QString tool = dir + QStringLiteral("/slow-tool");
+    const QString mark = dir + QStringLiteral("/woken");
+    QFile out(tool);
+    if (!out.open(QIODevice::WriteOnly)
+            || out.write("#!/bin/sh\nsleep 2\necho \"$1\" > \"" + QFile::encodeName(mark) + "\"\n") < 0)
+        return false;
+    out.close();
+    out.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    const QByteArray before = qgetenv("PARALLEL_SHELF_PDFTOPPM");
+    qputenv("PARALLEL_SHELF_PDFTOPPM", QFile::encodeName(tool));
+    QElapsedTimer timer;
+    timer.start();
+    const bool started = parallelShelfWakePdftoppm();
+    const qint64 took = timer.elapsed();
+    if (before.isNull())
+        qunsetenv("PARALLEL_SHELF_PDFTOPPM");
+    else
+        qputenv("PARALLEL_SHELF_PDFTOPPM", before);
+    while (!QFileInfo(mark).size() && timer.elapsed() < 15000)
+        QThread::msleep(50);
+    QFile in(mark);
+    return started && took < 1500 && in.open(QIODevice::ReadOnly) && in.readAll() == "-v\n";
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -86,6 +116,11 @@ int main(int argc, char **argv)
         return 1;
     }
     std::printf("PACK_OK the packed picture is the same\n");
+    if (!wakesWithoutWaiting(tmpHome.path())) {
+        std::fprintf(stderr, "WAKE_FAIL the tool was not started, or was waited for\n");
+        return 1;
+    }
+    std::printf("WAKE_OK the tool is started without waiting for it\n");
     qputenv("HOME", tmpHome.path().toLocal8Bit());
     qunsetenv("XDG_CACHE_HOME");
     qunsetenv("XDG_DATA_HOME");

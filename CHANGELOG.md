@@ -1,0 +1,98 @@
+# Changelog
+
+What changed in each version of Parallel Shelf, newest first.
+
+## Next release (not released yet)
+
+- **Safer signing keys.** Each install signs the books it shares, so other people can tell a "stop sharing" message really came from you. Until now the key was made from the clock and a weak random number, which someone could have guessed. New keys now come from your computer's secure random source. On the first start of this version, Parallel Shelf makes a new key and announces your books again, signed with it. The old key is kept only so **Stop sharing** still works for books you shared before. If a new key cannot be made, the app says so and does not make a weak one.
+- **Less memory left behind.** A share or download that was cancelled or failed could leave a whole book in memory. That memory is now freed, and one book held in memory is limited to 300 MB.
+- **Add a book.** The **Add to Shelf** button is now called **Add a book**. It takes PDF, EPUB, TXT and MD files.
+- The version shown by the app and sent to free-book sites now always matches the installed version.
+
+## 0.3.13
+
+- Two buttons on the right: **Add to Shelf** and **Gutenberg Shelf** (online search).
+- Free books from Project Gutenberg now get their cover.
+- Fixed a crash in the cover cache on Qt 6.9.2.
+- A shared download is no longer kept twice, and Cancel deletes a download you did not share.
+- The reader's loading percentage sits above the line.
+
+## 0.3.12
+
+- Covers of other people's books load faster, straight from Logos Storage.
+- The count at the bottom matches the shelves.
+- Books someone stopped sharing stay hidden.
+- A book with no cover still appears after a short wait.
+- Find a free book: search Project Gutenberg and open-access papers.
+
+## 0.3.11
+
+- If one Logos node does not answer, Parallel Shelf asks the others instead of retrying the same one forever.
+- An empty Parallel Shelf shows **Retry** when no node answers.
+
+## 0.3.10
+
+- Shelves fill without blinking: each book appears once its cover is ready, fades in once and stays put.
+- The app stays responsive while covers load.
+- Someone else's copy of a book you already have folds into your card.
+- Your Shelf's limit counts only your own books.
+
+## 0.3.9
+
+- A book appears only once its cover has arrived, so shelves have no gaps.
+
+## 0.3.8
+
+- Covers come from each book's own file again, a few at a time.
+- Loading no longer freezes Basecamp: signature work is remembered between restarts.
+
+## 0.3.7
+
+- Each install has a signing key, kept in Basecamp's data folder, not in the app folder.
+- Shared books are signed. Books you shared earlier are signed and announced again.
+- **Stop sharing** sends a signed message. Other apps then hide the book, unless someone kept a copy: they keep sharing it, and others can still get it.
+- Copies people already downloaded stay with them. Unsigned or forged stop messages are ignored.
+
+## 0.3.6
+
+- Your book files stay after you quit.
+- **Add** refuses a book already on a shelf, or a title already listed.
+- Page pictures are sharper and cached.
+- Reconnecting waits a little longer between tries and offers **Retry**.
+
+## 0.3.5
+
+- **Dashboard** replaces the sync log, with two tabs: your books and others', and a copyable log.
+- Books you took from Parallel Shelf get a green **kept** tag.
+
+## 0.3.4
+
+- A copyable sync log, with smarter retries.
+- Small covers travel with the shelf list when they fit, so covers show sooner.
+
+## 0.3.3
+
+- The loading circle shows only while a book is not ready to open.
+
+## 0.3.2
+
+- Opening a book shows real download progress.
+- Hovering a book shows its title and author.
+- Removing a book keeps its file, so it opens again without a new download.
+
+## 0.3.1
+
+- Shared books carry a small cover, so Parallel Shelf shows covers without downloading whole books.
+
+## 0.3.0
+
+- A fresh public shelf. Books shared with 0.2 versions are not carried over.
+
+## 0.2.7
+
+- Your Shelf is kept in Basecamp's data folder and no longer goes blank on restart.
+
+## 0.2.6
+
+- Fixed Basecamp refusing to load the app ("files were modified or damaged") after Add or Stop sharing.
+- Removed test copies from the public shelf.

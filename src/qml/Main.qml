@@ -786,6 +786,26 @@ Item {
         root.releaseAllSandboxImages()
     }
 
+    // Up/Down arrow keys scroll: the Dashboard when it is open, otherwise
+    // the shelf under the pointer (Your Shelf if neither). The reader takes
+    // its own arrow keys while a book is open.
+    Keys.onPressed: function (event) {
+        if (event.key !== Qt.Key_Up && event.key !== Qt.Key_Down)
+            return
+        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+            return
+        if (reading || editingWork || stoppingWork)
+            return
+        var dir = event.key === Qt.Key_Down ? 1 : -1
+        if (dashboardOpen) {
+            dashboardPanel.scrollByKey(dir)
+        } else {
+            var target = rightCase.pointerInside ? rightCase : leftCase
+            target.scrollByKey(dir)
+        }
+        event.accepted = true
+    }
+
     Keys.onEscapePressed: {
         if (editingWork) {
             closeEdit()
@@ -1931,6 +1951,10 @@ Item {
             upload.note = why
         }
 
+        onIdentityFailed: function (why) {
+            upload.note = why
+        }
+
         onChainFetchReady: function (stagedPath, size, chainCid, lnsName, sourceLabel) {
             upload.applyChainFile(stagedPath, size, chainCid, lnsName, sourceLabel)
         }
@@ -2370,7 +2394,7 @@ Item {
             y: root.narrow ? heading.y + heading.height + 8 : 16
             pal: root.roomPal
             primary: true
-            text: "Add to Shelf (Local PDF or LNS name)"
+            text: "Add a book"
             onClicked: root.openAdd()
         }
 
@@ -2755,6 +2779,7 @@ Item {
         }
 
         DashboardPanel {
+            id: dashboardPanel
             anchors.fill: parent
             pal: root.pal
             yours: root.dashYours

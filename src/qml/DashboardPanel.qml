@@ -54,6 +54,17 @@ Item {
     signal stopRequested(var work)
     signal copyLogRequested()
 
+    // Up/Down arrow keys scroll whichever tab is showing.
+    function scrollByKey(dir) {
+        var f = tab === "dashboard" ? listsFlick : syncLogList
+        if (!f) return false
+        var maxY = Math.max(0, f.contentHeight - f.height)
+        if (maxY <= 0) return false
+        var top = f.originY !== undefined ? f.originY : 0
+        f.contentY = Math.max(top, Math.min(top + maxY, f.contentY + dir * 48))
+        return true
+    }
+
     function setTab(name) {
         panel.tab = name === "logs" ? "logs" : "dashboard"
     }
@@ -188,6 +199,7 @@ Item {
         anchors.bottomMargin: 18
 
         Flickable {
+            id: listsFlick
             anchors.fill: parent
             clip: true
             contentWidth: width
@@ -225,7 +237,7 @@ Item {
                         color: panel.pal.mute
                         font.pixelSize: 13
                         font.family: panel.uiFont
-                        text: "Nothing of yours yet. Use Add to Shelf to share a book."
+                        text: "Nothing of yours yet. Use Add a book to share one."
                     }
                 }
 

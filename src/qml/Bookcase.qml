@@ -17,6 +17,18 @@ Item {
     property bool retrying: false
     property string retryNote: ""
     property int retryWaitMs: 20000
+    // Up/Down arrow keys: one step is a third of a shelf row.
+    readonly property bool pointerInside: caseHover.hovered
+    function scrollByKey(dir) {
+        var maxY = Math.max(0, grid.contentHeight - grid.height)
+        if (maxY <= 0) return false
+        var step = Math.max(40, Math.round(grid.cellHeight / 3))
+        grid.contentY = Math.max(0, Math.min(maxY, grid.contentY + dir * step))
+        return true
+    }
+
+    HoverHandler { id: caseHover }
+
     function startRetry() {
         if (bay.retrying) return
         bay.retrying = true

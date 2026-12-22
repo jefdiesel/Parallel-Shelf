@@ -398,8 +398,24 @@ Item {
         }
         files.caller("parallel_shelf_core", "holdRead",
                      [path, offset, size, String(key || "")], function (r) {
-            done(r && r.ok && r.value !== undefined && r.value !== null ? String(r.value) : "")
+            var ok = r && r.ok && r.value !== undefined && r.value !== null
+            if (!ok && key)
+                files.discardPending(key)
+            done(ok ? String(r.value) : "")
         }, 60000)
+    }
+
+    // Frees what the core holds in RAM under `key` (a Share's pending
+    // buffer, or memory:<key>). Call it on every cancel and error.
+    function discardPending(key, done) {
+        key = String(key || "")
+        if (!key || typeof files.caller !== "function") {
+            if (typeof done === "function") done(0)
+            return
+        }
+        files.caller("parallel_shelf_core", "discardPending", [key], function (r) {
+            if (typeof done === "function") done(Number(r && r.ok ? r.value : 0) || 0)
+        }, 15000)
     }
 
     function keepHold(key, cid, done) {

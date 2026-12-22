@@ -29,6 +29,29 @@ test("core is its own type:core package at the same version as the view", () => 
   assert.equal(view.version, "0.3.13")
 })
 
+test("every version string agrees: both metadata.json, flake.nix, the core constant and User-Agent", () => {
+  const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8")
+  const header = read("../core/src/version.h")
+  const constant = (header.match(/#define PARALLEL_SHELF_VERSION "([^"]+)"/) || [])[1]
+  assert.ok(constant, "core/src/version.h defines PARALLEL_SHELF_VERSION")
+  assert.equal(view.version, constant, "metadata.json")
+  assert.equal(core.version, constant, "core/metadata.json")
+  const flake = read("../flake.nix")
+  const flakeVersions = [...flake.matchAll(/(?:want |!= "|version=)(\d+\.\d+\.\d+)/g)].map((m) => m[1])
+  assert.ok(flakeVersions.length >= 3, "flake.nix names the version")
+  for (const v of flakeVersions) assert.equal(v, constant, "flake.nix")
+  assert.match(header, /PARALLEL_SHELF_USER_AGENT[\s\S]*PARALLEL_SHELF_VERSION/)
+  // No core source writes a version or User-Agent by hand.
+  for (const f of ["../core/src/parallel_shelf_core_impl.cpp", "../core/src/free_books.h"]) {
+    const src = read(f)
+    assert.doesNotMatch(src, /ParallelShelf\/\d/, f + " hard-codes a User-Agent")
+    assert.doesNotMatch(src, /"version"\), QStringLiteral\("\d/, f + " hard-codes a version")
+  }
+  assert.match(read("../core/src/parallel_shelf_core_impl.cpp"), /QStringLiteral\(PARALLEL_SHELF_VERSION\)/)
+  assert.match(read("../core/src/free_books.h"), /kParallelShelfFreeBooksUserAgent\[\] = PARALLEL_SHELF_USER_AGENT/)
+  assert.ok(core.nix.cmake.extra_sources.includes("src/version.h"))
+})
+
 test("the view still calls logos.callModuleAsync on parallel_shelf_core", () => {
   assert.match(qml, /files\.caller\("parallel_shelf_core", "readPiece"/)
   assert.match(qml, /files\.caller\("parallel_shelf_core", "fileSize"/)
@@ -42,6 +65,8 @@ test("the view still calls logos.callModuleAsync on parallel_shelf_core", () => 
   assert.match(coreCpp, /readHold\(const std::string& cid\)/)
   assert.match(coreCpp, /holdRead\(const std::string& path/)
   assert.match(coreCpp, /keepHold\(const std::string& key/)
+  assert.match(coreCpp, /discardPending\(const std::string& key\)/)
+  assert.match(coreCpp, /newSeed\(\)/)
   assert.match(coreCpp, /stageShare\(const std::string& path\)/)
   assert.match(coreCpp, /rememberSource\(const std::string& cid/)
   assert.match(coreCpp, /readSource\(const std::string& cid\)/)

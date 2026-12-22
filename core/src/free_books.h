@@ -2,6 +2,7 @@
 
 #include "file_read.h"
 #include "path_guard.h"
+#include "version.h"
 
 #include <QAbstractSocket>
 #include <QBuffer>
@@ -58,8 +59,7 @@
 // host/IP validation on every hop, transfer timeouts, size caps, and a fixed
 // User-Agent carrying no user data.
 
-inline constexpr char kParallelShelfFreeBooksUserAgent[] =
-    "ParallelShelf/0.3.9 (+https://github.com/uNexpectedR/Parallel-Shelf)";
+inline constexpr char kParallelShelfFreeBooksUserAgent[] = PARALLEL_SHELF_USER_AGENT;
 inline constexpr char kParallelShelfFreeBooksCatalogUrl[] =
     "https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz";
 inline constexpr char kParallelShelfFreeBooksCatalogFile[] =
@@ -1560,7 +1560,7 @@ protected:
 
             QNetworkRequest req(current);
             req.setHeader(QNetworkRequest::UserAgentHeader,
-                          QByteArrayLiteral("ParallelShelf/0.3.9 (+https://github.com/uNexpectedR/Parallel-Shelf)"));
+                          QByteArray(kParallelShelfFreeBooksUserAgent));
             if (!acceptHeader.isEmpty())
                 req.setRawHeader("Accept", acceptHeader);
             req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,

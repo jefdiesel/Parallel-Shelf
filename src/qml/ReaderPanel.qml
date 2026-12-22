@@ -250,6 +250,36 @@ Rectangle {
             scroll.contentY = 0
     }
 
+    // Up/Down arrow keys: scroll the page; at its top or bottom edge (or when
+    // the whole page fits) turn the page, as the mouse wheel does.
+    readonly property int arrowStep: 60
+    function arrowScroll(dir) {
+        if (!panel.visible || !panel.hasActiveContent)
+            return
+        var f = null
+        if (!panel.inTextReader) {
+            if (paperPan.visible && paperPan.contentHeight > paperPan.height + 1)
+                f = paperPan
+            else if (scroll.visible)
+                f = scroll
+        }
+        if (!f || panel.pageFitsInView(f)) {
+            if (dir > 0) panel.nextPage("")
+            else panel.prevPage("")
+            return
+        }
+        var maxY = Math.max(0, f.contentHeight - f.height)
+        if (dir > 0 && f.contentY >= maxY - 1) {
+            panel.nextPage("top")
+            return
+        }
+        if (dir < 0 && f.contentY <= 1) {
+            panel.prevPage("bottom")
+            return
+        }
+        f.contentY = Math.max(0, Math.min(maxY, f.contentY + dir * panel.arrowStep))
+    }
+
     function handlePageWheel(wheel, flick) {
         if (!panel.visible || !panel.hasActiveContent) {
             wheel.accepted = true
@@ -432,7 +462,10 @@ Rectangle {
         }
         if (mods & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
             return
-        if (event.key === Qt.Key_Right || event.key === Qt.Key_PageDown) {
+        if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
+            panel.arrowScroll(event.key === Qt.Key_Down ? 1 : -1)
+            event.accepted = true
+        } else if (event.key === Qt.Key_Right || event.key === Qt.Key_PageDown) {
             panel.nextPage("")
             event.accepted = true
         } else if (event.key === Qt.Key_Left || event.key === Qt.Key_PageUp) {

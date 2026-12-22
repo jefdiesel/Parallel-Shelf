@@ -8,6 +8,8 @@
 #include "page_render.h"
 #include "path_guard.h"
 #include "pdf_text.h"
+#include "seed.h"
+#include "version.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -35,7 +37,7 @@ void ParallelShelfCoreImpl::onContextReady()
 std::string ParallelShelfCoreImpl::snapshot()
 {
     QJsonObject v;
-    v.insert(QStringLiteral("version"), QStringLiteral("0.2.0"));
+    v.insert(QStringLiteral("version"), QStringLiteral(PARALLEL_SHELF_VERSION));
     return reply(true, v, QString());
 }
 
@@ -91,8 +93,10 @@ std::string ParallelShelfCoreImpl::writePiece(const std::string& path, int64_t o
     if (!parallelShelfAllowWrite(qpath))
         return reply(false, QJsonValue(), QStringLiteral("Could not write the file."));
     const QString qpiece = QString::fromStdString(piece);
-    if (!parallelShelfWritePiece(qpath, offset, qpiece))
-        return reply(false, QJsonValue(), QStringLiteral("Could not write the file."));
+    QString why;
+    if (!parallelShelfWritePiece(qpath, offset, qpiece, &why))
+        return reply(false, QJsonValue(),
+                     why.isEmpty() ? QStringLiteral("Could not write the file.") : why);
     return reply(true, QJsonValue(static_cast<double>(offset + static_cast<qint64>(piece.size()))), QString());
 }
 
@@ -166,11 +170,24 @@ std::string ParallelShelfCoreImpl::holdRead(const std::string& path, int64_t off
     const QString qpath = QString::fromStdString(path);
     if (!parallelShelfAllowRead(qpath))
         return reply(false, QJsonValue(QString()), QStringLiteral("Could not read the file."));
+    QString why;
     const QString piece = parallelShelfHoldRead(qpath, offset, size,
-                                               QString::fromStdString(key));
+                                               QString::fromStdString(key), &why);
     if (piece.isEmpty() && size > 0)
-        return reply(false, QJsonValue(QString()), QStringLiteral("Could not read the file."));
+        return reply(false, QJsonValue(QString()),
+                     why.isEmpty() ? QStringLiteral("Could not read the file.") : why);
     return reply(true, QJsonValue(piece), QString());
+}
+
+std::string ParallelShelfCoreImpl::discardPending(const std::string& key)
+{
+    const qint64 freed = parallelShelfDiscardPending(QString::fromStdString(key));
+    return reply(true, QJsonValue(static_cast<double>(freed)), QString());
+}
+
+std::string ParallelShelfCoreImpl::newSeed()
+{
+    return reply(true, QJsonValue(parallelShelfNewSeed()), QString());
 }
 
 std::string ParallelShelfCoreImpl::keepHold(const std::string& key, const std::string& cid)

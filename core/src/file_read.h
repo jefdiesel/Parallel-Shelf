@@ -50,6 +50,74 @@ inline QHash<QString, QByteArray> &parallelShelfPending()
     return pending;
 }
 
+// RAM held for one memory: path or one pending Share key, and how many of
+// each may be held at once. A write past either limit is refused.
+inline constexpr qint64 kParallelShelfMaxHeldBytes = qint64(300) * 1024 * 1024;
+inline constexpr int kParallelShelfMaxHeldKeys = 8;
+
+inline QString parallelShelfHeldTooBig()
+{
+    return QStringLiteral("This file is larger than Parallel Shelf can hold in memory (300 MB).");
+}
+
+inline QString parallelShelfHeldTooMany()
+{
+    return QStringLiteral("Too many files are held in memory at once. Wait for one to finish.");
+}
+
+// Caller holds parallelShelfHoldLock(). Copies `bytes` into map[key] at
+// `offset`, refusing anything past the per-buffer or key limits.
+inline bool parallelShelfPutHeldLocked(QHash<QString, QByteArray> &map, const QString &key,
+                                       qint64 offset, const QByteArray &bytes, QString *error)
+{
+    const qint64 end = offset + static_cast<qint64>(bytes.size());
+    if (offset < 0 || end > kParallelShelfMaxHeldBytes) {
+        if (error) *error = parallelShelfHeldTooBig();
+        return false;
+    }
+    if (!map.contains(key) && map.size() >= kParallelShelfMaxHeldKeys) {
+        if (error) *error = parallelShelfHeldTooMany();
+        return false;
+    }
+    QByteArray &held = map[key];
+    if (offset == 0) {
+        held = bytes;
+        return true;
+    }
+    if (offset == held.size()) {
+        held += bytes;
+        return true;
+    }
+    const qsizetype need = static_cast<qsizetype>(end);
+    if (held.size() < need)
+        held.resize(need);
+    if (!bytes.isEmpty())
+        memcpy(held.data() + static_cast<qsizetype>(offset), bytes.constData(), size_t(bytes.size()));
+    return true;
+}
+
+// Frees what a cancelled or failed transfer left in RAM: the pending Share
+// buffer under `key` and the memory:<key> buffer. Returns bytes freed.
+inline qint64 parallelShelfDiscardPending(const QString &rawKey)
+{
+    QString key = rawKey.trimmed();
+    if (key.startsWith(QLatin1String("memory:")))
+        key = key.mid(7);
+    if (key.isEmpty())
+        return 0;
+    QMutexLocker lock(&parallelShelfHoldLock());
+    qint64 freed = 0;
+    freed += parallelShelfPending().take(key).size();
+    freed += parallelShelfHold().take(QStringLiteral("memory:") + key).size();
+    return freed;
+}
+
+inline int parallelShelfHeldCount()
+{
+    QMutexLocker lock(&parallelShelfHoldLock());
+    return int(parallelShelfPending().size() + parallelShelfHold().size());
+}
+
 // In-process cid → path maps. QML Settings / lastShare get stripped on
 // Mac Basecamp; these hashes live in the core host process and cannot.
 inline QHash<QString, QString> &parallelShelfHoldPaths()
@@ -158,7 +226,8 @@ inline QString parallelShelfMkdir(const QString &raw)
     return dir;
 }
 
-inline bool parallelShelfWritePiece(const QString &raw, qint64 offset, const QString &piece)
+inline bool parallelShelfWritePiece(const QString &raw, qint64 offset, const QString &piece,
+                                    QString *error = nullptr)
 {
     if (offset < 0 || !parallelShelfBoundsOk(offset, static_cast<qint64>(piece.size())))
         return false;
@@ -170,17 +239,10 @@ inline bool parallelShelfWritePiece(const QString &raw, qint64 offset, const QSt
         return false;
     if (parallelShelfIsMemory(path)) {
         QMutexLocker lock(&parallelShelfHoldLock());
-        QByteArray &held = parallelShelfHold()[path];
-        if (offset == 0)
-            held = bytes;
-        else {
-            const qsizetype need = static_cast<qsizetype>(offset + static_cast<qint64>(bytes.size()));
-            if (held.size() < need)
-                held.resize(need);
-            if (!bytes.isEmpty())
-                memcpy(held.data() + static_cast<qsizetype>(offset), bytes.constData(), size_t(bytes.size()));
-        }
-        return true;
+        if (parallelShelfPutHeldLocked(parallelShelfHold(), path, offset, bytes, error))
+            return true;
+        parallelShelfHold().remove(path);
+        return false;
     }
     const QString resolved = parallelShelfResolvePath(raw);
     if (resolved.isEmpty() || !parallelShelfAllowDiskWrite(resolved))
@@ -861,31 +923,23 @@ inline bool parallelShelfCopyFile(const QString &rawSrc, const QString &rawDest)
 // Share: core reads the Choose file for uploadChunk and keeps those
 // bytes in a pending buffer. QML never has to hold them.
 inline QString parallelShelfHoldRead(const QString &raw, qint64 offset, qint64 size,
-                                     const QString &key)
+                                     const QString &key, QString *error = nullptr)
 {
     if (offset < 0 || size <= 0 || !parallelShelfBoundsOk(offset, size))
         return QString();
     if (!parallelShelfAllowRead(raw))
         return QString();
-    const QString piece = parallelShelfReadPiece(raw, offset, size);
     const QString k = key.trimmed();
+    const QString piece = parallelShelfReadPiece(raw, offset, size);
     if (k.isEmpty() || piece.isEmpty())
         return piece;
     const QByteArray bytes = parallelShelfToBytes(piece);
     if (!parallelShelfBoundsOk(offset, static_cast<qint64>(bytes.size())))
         return QString();
     QMutexLocker lock(&parallelShelfHoldLock());
-    QByteArray &held = parallelShelfPending()[k];
-    if (offset == 0 || held.isEmpty())
-        held = bytes;
-    else if (offset == held.size())
-        held += bytes;
-    else {
-        const qsizetype need = static_cast<qsizetype>(offset + static_cast<qint64>(bytes.size()));
-        if (held.size() < need)
-            held.resize(need);
-        if (!bytes.isEmpty())
-            memcpy(held.data() + static_cast<qsizetype>(offset), bytes.constData(), size_t(bytes.size()));
+    if (!parallelShelfPutHeldLocked(parallelShelfPending(), k, offset, bytes, error)) {
+        parallelShelfPending().remove(k);
+        return QString();
     }
     return piece;
 }

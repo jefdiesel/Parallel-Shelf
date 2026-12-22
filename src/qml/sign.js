@@ -1340,15 +1340,6 @@ function takeSignedDirty() {
     return was
 }
 
-function makeSeed(entropy) {
-    var raw = String(entropy === null || entropy === undefined ? "" : entropy)
-    var hashed = nacl.hash(textToU8(raw))
-    var seed = new Uint8Array(32)
-    var i
-    for (i = 0; i < 32; i++) seed[i] = hashed[i]
-    return u8ToB64(seed)
-}
-
 function seedFromHex(hex) {
     var u = hexToU8(hex)
     if (u.length !== 32) return ""

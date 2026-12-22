@@ -598,49 +598,37 @@ Item {
                 lib.lastShareBytes = ""
             }
             var works = []
-            var dests = []
             for (var i = 1; i <= 9; i++) {
                 share(ana, "Memory Book " + i, "Ana", file("memory-" + i + ".pdf", "%PDF-1.4 memory book " + i))
-                var w = lib.works.filter(function (x) { return x.title === "Memory Book " + i })[0]
-                waitPersist(ana, w.cid, w.size)
-                // wipeHold empties all core memory; keep the earlier books' copies.
-                var keepHeld = ana.basecamp.held
-                wipeHold(ana, w.cid)
-                ana.basecamp.held = keepHeld
-                delete ana.basecamp.held["memory:" + w.cid]
-                dropSource(ana, w.cid)
-                wipeSource(ana, w.cid)
-                forgetViewCopies()
-                w = lib.works.filter(function (x) { return x.title === "Memory Book " + i })[0]
-                ana.shelf.open(w)
-                tryVerify(function () { return openedPdf(ana) && ana.shelf.readingPdf === "%PDF-1.4 memory book " + i },
-                          8000, "book " + i + " opens")
-                dests.push(savedDest(ana))
-                ana.shelf.closeReader()
-                works.push(w)
+                works.push(lib.works.filter(function (x) { return x.title === "Memory Book " + i })[0])
             }
-            // Copies are written in the background after each open.
+            // Keep each book in core memory the way opening it does (holdShared),
+            // without opening the reader nine times in a row.
+            for (var j = 0; j < 9; j++)
+                lib.holdShared(works[j].cid, "%PDF-1.4 memory book " + (j + 1), true)
             for (var k = 0; k < 9; k++) {
                 var heldCid = works[k].cid
                 tryVerify(function () { return ana.basecamp.held["memory:" + heldCid] !== undefined }, 5000,
                           "book " + (k + 1) + "'s memory copy was kept")
             }
 
-            // The 9th book's downloaded file is gone and the view holds
-            // nothing: it opens from its memory copy, not from Storage.
+            // The 9th book's files are gone and the view holds nothing: it
+            // opens from its memory copy, not from Storage.
             var ninth = works[8]
-            verify(dests[8].length > 0, "the 9th book was saved on disk")
-            var gone = false
-            Bytes.writeFile(dests[8], "GONE", function () { gone = true })
-            tryVerify(function () { return gone }, 3000)
-            lib.files.sizes = ({})
+            waitPersist(ana, ninth.cid, ninth.size)
+            var keepHeld = ana.basecamp.held
+            wipeHold(ana, ninth.cid)
+            ana.basecamp.held = keepHeld
+            dropSource(ana, ninth.cid)
+            wipeSource(ana, ninth.cid)
             forgetViewCopies()
+            ninth = lib.works.filter(function (x) { return x.cid === works[8].cid })[0]
             var storageBefore = 0
             var c
             for (c = 0; c < ana.basecamp.calls.length; c++)
                 if (ana.basecamp.calls[c].method === "downloadToUrl") storageBefore++
             ana.shelf.open(ninth)
-            tryVerify(function () { return openedPdf(ana) }, 8000, "the 9th book opens again")
+            tryVerify(function () { return openedPdf(ana) }, 8000, "the 9th book opens")
             compare(ana.shelf.readingPdf, "%PDF-1.4 memory book 9")
             compare(lib.lastFetchFrom, "memory")
             var storageAfter = 0

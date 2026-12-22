@@ -3163,7 +3163,8 @@ Item {
                         && img && img.status === Image.Ready && img.paintedWidth > 100
             }, 20000, "reader page 1 renders via SandboxImages URL")
             var page1Url = String(ana.shelf.readingPdfUrl)
-            compare(ana.basecamp.sandboxImages.activeCount(), 2)
+            tryVerify(function () { return ana.basecamp.sandboxImages.activeCount() === 3 }, 20000,
+                      "held: the cover, this page and the one after it")
 
             // Turn to page 2: releases page 1 on page change.
             var relBeforePage2 = ana.basecamp.sandboxImages.releaseCount
@@ -3203,12 +3204,13 @@ Item {
                         && u !== coverUrl
                         && item && item.status === Image.Ready
             }, 20000, "reader page 1 ready before close")
+            tryVerify(function () { return !ana.shelf.pageDrawing && ana.shelf.pageAheadUrl !== "" }, 20000)
             var page1BeforeClose = String(ana.shelf.readingPdfUrl)
             var relBeforeClose = ana.basecamp.sandboxImages.releaseCount
             ana.shelf.closeReader()
             compare(ana.shelf.readingPdfUrl, "")
-            compare(ana.basecamp.sandboxImages.releaseCount, relBeforeClose + 1,
-                    "closing the reader releases the active page sandbox URL")
+            compare(ana.basecamp.sandboxImages.releaseCount, relBeforeClose + 2,
+                    "closing the reader releases this page and the one drawn ahead")
             verify(ana.basecamp.sandboxImages.releasedUrls.indexOf(page1BeforeClose) >= 0)
             compare(cover.status, Image.Ready, "cover remains Ready after closing reader")
 
@@ -3285,9 +3287,9 @@ Item {
             ana.shelf.closeReader()
         }
 
-        // Next pressed many times in a row: every page passed on the way was
-        // drawn, one after the other, before the one stopped on.
-        function test_pages_skipped_by_fast_next_are_not_drawn() {
+        // The next page is drawn ahead, so Next shows it at once. Pressed many
+        // times in a row, the pages passed on the way are not drawn at all.
+        function test_next_page_is_ready_and_skipped_ones_are_not_drawn() {
             var ana = install({ sandboxImagesEnabled: true })
             running(ana)
             share(ana, "Farewell to Westphalia", "Jarrad Hope and Peter Ludlow",
@@ -3301,27 +3303,41 @@ Item {
             }
             ana.shelf.open(work)
             tryVerify(function () { return openedPdf(ana) && shows() }, 20000, "page 1 is there")
+            function aheadReady() { return !ana.shelf.pageDrawing && ana.shelf.pageAheadUrl !== "" }
+            tryVerify(aheadReady, 20000, "page 2 is drawn ahead")
 
             ana.basecamp.holdRenderPage = true
             var before = ana.basecamp.calls.length
-            for (var i = 0; i < 12; i++) {
+            verify(ana.shelf.readerPanel.nextPage(""))
+            tryVerify(shows, 1000, "Next shows page 2 while nothing can be drawn")
+            for (var i = 1; i < 12; i++) {
                 verify(ana.shelf.readerPanel.nextPage(""))
                 wait(20)
             }
             compare(ana.shelf.readerPanel.page, 12)
             ana.basecamp.holdRenderPage = false
             ana.basecamp.flushRenderPage()
-            tryVerify(shows, 20000, "the page stopped on is drawn")
+            tryVerify(function () { return shows() && aheadReady() }, 20000, "the page stopped on is drawn")
             function drawn() {
                 return ana.basecamp.calls.slice(before).filter(function (c) {
                     return c.method === "renderPageDataUrl" && c.args[0] === work.cid
                 }).map(function (c) { return c.args[1] }).join(" ")
             }
-            compare(drawn(), "1 12", "only the page being drawn and the one stopped on")
+            compare(drawn(), "2 12 13", "the page being drawn, the one stopped on and the one after it")
 
-            // The next page after that is drawn as usual.
+            // Next while the page is still being drawn ahead: drawn once.
+            ana.basecamp.holdRenderPage = true
             verify(ana.shelf.readerPanel.nextPage(""))
-            tryVerify(function () { return drawn() === "1 12 13" && shows() }, 20000)
+            verify(ana.shelf.readerPanel.nextPage(""))
+            ana.basecamp.holdRenderPage = false
+            ana.basecamp.flushRenderPage()
+            tryVerify(function () { return shows() && aheadReady() }, 20000)
+            compare(drawn(), "2 12 13 14 15")
+
+            // Nothing is held after the last page, and nothing after closing.
+            ana.shelf.readerPanel.lastPage()
+            tryVerify(function () { return shows() && !ana.shelf.pageDrawing }, 20000)
+            compare(ana.shelf.pageAheadUrl, "", "no page after the last one")
             ana.shelf.closeReader()
         }
 

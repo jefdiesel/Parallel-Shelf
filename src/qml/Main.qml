@@ -233,6 +233,7 @@ Item {
         refreshPinRelease.stop()
         root._refreshPinnedCovers = []
         root.activeReaderSandboxUrl = ""
+        root.pageAheadUrl = ""
         root.sandboxImageInFlight = SandboxImg.createSafeMap()
         if (!root.sandboxImageRegistry) return 0
         return SandboxImg.releaseAllSandboxImages(root.sandboxImageRegistry, function (urlToFree) {
@@ -1337,6 +1338,31 @@ Item {
     // reader is on then comes next, and those skipped are never drawn.
     property bool pageDrawing: false
     property var pageAfter: null
+    // The page after the one shown, drawn ahead and held: Next has it at once.
+    property string pageAheadUrl: ""
+
+    function holdPageAhead(url) {
+        var old = root.pageAheadUrl
+        root.pageAheadUrl = url
+        if (old) root.releaseSandboxImageUrl(old)
+    }
+
+    // then(url, why): url is "" when the page could not be drawn.
+    function drawReaderPage(work, page, then) {
+        root.pageDrawing = true
+        root.requestSandboxPage(work.cid, page, 640, function (res) {
+            root.pageDrawing = false
+            var after = root.pageAfter
+            root.pageAfter = null
+            if (after) Qt.callLater(after)
+            var url = res && res.ok ? String(res.source || "") : ""
+            if (SandboxImg.isSandboxImageUrl(url) && !root.isOpen(root.reading, work)) {
+                root.releaseSandboxImageUrl(url)
+                return
+            }
+            then(SandboxImg.isSandboxImageUrl(url) ? url : "", String((res && res.reason) || ""))
+        })
+    }
 
     function startCorePaint(work, page, gen, item) {
         if (gen !== root.paintGen) return
@@ -1352,31 +1378,26 @@ Item {
                 root.pageAfter = function () { root.startCorePaint(work, page, gen, item) }
                 return
             }
-            root.pageDrawing = true
-            root.requestSandboxPage(work.cid, page, 640, function (res) {
-                root.pageDrawing = false
-                var after = root.pageAfter
-                root.pageAfter = null
-                if (after) Qt.callLater(after)
-                var gotUrl = (res && res.ok && res.source) ? String(res.source) : ""
-                if (gen !== root.paintGen || !root || !root.isOpen(root.reading, work)) {
-                    if (gotUrl)
-                        root.releaseSandboxImageUrl(gotUrl)
+            root.drawReaderPage(work, page, function (url, why) {
+                if (gen !== root.paintGen) {
+                    if (url) root.releaseSandboxImageUrl(url)
                     return
                 }
-                if (gotUrl && SandboxImg.isSandboxImageUrl(gotUrl)) {
+                if (url) {
                     var prev = root.activeReaderSandboxUrl
-                    root.activeReaderSandboxUrl = gotUrl
+                    root.activeReaderSandboxUrl = url
                     root.readingNote = ""
-                    root.readingPdfUrl = gotUrl
-                    if (prev)
-                        root.releaseSandboxImageUrl(prev)
+                    root.readingPdfUrl = url
+                    if (prev) root.releaseSandboxImageUrl(prev)
+                    if (page + 1 < root.readingPages.length)
+                        root.drawReaderPage(work, page + 1, root.holdPageAhead)
+                    else
+                        root.holdPageAhead("")
                     return
                 }
-                var msg = String((res && res.reason) || "")
-                if (Catalog.isTimeoutError(msg) && paintWatch.running)
+                if (Catalog.isTimeoutError(why) && paintWatch.running)
                     return
-                root.pageNotDrawn(msg)
+                root.pageNotDrawn(why)
             })
             return
         }
@@ -1717,6 +1738,7 @@ Item {
             readingFailed = false
             readingPdf = ""
             root.clearReaderPdfUrl()
+            root.holdPageAhead("")
             readingPath = ""
             readingEpub = Catalog.isEpub(work.filename)
             readingPosReady = false
@@ -1818,6 +1840,7 @@ Item {
         readingPages = []
         readingPdf = ""
         root.clearReaderPdfUrl()
+        root.holdPageAhead("")
         readingPath = ""
         readingNote = ""
         readingFailed = false

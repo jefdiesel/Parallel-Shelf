@@ -8,6 +8,7 @@ What changed in each version of Parallel Shelf, newest first.
 - **A book you ask for too early says so.** Opening or downloading a book before Logos Storage is up says it is being fetched, and it goes ahead by itself once Storage is ready. Before, opening waited without a word and a download failed.
 - **Covers are quicker and smaller.** The core draws a cover at the size a card shows it, not as a full page, and saves it itself. Saved covers are read in one go, and your own books use the cover saved here instead of being drawn again at every start.
 - **PDF pages and covers are drawn much faster.** Most of the time went into packing the finished picture as tightly as possible: up to 5 seconds for a page that is drawn in a tenth of a second. It is packed lightly now, so a page takes about 0.1 to 0.2 seconds.
+- **The next PDF page is ready before you turn to it.** It is drawn while you read the one before.
 - **Turning many PDF pages quickly no longer gets stuck.** Every page you passed was drawn before the one you stopped on. Now they are skipped.
 - **Room for many more books.** A shelf holds up to 20,000 books instead of 2,000. Cards far off screen are let go and come back when you scroll to them, a list that brings nothing new is skipped at once, and only what changed is updated.
 - **No more freezes from signature checks.** Every signed book in every announcement used to be checked, about a quarter of a second each. A signature is now checked only when someone takes a book back, which is the only time it matters.

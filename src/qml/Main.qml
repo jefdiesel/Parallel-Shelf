@@ -1333,6 +1333,11 @@ Item {
         }
     }
 
+    // One reader page is drawn at a time. Turned on meanwhile: the page the
+    // reader is on then comes next, and those skipped are never drawn.
+    property bool pageDrawing: false
+    property var pageAfter: null
+
     function startCorePaint(work, page, gen, item) {
         if (gen !== root.paintGen) return
         if (!work || !root.isOpen(root.reading, work)) return
@@ -1343,7 +1348,16 @@ Item {
         if (!disk.paintPdfPath && library && typeof library.cardHold === "function")
             disk.paintPdfPath = library.cardHold(work) || ""
         if (root.hasSandboxImagesApi()) {
+            if (root.pageDrawing) {
+                root.pageAfter = function () { root.startCorePaint(work, page, gen, item) }
+                return
+            }
+            root.pageDrawing = true
             root.requestSandboxPage(work.cid, page, 640, function (res) {
+                root.pageDrawing = false
+                var after = root.pageAfter
+                root.pageAfter = null
+                if (after) Qt.callLater(after)
                 var gotUrl = (res && res.ok && res.source) ? String(res.source) : ""
                 if (gen !== root.paintGen || !root || !root.isOpen(root.reading, work)) {
                     if (gotUrl)

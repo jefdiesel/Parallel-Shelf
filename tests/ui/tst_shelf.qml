@@ -3285,6 +3285,46 @@ Item {
             ana.shelf.closeReader()
         }
 
+        // Next pressed many times in a row: every page passed on the way was
+        // drawn, one after the other, before the one stopped on.
+        function test_pages_skipped_by_fast_next_are_not_drawn() {
+            var ana = install({ sandboxImagesEnabled: true })
+            running(ana)
+            share(ana, "Farewell to Westphalia", "Jarrad Hope and Peter Ludlow",
+                  dir + "/farewell-to-westphalia-foss-edition.pdf")
+            var work = ana.shelf.shown[0]
+            waitPersist(ana, work.cid, 2276462)
+            function shows() {
+                var item = ana.shelf.readerPanel.pdfEngine.item
+                return String(ana.shelf.readingPdfUrl).indexOf("image://sandbox-media/") === 0
+                        && item && item.status === Image.Ready
+            }
+            ana.shelf.open(work)
+            tryVerify(function () { return openedPdf(ana) && shows() }, 20000, "page 1 is there")
+
+            ana.basecamp.holdRenderPage = true
+            var before = ana.basecamp.calls.length
+            for (var i = 0; i < 12; i++) {
+                verify(ana.shelf.readerPanel.nextPage(""))
+                wait(20)
+            }
+            compare(ana.shelf.readerPanel.page, 12)
+            ana.basecamp.holdRenderPage = false
+            ana.basecamp.flushRenderPage()
+            tryVerify(shows, 20000, "the page stopped on is drawn")
+            function drawn() {
+                return ana.basecamp.calls.slice(before).filter(function (c) {
+                    return c.method === "renderPageDataUrl" && c.args[0] === work.cid
+                }).map(function (c) { return c.args[1] }).join(" ")
+            }
+            compare(drawn(), "1 12", "only the page being drawn and the one stopped on")
+
+            // The next page after that is drawn as usual.
+            verify(ana.shelf.readerPanel.nextPage(""))
+            tryVerify(function () { return drawn() === "1 12 13" && shows() }, 20000)
+            ana.shelf.closeReader()
+        }
+
         function test_sandbox_cover_cache_survives_history_and_shelf_refresh() {
             var proof = dir + "/farewell-to-westphalia-foss-edition.pdf"
             var ana = install({ sandboxImagesEnabled: true })

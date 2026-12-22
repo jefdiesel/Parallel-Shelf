@@ -203,7 +203,6 @@ export QML_XHR_ALLOW_FILE_WRITE=1
 unset QML_XHR_ALLOW_FILE_READ || true
 "$runner" -import "$repo/src/qml" -import "$repo/tests" -input "$here/ui/tst_open_ui_qml.qml"
 "$runner" -import "$repo/src/qml" -import "$repo/tests" -input "$here/ui/tst_filebytes_qml.qml"
-"$runner" -import "$repo/src/qml" -import "$repo/tests" -input "$here/ui/tst_xhr_hang.qml"
 "$runner" -import "$repo/src/qml" -import "$repo/tests" -input "$here/ui/tst_sandbox_bytes.qml"
 "$runner" -import "$repo/src/qml" -import "$repo/tests" -input "$here/ui/tst_filebytes.qml"
 "$runner" -import "$repo/src/qml" -import "$repo/tests" -input "$here/ui/tst_share_noxhr.qml"

@@ -1,6 +1,6 @@
 import QtQuick 2.15
 import QtTest 1.2
-import "../../src/qml/catalog.js" as Catalog
+import "bytes.js" as Bytes
 
 // FileBytes is QFile in this process. qmltestrunner has no QmlSandbox, so
 // tests/TestFileBytes loads. Basecamp 0.3.2 cannot dlopen that plugin.
@@ -18,12 +18,12 @@ Item {
         when: windowShown
 
         function test_qfile_reads_downloads_path_without_file_xhr() {
-            if (Catalog.fileXhrAllowed()) {
+            if (Bytes.fileXhrAllowed()) {
                 console.log("FILEBYTES skipped: QML_XHR_ALLOW_FILE_READ is set")
                 verify(true)
                 return
             }
-            compare(Catalog.fileXhrAllowed(), false)
+            compare(Bytes.fileXhrAllowed(), false)
             tryVerify(function () { return nativeFiles.status === Loader.Ready }, 3000,
                       "FileNative loaded (status=" + nativeFiles.status + ")")
             var files = nativeFiles.item.impl

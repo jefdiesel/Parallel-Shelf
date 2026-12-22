@@ -74,3 +74,19 @@ function writeFile(path, bytes, done) {
     request.open("PUT", "file://" + path)
     request.send(view.buffer)
 }
+
+// Basecamp does not set QML_XHR_ALLOW_FILE_READ. An async file:// GET then
+// never reaches readyState 4, which left Share stuck on the first bar.
+function fileXhrAllowed() {
+    try {
+        var req = new XMLHttpRequest()
+        req.open("GET", "file:///tmp/parallel-shelf-xhr-probe", false)
+        req.send()
+        // send() itself does not throw when file:// GET is disabled. Reading
+        // the body does (Invalid state). Async GET then never reaches
+        // readyState 4, which is the Share hang at the first bar.
+        return req.readyState === 4 && req.responseText !== undefined
+    } catch (e) {
+        return false
+    }
+}

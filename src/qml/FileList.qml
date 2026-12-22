@@ -18,14 +18,6 @@ Item {
     property int selectedIndex: -1
     property bool loading: false
 
-    readonly property int fileCount: {
-        var n = 0
-        var i
-        for (i = 0; i < rows.length; i++) {
-            if (rows[i] && rows[i].rowType === "file") n++
-        }
-        return n
-    }
     readonly property var selectedRow: (selectedIndex >= 0 && selectedIndex < rows.length)
                                        ? rows[selectedIndex] : null
     readonly property bool canOpenSelected: !!(selectedRow

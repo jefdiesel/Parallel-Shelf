@@ -2,7 +2,7 @@ import QtQuick 2.15
 import QtTest 1.2
 import QtCore
 import "../../src/qml"
-import "../../src/qml/catalog.js" as Catalog
+import "bytes.js" as Bytes
 
 // Basecamp never sets QML_XHR_ALLOW_FILE_READ, and storage_module cannot
 // open ~/Downloads. Share copies the file through parallel_shelf_core
@@ -38,12 +38,12 @@ Item {
         }
 
         function test_share_of_the_pdf_finishes_without_file_xhr_of_downloads() {
-            if (Catalog.fileXhrAllowed()) {
+            if (Bytes.fileXhrAllowed()) {
                 console.log("NOXHR_SHARE skipped: QML_XHR_ALLOW_FILE_READ is set")
                 verify(true)
                 return
             }
-            compare(Catalog.fileXhrAllowed(), false)
+            compare(Bytes.fileXhrAllowed(), false)
             var pdf = "/tmp/parallel-shelf-tests/Users/unexpectedr/Downloads/farewell-to-westphalia-foss-edition.pdf"
             var ana = createTemporaryObject(installMaker, bench, { network: network })
             var library = ana.shelf.library

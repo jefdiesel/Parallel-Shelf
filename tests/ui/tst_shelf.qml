@@ -377,8 +377,8 @@ Item {
             has(ben, 1)
 
             // Simulate a late joiner whose Storage does NOT have the catalog CID
-            var catCid = Catalog.readPointer(network.history[network.history.length - 1].body)
-            verify(catCid.length > 0, "0.2.0 message still parses with 0.1.x readPointer")
+            var catCid = Catalog.readAnnouncement(network.history[network.history.length - 1].body).cid
+            verify(catCid.length > 0, "the message names the list")
             tryVerify(function () { return ben.basecamp.pending.length === 0 }, 5000)
             compare(chunksFor(ben, catCid), 0, "live inline catalog causes zero downloadChunks calls")
             compare(ben.basecamp.downloads, 0)
@@ -418,7 +418,7 @@ Item {
             has(ana, 1)
             has(ben, 1)
 
-            var catCid = Catalog.readPointer(network.history[network.history.length - 1].body)
+            var catCid = Catalog.readAnnouncement(network.history[network.history.length - 1].body).cid
             verify(catCid.length > 0)
             tryVerify(function () { return ben.basecamp.pending.length === 0 }, 5000)
             compare(chunksFor(ben, catCid), 0, "inline catalog causes zero downloadChunks calls")
@@ -1644,7 +1644,6 @@ Item {
                 waitPersist(ana, work.cid, work.size)
             }
             wipeRam(ana)
-            var destDir = ana.shelf.library.downloadsDir()
             for (i = 0; i < ana.shelf.library.works.length; i++) {
                 work = ana.shelf.library.works[i]
                 ana.shelf.closeReader()

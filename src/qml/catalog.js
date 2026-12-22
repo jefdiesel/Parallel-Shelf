@@ -640,12 +640,6 @@ function verifyRetract(event) {
     return cryptoVerify(ev.pub, retractSignText(ev.pub, ev.cid, ev.seq, ev.ts), ev.sig)
 }
 
-function retractMatchesPublisher(event, publisherPub) {
-    var ev = readRetract(event)
-    if (!ev || !verifyRetract(ev)) return false
-    return ev.pub === cleanText(publisherPub, 88)
-}
-
 function readAuthored(raw) {
     if (!Array.isArray(raw)) return []
     var out = []
@@ -700,18 +694,6 @@ function authoredClaims(ann, knownRaw) {
                    text: workSignText(pub, wcid, id, work.addedAt, a.seq) })
     }
     return out
-}
-
-function verifiedPublishers(ann, knownRaw) {
-    var map = {}
-    var claims = authoredClaims(ann, knownRaw)
-    var i
-    for (i = 0; i < claims.length; i++) {
-        var c = claims[i]
-        if (!map[c.cid] && cryptoVerify(c.pub, c.text, c.sig))
-            map[c.cid] = c.pub
-    }
-    return map
 }
 
 function readPublishers(raw) {
@@ -1106,20 +1088,6 @@ function isStaleHistoryCatalog(cid, current) {
     // 0.2.x keepers only. An empty launch catalog must not freeze later
     // 0.3.0 Share announcements out of Delivery history.
     return cid === CLEAN_CATALOG_CID
-}
-
-// AppData of THIS install, from a QML file URL. Only returns the Basecamp
-// root when the URL is explicitly under "/plugins/" + "parallel_shelf";
-// never falls back to the QML file's own folder (which IS the install dir).
-function installRootFromQml(qmlPath) {
-    var s = pathOf(qmlPath)
-    if (!s || s.charAt(0) !== "/" || isGlobalTmp(s))
-        return ""
-    var needle = "/plugins/" + "parallel_shelf"
-    var at = s.indexOf(needle)
-    if (at > 0)
-        return s.substring(0, at)
-    return ""
 }
 
 function normalizeWritePath(raw) {
@@ -1938,22 +1906,6 @@ function split(text, size) {
 var BLOCK = 65536
 var IPC_PIECE = 8192
 
-// Basecamp does not set QML_XHR_ALLOW_FILE_READ. An async file:// GET then
-// never reaches readyState 4, which left Share stuck on the first bar.
-function fileXhrAllowed() {
-    try {
-        var req = new XMLHttpRequest()
-        req.open("GET", "file:///tmp/parallel-shelf-xhr-probe", false)
-        req.send()
-        // send() itself does not throw when file:// GET is disabled. Reading
-        // the body does (Invalid state). Async GET then never reaches
-        // readyState 4, which is the Share hang at the first bar.
-        return req.readyState === 4 && req.responseText !== undefined
-    } catch (e) {
-        return false
-    }
-}
-
 // One IPC piece of a Uint8Array (or a one-character-per-byte string), as the
 // raw string uploadChunk takes.
 function chunkOf(view, start, size) {
@@ -1969,44 +1921,6 @@ function chunkOf(view, start, size) {
         parts.push(String.fromCharCode(b & 255))
     }
     return parts.join("")
-}
-
-// Tests can read the file this way when QML_XHR_ALLOW_FILE_READ is set.
-// Basecamp does not set it, so loadFile never reaches readyState 4 there.
-function loadFile(path, done) {
-    var req = new XMLHttpRequest()
-    req.onreadystatechange = function () {
-        if (req.readyState !== 4) return
-        var view = null
-        try {
-            if (req.response && req.response.byteLength !== undefined)
-                view = new Uint8Array(req.response)
-        } catch (e) {
-        }
-        if (!view) {
-            var text = req.responseText
-            if (text) {
-                view = new Uint8Array(text.length)
-                var i
-                for (i = 0; i < text.length; i++) view[i] = text.charCodeAt(i) & 255
-            }
-        }
-        // A missing file:// often answers 0 with no bytes. A real empty file
-        // is not something we can add, so both are "not found".
-        if ((req.status !== 200 && req.status !== 0) || !view || view.length === 0) {
-            done(null)
-            return
-        }
-        done(view)
-    }
-    try {
-        req.open("GET", "file://" + path, true)
-        try { req.responseType = "arraybuffer" } catch (e2) {}
-        try { if (req.overrideMimeType) req.overrideMimeType("text/plain; charset=x-user-defined") } catch (e3) {}
-        req.send()
-    } catch (e) {
-        done(null)
-    }
 }
 
 // Cuts a book into screens of text, at a line break where there is one.
@@ -2446,13 +2360,6 @@ function readAnnouncement(body) {
         sig: cleanText(obj.sig, 128),
         authored: readAuthored(obj.authored)
     }
-}
-
-// The address in a "the catalog is here" message, or "" if it is not one.
-// Delivery hands the body over as text or as base64, depending on the path.
-function readPointer(body) {
-    var ann = readAnnouncement(body)
-    return ann ? ann.cid : ""
 }
 
 // The works in a catalog document, cleaned, or null if it is not one.
@@ -3147,17 +3054,6 @@ function applyOverrideParsed(work, map) {
 function applyOverridesParsed(works, map) {
     var list = works || []
     if (!map || !Object.keys(map).length) return list
-    var out = []
-    var i
-    for (i = 0; i < list.length; i++)
-        out.push(_applyOverrideMap(list[i], map))
-    return out
-}
-
-function applyOverrides(works, rawOrMap) {
-    var list = works || []
-    var map = readOverrides(rawOrMap)
-    if (!Object.keys(map).length) return list.slice(0)
     var out = []
     var i
     for (i = 0; i < list.length; i++)

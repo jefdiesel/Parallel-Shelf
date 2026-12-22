@@ -2570,7 +2570,6 @@ Item {
         listFolder: function (path, done) { library.listFolder(path, done) }
         files: disk
         library: library
-        homeDir: library.homeDir
         busy: library.sharing
         progress: library.shareProgress
         fetchingChain: library.fetchingChain

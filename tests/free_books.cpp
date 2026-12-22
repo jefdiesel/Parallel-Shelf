@@ -1,5 +1,6 @@
 #include "free_books.h"
 
+#include <QBuffer>
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QDir>
@@ -498,6 +499,20 @@ void testHostAndIpChecks()
     check(!parallelShelfFreeBooksIsBlockedIp(QHostAddress(QStringLiteral("2606:4700:4700::1111"))), "public IPv6 allowed");
 }
 
+bool isEpub(QByteArray data)
+{
+    QBuffer buf(&data);
+    return buf.open(QIODevice::ReadOnly) && parallelShelfFreeBooksCheckEpubDevice(buf);
+}
+
+bool isUtf8(const QByteArray &data)
+{
+    ParallelShelfFreeBooksUtf8State st;
+    return !data.isEmpty()
+        && st.feed(reinterpret_cast<const uint8_t *>(data.constData()), static_cast<size_t>(data.size()))
+        && st.finish();
+}
+
 void testContentChecks()
 {
     // EPUB checks
@@ -505,24 +520,24 @@ void testContentChecks()
         { "mimetype", "application/epub+zip", false },
         { "META-INF/container.xml", "<container/>", true }
     });
-    check(parallelShelfFreeBooksValidateEpubBytes(epubStored), "valid EPUB with stored mimetype accepted");
+    check(isEpub(epubStored), "valid EPUB with stored mimetype accepted");
 
     const QByteArray epubDeflated = makeZip({
         { "META-INF/container.xml", "<container/>", true },
         { "mimetype", "application/epub+zip", true }
     });
-    check(parallelShelfFreeBooksValidateEpubBytes(epubDeflated), "valid EPUB with deflated mimetype in CD accepted");
+    check(isEpub(epubDeflated), "valid EPUB with deflated mimetype in CD accepted");
 
     const QByteArray zipWrongMime = makeZip({
         { "mimetype", "text/html", false }
     });
-    check(!parallelShelfFreeBooksValidateEpubBytes(zipWrongMime), "ZIP with wrong mimetype rejected");
+    check(!isEpub(zipWrongMime), "ZIP with wrong mimetype rejected");
 
     const QByteArray zipNoMime = makeZip({
         { "index.html", "<html></html>", false }
     });
-    check(!parallelShelfFreeBooksValidateEpubBytes(zipNoMime), "ZIP without mimetype rejected");
-    check(!parallelShelfFreeBooksValidateEpubBytes(QByteArray("<html>not an epub</html>")),
+    check(!isEpub(zipNoMime), "ZIP without mimetype rejected");
+    check(!isEpub(QByteArray("<html>not an epub</html>")),
           "HTML rejected as EPUB");
 
     // PDF checks
@@ -533,13 +548,13 @@ void testContentChecks()
           "HTML page rejected as PDF");
 
     // UTF-8 checks
-    check(parallelShelfFreeBooksIsValidUtf8(QByteArray("Hello, world! Café — 日本語 📚\n")),
+    check(isUtf8(QByteArray("Hello, world! Café — 日本語 📚\n")),
           "valid UTF-8 accepted");
-    check(!parallelShelfFreeBooksIsValidUtf8(QByteArray()), "empty bytes rejected as UTF-8");
-    check(!parallelShelfFreeBooksIsValidUtf8(QByteArray("\xFF\xFE\x00\x01", 4)), "invalid UTF-8 bytes rejected");
-    check(!parallelShelfFreeBooksIsValidUtf8(QByteArray("ok \xC3", 4)), "truncated multibyte UTF-8 rejected");
-    check(!parallelShelfFreeBooksIsValidUtf8(QByteArray("\xED\xA0\x80", 3)), "UTF-16 surrogate in UTF-8 rejected");
-    check(!parallelShelfFreeBooksIsValidUtf8(QByteArray("\xC0\xAF", 2)), "overlong UTF-8 rejected");
+    check(!isUtf8(QByteArray()), "empty bytes rejected as UTF-8");
+    check(!isUtf8(QByteArray("\xFF\xFE\x00\x01", 4)), "invalid UTF-8 bytes rejected");
+    check(!isUtf8(QByteArray("ok \xC3", 4)), "truncated multibyte UTF-8 rejected");
+    check(!isUtf8(QByteArray("\xED\xA0\x80", 3)), "UTF-16 surrogate in UTF-8 rejected");
+    check(!isUtf8(QByteArray("\xC0\xAF", 2)), "overlong UTF-8 rejected");
 }
 
 } // namespace

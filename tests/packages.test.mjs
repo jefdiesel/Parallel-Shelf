@@ -95,8 +95,6 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   assert.match(library, /CacheLocation/)
   assert.match(library, /TempLocation/)
   assert.match(library, /destPath/)
-  assert.match(library, /installRootFromQml/)
-  assert.match(catalog, /function installRootFromQml/)
   assert.match(library, /open dest missing/)
   assert.match(library, /Others never stream a catalog dest/)
   assert.doesNotMatch(library, /\/Users\/unexpectedr\/Library\/Application Support\/Logos\/LogosBasecamp/)
@@ -165,7 +163,7 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   assert.doesNotMatch(persistShelfFn, /saved\.shelf = ""/)
   assert.match(persistShelfFn, /saved\.sync\(\)/)
   assert.match(library, /Component.onCompleted/)
-  const applyCatalog = library.slice(library.indexOf("function applyCatalogList"), library.indexOf("function ingestCatalog"))
+  const applyCatalog = library.slice(library.indexOf("function applyCatalogList"), library.indexOf("function isForbiddenWritePath"))
   // Merged onto the shelf that is here (own and kept books are in it since
   // restoreShelf), not re-merged from the saved shelf for every message.
   assert.doesNotMatch(applyCatalog, /readCatalog\(saved\.shelf/)
@@ -224,7 +222,6 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   assert.match(library, /readHold/)
   assert.match(library, /saveCopy/)
   assert.match(library, /saveBusy/)
-  assert.match(library, /downloadsDir/)
   assert.match(library, /shelfDocument/)
   assert.match(catalog, /function holdFile/)
   assert.match(catalog, /function saveName/)
@@ -647,7 +644,6 @@ test("inbox hand-off wires core methods, 5s polling, and Sent from LNS Browser s
 test("GUI thread: Ed25519 checks and Store history are paced, signatures and small covers reused", () => {
   const library = readFileSync(new URL("../src/qml/Library.qml", import.meta.url), "utf8")
   assert.match(library, /Catalog\.authoredClaims\(ann, publishersJson\)/)
-  assert.doesNotMatch(library, /Catalog\.verifiedPublishers\(/)
   // Claims are stored unverified and checked only when a retract needs
   // the publisher of that CID: no queue of signature checks.
   assert.match(library, /function publisherFor\(cid\)/)

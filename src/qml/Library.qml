@@ -161,7 +161,6 @@ Item {
     property var bridge: null
     property int bridgeTries: 0
     readonly property int callTimeoutMs: 30000
-    readonly property string homeDir: ""
     property bool fileDone: false
 
     property int deliveryTries: 0
@@ -3711,19 +3710,6 @@ Item {
         }
     }
 
-    function ingestCatalog(text, cid, announce) {
-        var listed = Catalog.readCatalog(text)
-        if (!listed) {
-            log("catalog ingest failed")
-            return 0
-        }
-        if (cid) rememberFetchedCatalog(cid)
-        applyCatalogList(listed, cid || "", 0)
-        if (announce === false)
-            largestCatalog = Math.max(largestCatalog, works.length)
-        return listed.length
-    }
-
     function isForbiddenWritePath(path) {
         if (files && typeof files.isForbiddenWritePath === "function")
             return files.isForbiddenWritePath(path)
@@ -3783,7 +3769,7 @@ Item {
         // Core's module_data folder first (same order as parallelShelfWorkDir),
         // even before FileBytes exists. Never the AppData sibling
         // LogosBasecamp/parallel-shelf/. Never anything derived from the QML
-        // file's location (Catalog.installRootFromQml is not a writable fallback).
+        // file's location.
         var data = moduleDataShelfDir()
         if (data) return data
         if (files && typeof files.holdRoot === "function") {
@@ -4510,40 +4496,6 @@ Item {
         if (files && typeof files.caller === "function")
             return ""
         return Catalog.destPath(work, destRoot())
-    }
-
-    function downloadsDir() {
-        var root = ""
-        if (!ignoreStandardPaths) {
-            try {
-                root = Catalog.pathOf(StandardPaths.writableLocation(StandardPaths.DownloadLocation))
-            } catch (e) {
-                root = ""
-            }
-        }
-        root = root.replace(/\/+$/, "")
-        if (root && root.charAt(0) === "/" && !Catalog.isGlobalTmp(root)
-                && !isForbiddenWritePath(root)) {
-            if (root.indexOf("/Downloads") >= 0) return root
-            return root + "/Downloads"
-        }
-        if (!ignoreStandardPaths) {
-            try {
-                root = Catalog.pathOf(StandardPaths.writableLocation(StandardPaths.HomeLocation))
-            } catch (e2) {
-                root = ""
-            }
-        }
-        root = root.replace(/\/+$/, "")
-        if (root && root.charAt(0) === "/" && !Catalog.isGlobalTmp(root)
-                && !isForbiddenWritePath(root + "/Downloads"))
-            return root + "/Downloads"
-        if (homeDir) {
-            var hd = String(homeDir).replace(/\/+$/, "") + "/Downloads"
-            if (!isForbiddenWritePath(hd))
-                return hd
-        }
-        return ""
     }
 
     function paintPathOf(path) {

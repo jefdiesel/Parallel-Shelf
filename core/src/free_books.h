@@ -5,7 +5,6 @@
 #include "version.h"
 
 #include <QAbstractSocket>
-#include <QBuffer>
 #include <QByteArray>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -497,17 +496,6 @@ struct ParallelShelfFreeBooksUtf8State {
     bool finish() const { return ok && expected == 0; }
 };
 
-inline bool parallelShelfFreeBooksIsValidUtf8(const QByteArray &data)
-{
-    if (data.isEmpty())
-        return false;
-    ParallelShelfFreeBooksUtf8State st;
-    if (!st.feed(reinterpret_cast<const uint8_t *>(data.constData()),
-                 static_cast<size_t>(data.size())))
-        return false;
-    return st.finish();
-}
-
 inline bool parallelShelfFreeBooksValidateUtf8File(const QString &path)
 {
     QFile f(path);
@@ -694,15 +682,6 @@ inline bool parallelShelfFreeBooksCheckEpubDevice(QIODevice &dev)
         pos = nextPos;
     }
     return false;
-}
-
-inline bool parallelShelfFreeBooksValidateEpubBytes(const QByteArray &data)
-{
-    QByteArray copy = data;
-    QBuffer buf(&copy);
-    if (!buf.open(QIODevice::ReadOnly))
-        return false;
-    return parallelShelfFreeBooksCheckEpubDevice(buf);
 }
 
 inline bool parallelShelfFreeBooksValidateEpubFile(const QString &path)

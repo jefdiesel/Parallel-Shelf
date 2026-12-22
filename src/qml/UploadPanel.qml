@@ -9,7 +9,6 @@ Rectangle {
     property var listFolder
     property var files: null
     property var library: null
-    property string homeDir: ""
     property bool busy: false
     property real progress: 0
     property bool fetchingChain: false
@@ -238,7 +237,6 @@ Rectangle {
             var d = dialog.item.defaultDir()
             if (d) return d
         }
-        if (panel.homeDir) return panel.homeDir
         var os = Qt.platform.os
         if (os === "osx" || os === "macos") return "/Users"
         if (os === "linux") return "/home"

@@ -37,6 +37,15 @@ const river = { id: "a1", title: "River", author: "Nia", filename: "river.txt", 
 const night = { id: "b2", title: "Night", author: "Cal", filename: "night.mp3", cid: "zDvNight", size: 40, addedAt: 2 }
 const tide = { id: "c3", title: "Tide", author: "Bo", filename: "tide.txt", cid: "zDvTide", size: 20, addedAt: 3 }
 
+// Who signed which book in a message, by the app's own signature check.
+function verifiedPublishers(cat, ann, known) {
+  const map = {}
+  for (const claim of cat.authoredClaims(ann, known)) {
+    if (!map[claim.cid] && cat.cryptoVerify(claim.pub, claim.text, claim.sig)) map[claim.cid] = claim.pub
+  }
+  return map
+}
+
 test("text is trimmed, flattened to one line and capped", () => {
   assert.equal(c.cleanText("  Ada \n  Lovelace  ", 80), "Ada Lovelace")
   assert.equal(c.cleanText("abcdef", 3), "abc")
@@ -101,11 +110,6 @@ test("a fetched file name is <id>.<ext> under AppData/parallel-shelf", () => {
   assert.equal(c.isStaleHistoryCatalog("zDvLaterShare", c.CLEAN_CATALOG_CID), false)
   assert.equal(c.isStaleHistoryCatalog("zDvZRwzm7QZzVZuAvRKnjdxb1jKHqJME2UUNiLKB6MVrdrQi6kFC", "zDvZRwzm7QZzVZuAvRKnjdxb1jKHqJME2UUNiLKB6MVrdrQi6kFC"), false)
   assert.equal(c.isStaleHistoryCatalog("", c.CLEAN_CATALOG_CID), false)
-  assert.equal(c.installRootFromQml("/Users/ana/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/qml/Library.qml"),
-               "/Users/ana/Library/Application Support/Logos/LogosBasecamp")
-  assert.equal(c.installRootFromQml("/home/bob/.local/share/LogosBasecamp/plugins/parallel_shelf/qml/Main.qml"),
-               "/home/bob/.local/share/LogosBasecamp")
-  assert.equal(c.installRootFromQml("/tmp/plugins/parallel_shelf/qml/Library.qml"), "")
   assert.equal(c.isGlobalTmp("/tmp"), true)
   assert.equal(c.isGlobalTmp("/var/tmp"), true)
   assert.equal(c.isGlobalTmp("/private/tmp"), true)
@@ -555,12 +559,12 @@ test("anything that is not a catalog is refused", () => {
 
 test("a pointer is read from text or from base64", () => {
   const pointer = c.catalogPointer("zDvCatalog")
-  assert.equal(c.readPointer(pointer), "zDvCatalog")
-  assert.equal(c.readPointer(base64(pointer)), "zDvCatalog")
-  assert.equal(c.readPointer("hello"), "")
-  assert.equal(c.readPointer(""), "")
-  assert.equal(c.readPointer('{"kind":"shelf","cid":42}'), "")
-  assert.equal(c.readPointer('{"kind":"other","cid":"z"}'), "")
+  assert.equal(c.readAnnouncement(pointer).cid, "zDvCatalog")
+  assert.equal(c.readAnnouncement(base64(pointer)).cid, "zDvCatalog")
+  assert.equal(c.readAnnouncement("hello"), null)
+  assert.equal(c.readAnnouncement(""), null)
+  assert.equal(c.readAnnouncement('{"kind":"shelf","cid":42}'), null)
+  assert.equal(c.readAnnouncement('{"kind":"other","cid":"z"}'), null)
 })
 
 test("0.2.0 announcement carries inline entries, stays small, and is 0.1.x compatible", () => {
@@ -580,8 +584,6 @@ test("0.2.0 announcement carries inline entries, stays small, and is 0.1.x compa
   assert.equal(msg.indexOf("source"), -1)
   assert.equal(msg.indexOf("holdPath"), -1)
   assert.equal(msg.indexOf("mine"), -1)
-  // 0.1.x readPointer still extracts the catalog CID
-  assert.equal(c.readPointer(msg), "zDvCatalog")
   // 0.2.0 readAnnouncement extracts both CID and works (plain and base64)
   const ann = c.readAnnouncement(msg)
   assert.equal(ann.cid, "zDvCatalog")
@@ -740,7 +742,6 @@ test("file pieces: 64 KiB blocks, 8 KiB over IPC", () => {
   assert.equal(c.chunkOf("abcdef", 2, 3), "cde")
   assert.equal(c.chunkOf("abcdef", 5, 8), "f")
   assert.equal(c.chunkOf("", 0, 65536), "")
-  assert.equal(c.fileXhrAllowed(), false)
 })
 
 test("listedCids reads a Storage manifests() payload", () => {
@@ -1095,9 +1096,10 @@ test("titleFromFilename cleans filenames, drops Gutenberg noise, and Title Cases
 })
 
 test("local overrides apply, clean, remove, affect saveName, and cap at 500 dropping oldest", () => {
+  const withOverrides = (works, text) => works.map((w) => c._applyOverrideMap(w, c.readOverrides(text)))
   let raw = ""
   raw = c.setOverride(raw, river.cid, "  New\tTitle\x01  ", "  New   Author  ")
-  const applied = c.applyOverrides([river, night], raw)
+  const applied = withOverrides([river, night], raw)
   assert.equal(applied.length, 2)
   assert.equal(applied[0].title, "New Title")
   assert.equal(applied[0].author, "New Author")
@@ -1120,7 +1122,7 @@ test("local overrides apply, clean, remove, affect saveName, and cap at 500 drop
 
   // Removing restores original.
   const removed = c.removeOverride(raw, river.cid)
-  const restored = c.applyOverrides([river], removed)
+  const restored = withOverrides([river], removed)
   assert.equal(restored[0].title, river.title)
   assert.equal(restored[0].edited, undefined)
 
@@ -1412,27 +1414,7 @@ test("kept works store cleans, dedupes by CID, removes, and survives serializati
   assert.equal(c.readKept(raw).length, 1)
 })
 
-test("installRootFromQml returns empty without /plugins/parallel_shelf and write guard blocks install paths on every platform", () => {
-  // installRootFromQml: only strips /plugins/parallel_shelf, never falls back to the QML folder itself.
-  assert.equal(
-    c.installRootFromQml("file:///home/alice/.local/share/Logos/LogosBasecamp/plugins/parallel_shelf/qml/Library.qml"),
-    "/home/alice/.local/share/Logos/LogosBasecamp",
-  )
-  assert.equal(
-    c.installRootFromQml("file:///Users/alice/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/Library.qml"),
-    "/Users/alice/Library/Application Support/Logos/LogosBasecamp",
-  )
-  // AppImage mounts live under /tmp/.mount_*, so installRootFromQml refuses them too.
-  assert.equal(
-    c.installRootFromQml("file:///tmp/.mount_LogosB123/plugins/parallel_shelf/qml/Library.qml"),
-    "",
-  )
-  // Without /plugins/parallel_shelf, must return "" (never the QML file's own folder).
-  assert.equal(c.installRootFromQml("file:///opt/parallel-shelf/src/qml/Library.qml"), "")
-  assert.equal(c.installRootFromQml("file:///tmp/.mount_LogosB123/usr/qml/Library.qml"), "")
-  assert.equal(c.installRootFromQml("file:///Users/alice/app/qml/Library.qml"), "")
-  assert.equal(c.installRootFromQml(""), "")
-
+test("the write guard blocks install paths on every platform", () => {
   // Single write guard: refuses view folder, Linux/macOS Basecamp plugins/ & modules/, and AppImage mounts.
   const viewDir = "/Users/alice/dev/parallel-shelf/src/qml"
   assert.equal(c.isForbiddenWritePath(viewDir + "/page-abc-0.png", viewDir), true)
@@ -1903,15 +1885,13 @@ test("signed announce and retract: verify, forge ignored, 0.3.6 still parses", (
   assert.equal(ann.cid, "zDvSignedCat")
   assert.equal(ann.pub, owned.pub)
   assert.ok(ann.authored.length >= 1)
-  const pubs = c.verifiedPublishers(ann)
+  const pubs = verifiedPublishers(c, ann)
   assert.equal(pubs[river.cid], owned.pub)
   assert.equal(pubs[tide.cid], undefined)
 
   const retract = c.retractEvent(owned, river.cid, 2, 1000)
   assert.equal(c.verifyRetract(retract), true)
-  assert.equal(c.retractMatchesPublisher(retract, owned.pub), true)
   const other = c.identityFromSeed(seedFor("ben-seed-1"))
-  assert.equal(c.retractMatchesPublisher(retract, other.pub), false)
 
   const forged = Object.assign({}, retract, { pub: other.pub })
   assert.equal(c.verifyRetract(forged), false)
@@ -1960,7 +1940,7 @@ test("signed announce and retract: verify, forge ignored, 0.3.6 still parses", (
   const coverAnn = c.readAnnouncement(signedCover)
   assert.equal(coverAnn.works[0].cover, "zDvCoverCid")
   assert.equal(coverAnn.works[0].coverPng, jpegB64)
-  assert.equal(c.verifiedPublishers(coverAnn)[river.cid], owned.pub)
+  assert.equal(verifiedPublishers(c, coverAnn)[river.cid], owned.pub)
 
   const bigJpeg = Buffer.concat([jpeg.subarray(0, 22), Buffer.alloc(11000, 7), Buffer.from([0xff, 0xd9])])
   const bigB64 = bigJpeg.toString("base64")
@@ -2045,7 +2025,7 @@ test("retroactive owned merge and claimWorks prove publisher after drop", () => 
   })
   const ann = c.readAnnouncement(msg)
   assert.equal(ann.retracts[0].cid, river.cid)
-  const pubs = c.verifiedPublishers(ann)
+  const pubs = verifiedPublishers(c, ann)
   assert.equal(pubs[river.cid], owned.pub)
   assert.equal(c.acceptRetract(ann.retracts[0], JSON.stringify(pubs)).ok, true)
   const old = oldReadAnnouncement(msg)
@@ -2058,7 +2038,7 @@ test("retroactive owned merge and claimWorks prove publisher after drop", () => 
     ownedCids: {},
     claimWorks: [{ cid: river.cid, id: river.id, addedAt: river.addedAt }],
   })
-  const unsignedPubs = c.verifiedPublishers(c.readAnnouncement(unsigned))
+  const unsignedPubs = verifiedPublishers(c, c.readAnnouncement(unsigned))
   assert.equal(unsignedPubs[river.cid], undefined)
 })
 
@@ -2090,19 +2070,19 @@ test("Ed25519 work happens once: signatures and checks are remembered, known pub
   assert.equal(n.signs, 6)
 
   const ann = s.readAnnouncement(first)
-  const pubs = s.verifiedPublishers(ann)
+  const pubs = verifiedPublishers(s, ann)
   assert.equal(Object.keys(pubs).length, 5)
   assert.equal(n.checks, 5)
-  s.verifiedPublishers(ann)
+  verifiedPublishers(s, ann)
   assert.equal(n.checks, 5)
   const known = JSON.stringify(pubs)
   assert.equal(s.authoredClaims(ann, "{}").length, 5)
   assert.equal(s.authoredClaims(ann, known).length, 0)
-  same(s.verifiedPublishers(ann, known), {})
+  same(verifiedPublishers(s, ann, known), {})
 
   const forged = JSON.parse(first)
   forged.authored[0].sig = forged.authored[1].sig
-  const bad = s.verifiedPublishers(s.readAnnouncement(JSON.stringify(forged)))
+  const bad = verifiedPublishers(s, s.readAnnouncement(JSON.stringify(forged)))
   assert.equal(bad[forged.authored[0].cid], undefined)
   assert.equal(Object.keys(bad).length, 4)
 })
@@ -2200,7 +2180,7 @@ test("warming claim signatures one at a time leaves only the list signature for 
   assert.equal(n.signs, 7)
   const ann = s.readAnnouncement(msg)
   assert.equal(ann.authored.length, 6)
-  assert.equal(Object.keys(s.verifiedPublishers(ann)).length, 6)
+  assert.equal(Object.keys(verifiedPublishers(s, ann)).length, 6)
   same(s.unsignedClaimTexts(null, memoWorks, {}, []), [])
 })
 
@@ -2480,7 +2460,7 @@ test("an old key is replaced: books are re-signed with the new key, Stop sharing
   const msg = c.catalogPointer("zDvRekeyCat", [river], { ownCids: { [river.cid]: true } },
     { identity: claimed, ownedCids: { [river.cid]: true }, retracts: [] })
   const ann = c.readAnnouncement(msg)
-  same(c.verifiedPublishers(ann, "{}"), { [river.cid]: claimed.pub })
+  same(verifiedPublishers(c, ann, "{}"), { [river.cid]: claimed.pub })
 
   // Stop sharing: one retract per key. An app that learned the old key
   // accepts the old-key retract; one that learned the new key accepts the new.

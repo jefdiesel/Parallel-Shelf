@@ -389,9 +389,7 @@ Item {
             app.requestDrawnCover(work, function (res) {
                 var url = res && res.ok && res.source ? String(res.source) : ""
                 if (url) { done(url); return }
-                var again = {}
-                var k
-                for (k in work) again[k] = work[k]
+                var again = Object.assign({}, work)
                 again._skipDrawn = true
                 requestCoverUrl(again, done)
             })

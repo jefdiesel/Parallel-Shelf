@@ -984,18 +984,14 @@ Item {
                 continue
             if (view ? view.isMine(w) : root.isOwn(w)) {
                 if (w.kept) {
-                    var ownCopy = {}
-                    var ok
-                    for (ok in w) ownCopy[ok] = w[ok]
+                    var ownCopy = Object.assign({}, w)
                     delete ownCopy.kept
                     ownMine.push(ownCopy)
                 } else {
                     ownMine.push(w)
                 }
             } else if (view ? view.isKept(w) : root.isKept(w)) {
-                var keptCopy = {}
-                var k
-                for (k in w) keptCopy[k] = w[k]
+                var keptCopy = Object.assign({}, w)
                 keptCopy.kept = true
                 keptMine.push(keptCopy)
             } else {

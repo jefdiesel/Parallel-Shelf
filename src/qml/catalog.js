@@ -1289,9 +1289,7 @@ function takeWork(map, order, work, keepSource, shared) {
         // swap in a copy of it.
         var mine = function () {
             if (shared && shared.has(existing)) {
-                var copy = {}
-                var key
-                for (key in existing) copy[key] = existing[key]
+                var copy = Object.assign({}, existing)
                 shared.delete(existing)
                 map[existing.id] = copy
                 map["cid:" + existing.cid] = copy
@@ -1441,10 +1439,7 @@ function mergeCatalogOnto(shelf, listed, index) {
         if (existing) {
             var up = catalogUpdate(existing, w, now)
             if (!up) continue
-            var copy = {}
-            var k
-            for (k in existing) copy[k] = existing[k]
-            for (k in up) copy[k] = up[k]
+            var copy = Object.assign({}, existing, up)
             // A second update to the same book replaces the first copy.
             var original = copyOf.has(existing) ? copyOf.get(existing) : existing
             copyOf.set(copy, original)
@@ -3138,9 +3133,7 @@ function _applyOverrideMap(work, map) {
     if (!key || !Object.prototype.hasOwnProperty.call(map, key)) return work
     var ov = map[key]
     if (!ov || (!ov.title && !ov.author)) return work
-    var copy = {}
-    var k
-    for (k in work) copy[k] = work[k]
+    var copy = Object.assign({}, work)
     copy.originalTitle = work.originalTitle || work.title
     copy.originalAuthor = work.originalAuthor || work.author
     if (ov.title) copy.title = ov.title

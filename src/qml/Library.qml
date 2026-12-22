@@ -1791,10 +1791,7 @@ Item {
         if (prev && Number(prev.got) === got && Number(prev.want) === want
                 && Math.abs(Number(prev.pct) - pct) < 0.001)
             return
-        var next = {}
-        var k
-        for (k in cidProgress)
-            next[k] = cidProgress[k]
+        var next = Object.assign({}, cidProgress)
         next[cid] = { got: got, want: want, pct: pct }
         cidProgress = next
         cidProgressRev++
@@ -1805,13 +1802,7 @@ Item {
         cid = Catalog.cleanText(cid, 200)
         if (!cid || !cidProgress[cid])
             return
-        var next = {}
-        var k
-        for (k in cidProgress) {
-            if (k !== cid)
-                next[k] = cidProgress[k]
-        }
-        cidProgress = next
+        cidProgress = Catalog.without(cidProgress, cid)
         cidProgressRev++
         cidProgressTouched(cid)
     }
@@ -1874,13 +1865,8 @@ Item {
         var oldHold = cardHold(work)
 
         dropCachedBytes(cid)
-        var k
-        var nextFiles = {}
-        for (k in lastShareFile) if (String(k) !== cid) nextFiles[k] = lastShareFile[k]
-        lastShareFile = nextFiles
-        var nextByCid = {}
-        for (k in byCid) if (String(k) !== cid) nextByCid[k] = byCid[k]
-        byCid = nextByCid
+        lastShareFile = Catalog.without(lastShareFile, cid)
+        byCid = Catalog.without(byCid, cid)
         // Dest stays on disk for Parallel Shelf. Do not drop destById,
         // downloaded, or dest size — spinner is dest-missing only.
         clearRetryWork(cid)
@@ -1928,17 +1914,8 @@ Item {
         cid = Catalog.cleanText(cid, 200)
         if (!cid) return
         saved.locals = JSON.stringify(Catalog.without(readLocals(), cid))
-        var next = {}
-        var k
-        var rec
-        for (k in byCid) {
-            if (String(k) === cid) {
-                rec = byCid[k] || {}
-                next[k] = { source: "", holdPath: rec.holdPath || "" }
-            } else {
-                next[k] = byCid[k]
-            }
-        }
+        var next = Object.assign({}, byCid)
+        if (cid in next) next[cid] = { source: "", holdPath: (next[cid] || {}).holdPath || "" }
         byCid = next
     }
 
@@ -2039,9 +2016,7 @@ Item {
     function ownCid(cid) {
         cid = Catalog.cleanText(cid, 200)
         if (!cid) return
-        var next = {}
-        var k
-        for (k in shelfOwned) next[k] = shelfOwned[k]
+        var next = Object.assign({}, shelfOwned)
         next[cid] = true
         shelfOwned = next
     }
@@ -2058,9 +2033,7 @@ Item {
             if (!cid) continue
             if (shelfOwned[cid] || w.mine || Catalog.safeSource(locals[cid])) {
                 if (!w.mine || w.kept) {
-                    var copy = {}
-                    var k
-                    for (k in w) copy[k] = w[k]
+                    var copy = Object.assign({}, w)
                     copy.mine = true
                     delete copy.kept
                     list[i] = copy
@@ -4056,9 +4029,7 @@ Item {
         // Every card's open-ready binding reads destById: reassign it only
         // when a path really changes.
         if (destById[key] !== path || (cid && cid !== key && destById[cid] !== path)) {
-            var next = {}
-            var k
-            for (k in destById) next[k] = destById[k]
+            var next = Object.assign({}, destById)
             next[key] = path
             if (cid && cid !== key)
                 next[cid] = path
@@ -4081,9 +4052,7 @@ Item {
             var key = destKey(work)
             var cid = Catalog.cleanText(work && work.cid, 200)
             if ((key && destById[key] !== stable) || (cid && destById[cid] !== stable)) {
-                var next = {}
-                var k
-                for (k in destById) next[k] = destById[k]
+                var next = Object.assign({}, destById)
                 if (key) next[key] = stable
                 if (cid) next[cid] = stable
                 destById = next
@@ -4170,11 +4139,7 @@ Item {
             if (!p || p.charAt(0) !== "/" || Catalog.isGlobalTmp(p)
                     || isForbiddenWritePath(p))
                 continue
-            if (!next) {
-                next = {}
-                var j
-                for (j in destById) next[j] = destById[j]
-            }
+            if (!next) next = Object.assign({}, destById)
             if (!next[k])
                 next[k] = p
         }
@@ -4248,9 +4213,7 @@ Item {
         cid = Catalog.cleanText(cid, 200)
         var set = readDrawnCovers()
         if (!cid || !set[cid]) return
-        var next = {}
-        var k
-        for (k in set) if (k !== cid) next[k] = true
+        var next = Catalog.without(set, cid)
         drawnCoverSet = next
         saved.drawnCovers = JSON.stringify(Object.keys(next))
         coverFileRev++
@@ -4278,9 +4241,7 @@ Item {
         cid = Catalog.cleanText(cid, 200)
         if (!cid || hasDrawnCover(cid)) return
         var set = readDrawnCovers()
-        var next = {}
-        var k
-        for (k in set) next[k] = true
+        var next = Object.assign({}, set)
         next[cid] = true
         drawnCoverSet = next
         saved.drawnCovers = JSON.stringify(Object.keys(next))
@@ -4329,8 +4290,7 @@ Item {
             done(false)
             return
         }
-        var tried = {}
-        for (var k in epubPrefetchTried) tried[k] = true
+        var tried = Object.assign({}, epubPrefetchTried)
         tried[work.cid] = true
         epubPrefetchTried = tried
         // Newest first, a short list: cards scrolled past long ago drop off
@@ -4488,9 +4448,7 @@ Item {
             then()
             return
         }
-        var next = {}
-        var k
-        for (k in coverSourceBound) next[k] = coverSourceBound[k]
+        var next = Object.assign({}, coverSourceBound)
         next[cid] = true
         coverSourceBound = next
         files.probe(path, function (n) {
@@ -4633,10 +4591,7 @@ Item {
         cid = Catalog.cleanText(cid, 200)
         if (!cid || !bytes || !bytes.length) return
         var copy = ["", bytes].join("")
-        var next = {}
-        var k
-        var cur = lastShare
-        for (k in cur) next[k] = cur[k]
+        var next = Object.assign({}, lastShare)
         next[cid] = copy
         lastShare = next
         lastShareCid = cid
@@ -4647,9 +4602,7 @@ Item {
         // staged AppData copy this view still holds.
         path = paintPathOf(path) || paintPathOf(fileDisk) || paintPathOf(fileSource)
         if (path) {
-            var filesNext = {}
-            var curFiles = lastShareFile
-            for (k in curFiles) filesNext[k] = curFiles[k]
+            var filesNext = Object.assign({}, lastShareFile)
             filesNext[cid] = path
             lastShareFile = filesNext
         }
@@ -4663,16 +4616,10 @@ Item {
     function dropCachedBytes(cid) {
         cid = Catalog.cleanText(cid, 200)
         if (!cid) return
-        var k
-        var next = {}
-        for (k in lastShare) if (k !== cid) next[k] = lastShare[k]
-        lastShare = next
+        lastShare = Catalog.without(lastShare, cid)
         if (lastShareCid === cid) lastShareBytes = ""
-        if (shareHold && shareHold[cid] !== undefined) {
-            var held = {}
-            for (k in shareHold) if (k !== cid) held[k] = shareHold[k]
-            shareHold = held
-        }
+        if (shareHold && shareHold[cid] !== undefined)
+            shareHold = Catalog.without(shareHold, cid)
     }
 
     function lastShareOf(cid) {
@@ -4702,10 +4649,7 @@ Item {
         if (!cid || !bytes || !bytes.length) return
         if (Catalog.isPageStub(bytes)) return
         keepLastShare(cid, bytes)
-        var next = {}
-        var k
-        var cur = shareHold
-        for (k in cur) next[k] = cur[k]
+        var next = Object.assign({}, shareHold)
         next[cid] = lastShareOf(cid)
         shareHold = next
         if (files && typeof files.writeAll === "function")
@@ -4745,9 +4689,7 @@ Item {
             source: Catalog.safeSource(source),
             holdPath: Catalog.safeSource(holdPath)
         }
-        var next = {}
-        var k
-        for (k in byCid) next[k] = byCid[k]
+        var next = Object.assign({}, byCid)
         next[cid] = rec
         byCid = next
         rememberLocal(cid, rec.source)
@@ -6094,9 +6036,7 @@ Item {
         if (!cid) return
         var keys = Object.keys(retryWorks)
         if (!retryWorks[cid] && keys.length >= 20) return
-        var next = {}
-        var k
-        for (k in retryWorks) next[k] = retryWorks[k]
+        var next = Object.assign({}, retryWorks)
         var prev = next[cid]
         next[cid] = { work: work, tries: prev ? prev.tries : 0 }
         retryWorks = next
@@ -6108,9 +6048,7 @@ Item {
         if (!cid) return
         var keys = Object.keys(retryCatalogs)
         if (!retryCatalogs[cid] && keys.length >= 10) return
-        var next = {}
-        var k
-        for (k in retryCatalogs) next[k] = retryCatalogs[k]
+        var next = Object.assign({}, retryCatalogs)
         var prev = next[cid]
         next[cid] = { deliveredAt: deliveredAt || 0, tries: prev ? prev.tries : 0 }
         retryCatalogs = next
@@ -6119,23 +6057,13 @@ Item {
 
     function clearRetryWork(cid) {
         if (!cid || !retryWorks[cid]) return
-        var next = {}
-        var k
-        for (k in retryWorks) {
-            if (k !== cid) next[k] = retryWorks[k]
-        }
-        retryWorks = next
+        retryWorks = Catalog.without(retryWorks, cid)
         maybeStopBgRetry()
     }
 
     function clearRetryCatalog(cid) {
         if (!cid || !retryCatalogs[cid]) return
-        var next = {}
-        var k
-        for (k in retryCatalogs) {
-            if (k !== cid) next[k] = retryCatalogs[k]
-        }
-        retryCatalogs = next
+        retryCatalogs = Catalog.without(retryCatalogs, cid)
         maybeStopBgRetry()
     }
 
@@ -7850,9 +7778,7 @@ Item {
             return
         }
         var rec = { waiters: [done] }
-        var next = {}
-        var k
-        for (k in coverFetches) next[k] = coverFetches[k]
+        var next = Object.assign({}, coverFetches)
         next[coverCid] = rec
         coverFetches = next
         var coverSettled = false
@@ -7866,11 +7792,7 @@ Item {
             coverSettled = true
             var cur = coverFetches[coverCid]
             var waiters = (cur && cur.waiters) ? cur.waiters.slice(0) : []
-            var rest = {}
-            for (k in coverFetches) {
-                if (k !== coverCid) rest[k] = coverFetches[k]
-            }
-            coverFetches = rest
+            coverFetches = Catalog.without(coverFetches, coverCid)
             if (path) {
                 clearCoverRetry(coverCid)
                 if (fresh) {
@@ -8248,17 +8170,10 @@ Item {
                 markOwned(cid, 1)
             var canRetract = Catalog.identityOwns(publisher, cid) || Catalog.retiredOwns(publisher, cid)
             dropCachedBytes(cid)
-            var k
-            var nextFiles = {}
-            for (k in lastShareFile) if (String(k) !== cid) nextFiles[k] = lastShareFile[k]
-            lastShareFile = nextFiles
-            var nextOwned = {}
-            for (k in shelfOwned) if (String(k) !== cid) nextOwned[k] = shelfOwned[k]
-            shelfOwned = nextOwned
+            lastShareFile = Catalog.without(lastShareFile, cid)
+            shelfOwned = Catalog.without(shelfOwned, cid)
             forgetLocal(cid)
-            var nextByCid = {}
-            for (k in byCid) if (String(k) !== cid) nextByCid[k] = byCid[k]
-            byCid = nextByCid
+            byCid = Catalog.without(byCid, cid)
             // Dest file stays. Parallel Shelf must not spin if dest is on disk.
             clearRetryWork(cid)
             forgetHoldSetting(cid)

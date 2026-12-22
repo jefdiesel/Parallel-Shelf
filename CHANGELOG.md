@@ -2,6 +2,17 @@
 
 What changed in each version of Parallel Shelf, newest first.
 
+## 0.3.16
+
+- **Both shelves show right away at start.** Parallel Shelf used to stay empty until Delivery had connected and the Store had answered. The books you heard from others are now saved, and the next start shows them at once; new ones are added when the Store answers. Books that were taken back or hidden in the meantime do not show.
+- **A book you ask for too early says so.** Opening or downloading a book before Logos Storage is up says it is being fetched, and it goes ahead by itself once Storage is ready. Before, opening waited without a word and a download failed.
+- **Covers are quicker and smaller.** The core draws a cover at the size a card shows it, not as a full page, and saves it itself. Saved covers are read in one go, and your own books use the cover saved here instead of being drawn again at every start.
+- **Room for many more books.** A shelf holds up to 20,000 books instead of 2,000. Cards far off screen are let go and come back when you scroll to them, a list that brings nothing new is skipped at once, and only what changed is updated.
+- **No more freezes from signature checks.** Every signed book in every announcement used to be checked, about a quarter of a second each. A signature is now checked only when someone takes a book back, which is the only time it matters.
+- **Covers that arrive late reach the right book.** When several covers came in on a second try, only the last one was announced, so the other cards kept waiting.
+- Less work on disk: files that did not change are not written again.
+- Unused code was removed.
+
 ## 0.3.15
 
 - **Every opened book can stay in memory.** 0.3.14 held at most 8 books in memory and quietly refused the 9th and every one after it. Now books opened here are always kept, up to 600 MB in all; when that fills up, the book you used longest ago is let go first (it is still on disk). A book whose file has gone opens from its memory copy instead of downloading it again. Downloads still in progress have their own small limit. The Dashboard log says when a copy is let go or refused.

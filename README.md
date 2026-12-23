@@ -9,9 +9,13 @@ There are two shelves:
 - **Your Shelf** (left): books you added, and books you kept from other people.
 - **Parallel Shelf** (right): books other people share.
 
-**Contents:** [What's new](#whats-new-in-0316) · [Install](#install) · [Use](#use) · [What gets shared](#what-gets-shared) · [Limits](#limits) · [Troubleshooting](#troubleshooting) · [Build and test](#build-and-test) · [License](#license)
+**Contents:** [What's new](#whats-new-in-0317) · [Install](#install) · [Use](#use) · [What gets shared](#what-gets-shared) · [Limits](#limits) · [Troubleshooting](#troubleshooting) · [Build and test](#build-and-test) · [License](#license)
 
-## What's new in 0.3.16
+## What's new in 0.3.17
+
+- **Private downloads** through the Logos mixnet, so nobody can easily tell who asked for a book. See [Download](#download).
+
+In 0.3.16:
 
 - **Both shelves show right away at start.** The books you last heard from others are saved, so you no longer wait for Delivery to see them. A note at the foot of Parallel Shelf says when newer ones are still on their way.
 - **Quicker, sharper covers**, drawn once at the size a card shows them and then saved.
@@ -79,13 +83,18 @@ Click a book to read it. EPUB books have a chapter list and page numbers for the
 
 ### Keep
 
-**Opening or downloading someone's book also keeps it.** It moves to Your Shelf with a green **kept** tag, a copy stays on your computer, and your computer helps share it. That is how a book stays available when the person who added it is offline.
+**Opening or downloading someone's book also keeps it.** It moves to Your Shelf with a green **kept** tag, a copy stays on your computer, and your computer helps share it (not if you got it with a [private download](#download)). That is how a book stays available when the person who added it is offline.
 
 To undo it, open the book and click **Remove from my shelf**. The book goes back to Parallel Shelf.
 
 ### Download
 
-**Download** saves a copy to `Downloads/Parallel Shelf/`. It never overwrites a file that is already there.
+**Download** saves a copy to `Downloads/Parallel Shelf/`. It never overwrites a file that is already there. When the book is not on your computer yet, it asks how to fetch it:
+
+- **Normal** takes seconds. The people who share the book can see that your computer asked for it, and your computer then helps share it.
+- **Private** goes through the Logos mixnet, a chain of other computers, so nobody can easily tell that you asked for it. Allow a few minutes; you can use the app meanwhile. Your computer does not share the book on.
+
+Opening a book fetches it the normal way. To get one privately, point at it on Parallel Shelf and click **Private download** instead of opening it. Only the download is hidden: books you share yourself stay visible to everyone.
 
 ### Edit
 

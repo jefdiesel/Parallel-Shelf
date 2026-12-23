@@ -1045,23 +1045,99 @@ function inlineCoverLooksBlank(raw) {
 function inlineCoverLooksBlankUncached(raw) {
     var b64 = cleanInlineCover(raw)
     if (!b64 || b64.length > 12000) return false
+    var size = inlineCoverSize(b64)
+    if (!size || size.kind !== "jpeg") return false
+    return size.bytes / (size.width * size.height) < INLINE_BLANK_RATIO
+}
+
+// Bytes a pixel under which a small JPEG is called blank by its size alone.
+var INLINE_BLANK_RATIO = 0.05
+// Bytes a pixel under which a small cover may be blank and its pixels are
+// looked at before it is kept or sent. A white JPEG drawn at 1x (96 px wide)
+// is ~0.06 bytes a pixel, above INLINE_BLANK_RATIO; so is a tiny plain cover.
+var INLINE_MAYBE_BLANK_RATIO = 0.16
+// A pixel with a channel darker than this is ink; a blank cover has (almost) none.
+var INLINE_INK_LEVEL = 235
+
+// { kind: "jpeg" | "png", width, height, bytes } of a small inline cover,
+// read from its header; null when it is not one or its size is unknown.
+function inlineCoverSize(raw) {
+    var b64 = cleanInlineCover(raw)
+    if (!b64 || b64.length > COVER_INLINE_MAX) return null
     var bytes = b64decode(b64.replace(/[^A-Za-z0-9+/]/g, ""))
-    if (!isJpeg(bytes)) return false
-    var i = 2
-    while (i + 9 < bytes.length) {
-        if (bytes.charCodeAt(i) !== 0xFF) { i++; continue }
-        var m = bytes.charCodeAt(i + 1)
-        if (m === 0xD8 || m === 0x01 || (m >= 0xD0 && m <= 0xD7) || m === 0xFF) { i += (m === 0xFF ? 1 : 2); continue }
-        var len = (bytes.charCodeAt(i + 2) << 8) | bytes.charCodeAt(i + 3)
-        if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) {
-            var h = (bytes.charCodeAt(i + 5) << 8) | bytes.charCodeAt(i + 6)
-            var w = (bytes.charCodeAt(i + 7) << 8) | bytes.charCodeAt(i + 8)
-            if (!(w > 32 && h > 32)) return false
-            return bytes.length / (w * h) < 0.05
-        }
-        i += 2 + len
+    var w = 0
+    var h = 0
+    var kind = ""
+    var u32 = function (at) {
+        return ((bytes.charCodeAt(at) << 24) >>> 0) + (bytes.charCodeAt(at + 1) << 16)
+            + (bytes.charCodeAt(at + 2) << 8) + bytes.charCodeAt(at + 3)
     }
-    return false
+    if (isPng(bytes) && bytes.length >= 24) {
+        kind = "png"
+        w = u32(16)
+        h = u32(20)
+    } else if (isJpeg(bytes)) {
+        var i = 2
+        while (i + 9 < bytes.length) {
+            if (bytes.charCodeAt(i) !== 0xFF) { i++; continue }
+            var m = bytes.charCodeAt(i + 1)
+            if (m === 0xD8 || m === 0x01 || (m >= 0xD0 && m <= 0xD7) || m === 0xFF) { i += (m === 0xFF ? 1 : 2); continue }
+            var len = (bytes.charCodeAt(i + 2) << 8) | bytes.charCodeAt(i + 3)
+            if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) {
+                kind = "jpeg"
+                h = (bytes.charCodeAt(i + 5) << 8) | bytes.charCodeAt(i + 6)
+                w = (bytes.charCodeAt(i + 7) << 8) | bytes.charCodeAt(i + 8)
+                break
+            }
+            i += 2 + len
+        }
+    }
+    if (!kind || !(w > 32 && h > 32) || w > 4096 || h > 4096) return null
+    return { kind: kind, width: w, height: h, bytes: bytes.length }
+}
+
+// Cheap first filter: true when a small cover is small enough for its size
+// that it may be blank, so its pixels should be looked at. False for most
+// real pictures, which then need no pixel look at all.
+function inlineCoverMaybeBlank(raw) {
+    var size = inlineCoverSize(raw)
+    if (!size) return false
+    return size.bytes / (size.width * size.height) < INLINE_MAYBE_BLANK_RATIO
+}
+
+// What the pixels of a drawn cover say. `data` is RGBA bytes, as Canvas
+// getImageData().data gives them. `unpainted` is an optional [r, g, b] the
+// canvas was filled with before the picture was drawn on it: pixels still that
+// colour mean the picture did not draw, and the answer is "unknown" when they
+// are most of it. Otherwise "blank" when (almost) no pixel has a channel darker
+// than INLINE_INK_LEVEL (white or near-white), else "picture". A dark cover is
+// all ink; a plain one (one flat colour, or white with a title) has plenty.
+function coverPixelVerdict(data, unpainted) {
+    var n = data ? Math.floor(Number(data.length) / 4) : 0
+    if (!(n > 0)) return "unknown"
+    var ink = 0
+    var left = 0
+    var bg = unpainted && unpainted.length >= 3 ? unpainted : null
+    var i
+    for (i = 0; i < n * 4; i += 4) {
+        var r = Number(data[i])
+        var g = Number(data[i + 1])
+        var b = Number(data[i + 2])
+        if (bg && Math.abs(r - bg[0]) <= 12 && Math.abs(g - bg[1]) <= 12 && Math.abs(b - bg[2]) <= 12) {
+            left++
+            continue
+        }
+        if (r < INLINE_INK_LEVEL || g < INLINE_INK_LEVEL || b < INLINE_INK_LEVEL)
+            ink++
+    }
+    if (bg && left * 2 > n) return "unknown"
+    // A few stray JPEG specks on white are still a blank page.
+    return ink <= Math.max(2, Math.floor(n * 0.004)) ? "blank" : "picture"
+}
+
+// Same, as a yes/no: true only when the pixels say "blank".
+function pixelsLookBlank(data, unpainted) {
+    return coverPixelVerdict(data, unpainted) === "blank"
 }
 
 // Same list with EPUB books moved after everything else, order kept.
@@ -2284,7 +2360,8 @@ function packInlineCovers(pointer, byCid, cap, turn) {
     var i
     for (i = picked.length - 1; i >= 0; i--) {
         var has = byCid[cleanText(picked[i] && picked[i].cid, 200)]
-        if (has && cleanInlineCover(has.coverPng))
+        var hasPng = has ? cleanInlineCover(has.coverPng) : ""
+        if (hasPng && !inlineCoverLooksBlank(hasPng))
             order.push(i)
     }
     var start = order.length ? (Math.max(0, Math.floor(Number(turn) || 0)) % order.length) : 0
@@ -2294,7 +2371,8 @@ function packInlineCovers(pointer, byCid, cap, turn) {
         i = order[j]
         var src = byCid[cleanText(picked[i] && picked[i].cid, 200)]
         var png = src ? cleanInlineCover(src.coverPng) : ""
-        if (!png)
+        // A blank white thumbnail is never sent: others would show a white card.
+        if (!png || inlineCoverLooksBlank(png))
             continue
         var withPng = {}
         var k

@@ -2352,6 +2352,120 @@ test("an all-white inline thumbnail counts as blank, a real picture does not", (
   assert.equal(c.inlineCoverLooksBlank(""), false)
 })
 
+// A JPEG with a real SOF0 header (width x height) padded to `total` bytes.
+// Only the header matters to the size checks.
+function sizedJpeg(width, height, total) {
+  const head = Buffer.from([
+    0xff, 0xd8,
+    0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 255, width >> 8, width & 255,
+    0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+  ])
+  const tail = Buffer.from([0xff, 0xd9])
+  return Buffer.concat([head, Buffer.alloc(Math.max(0, total - head.length - tail.length), 0x55), tail])
+}
+
+// RGBA pixels, as Canvas getImageData().data gives them.
+function pixels(width, height, paint) {
+  const data = new Uint8ClampedArray(width * height * 4)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const [r, g, b] = paint(x, y)
+      const at = (y * width + x) * 4
+      data[at] = r; data[at + 1] = g; data[at + 2] = b; data[at + 3] = 255
+    }
+  }
+  return data
+}
+
+test("inline cover size comes from the JPEG or PNG header", () => {
+  const jpeg = sizedJpeg(192, 284, 1491).toString("base64")
+  same(c.inlineCoverSize(jpeg), { kind: "jpeg", width: 192, height: 284, bytes: 1491 })
+  same(c.inlineCoverSize("data:image/jpeg;base64," + jpeg), { kind: "jpeg", width: 192, height: 284, bytes: 1491 })
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.from("0000000d4948445200000060000000900802000000", "hex"),
+    Buffer.alloc(200, 1),
+  ])
+  same(c.inlineCoverSize(png.toString("base64")), { kind: "png", width: 96, height: 144, bytes: png.length })
+  assert.equal(c.inlineCoverSize(""), null)
+  assert.equal(c.inlineCoverSize(sizedJpeg(20, 20, 400).toString("base64")), null, "too small to judge")
+  assert.equal(c.inlineCoverSize(Buffer.from("not a picture at all, just words").toString("base64")), null)
+})
+
+test("a small white thumbnail the size rule misses is still flagged for a pixel look", () => {
+  // The real blank ones (Retina, 192 px wide) and the test one (1x, 96 px wide).
+  const retinaBlank = sizedJpeg(192, 284, 1491).toString("base64")
+  const smallBlank = sizedJpeg(96, 142, 867).toString("base64")
+  assert.equal(c.inlineCoverLooksBlank(retinaBlank), true, "size rule flags the Retina blank")
+  assert.equal(c.inlineCoverMaybeBlank(retinaBlank), true)
+  assert.equal(c.inlineCoverLooksBlank(smallBlank), false, "size rule alone misses the 867-byte blank")
+  assert.equal(c.inlineCoverMaybeBlank(smallBlank), true, "the first filter sends it to a pixel look")
+  // The old fixture still counts as blank by size.
+  const fixture = readFileSync(new URL("./fixtures/blank-thumb.jpg", import.meta.url)).toString("base64")
+  assert.equal(c.inlineCoverLooksBlank(fixture), true)
+  assert.equal(c.inlineCoverMaybeBlank(fixture), true)
+  // A real picture at thumbnail size is too big for its size to be blank: no pixel look.
+  const picture = sizedJpeg(192, 290, 9000).toString("base64")
+  assert.equal(c.inlineCoverLooksBlank(picture), false)
+  assert.equal(c.inlineCoverMaybeBlank(picture), false)
+  const picture1x = sizedJpeg(96, 142, 4000).toString("base64")
+  assert.equal(c.inlineCoverMaybeBlank(picture1x), false)
+  assert.equal(c.inlineCoverMaybeBlank(""), false)
+  assert.equal(c.inlineCoverMaybeBlank("not a picture"), false)
+})
+
+test("pixels: blank and near-white are blank; real dark and plain covers are pictures", () => {
+  const w = 96
+  const h = 142
+  // Pure white.
+  assert.equal(c.coverPixelVerdict(pixels(w, h, () => [255, 255, 255])), "blank")
+  assert.equal(c.pixelsLookBlank(pixels(w, h, () => [255, 255, 255])), true)
+  // Near-white: faint grey paper and a few stray JPEG specks.
+  const nearWhite = pixels(w, h, (x, y) => ((x * 7 + y * 13) % 997 === 0 ? [90, 90, 90] : [242, 240, 238]))
+  assert.equal(c.coverPixelVerdict(nearWhite), "blank")
+  // A real dark cover: navy with a light title band.
+  const dark = pixels(w, h, (x, y) => (y > 20 && y < 40 ? [230, 220, 200] : [20, 30, 70]))
+  assert.equal(c.coverPixelVerdict(dark), "picture")
+  assert.equal(c.pixelsLookBlank(dark), false)
+  // A real plain cover: one flat colour, no picture at all (tiny as a JPEG).
+  const flat = pixels(w, h, () => [176, 48, 40])
+  assert.equal(c.coverPixelVerdict(flat), "picture")
+  // A plain light-grey cover is not white either.
+  assert.equal(c.coverPixelVerdict(pixels(w, h, () => [210, 210, 210])), "picture")
+  // A plain white cover with only a title on it.
+  const titled = pixels(w, h, (x, y) => (y >= 60 && y < 70 && x >= 10 && x < 86 && (x + y) % 3 ? [10, 10, 10] : [255, 255, 255]))
+  assert.equal(c.coverPixelVerdict(titled), "picture")
+  // Nothing to look at.
+  assert.equal(c.coverPixelVerdict(null), "unknown")
+  assert.equal(c.coverPixelVerdict([]), "unknown")
+  // Plain arrays work too (QML hands over a CanvasPixelArray).
+  assert.equal(c.coverPixelVerdict(Array.from(pixels(4, 4, () => [255, 255, 255]))), "blank")
+})
+
+test("pixels: a picture that did not draw is unknown, not blank", () => {
+  const w = 48
+  const h = 72
+  const magenta = [255, 0, 255]
+  // The canvas was filled magenta and nothing drew over it.
+  assert.equal(c.coverPixelVerdict(pixels(w, h, () => magenta), magenta), "unknown")
+  assert.equal(c.pixelsLookBlank(pixels(w, h, () => magenta), magenta), false)
+  // A white picture drew over all of it: blank.
+  assert.equal(c.coverPixelVerdict(pixels(w, h, () => [255, 255, 255]), magenta), "blank")
+  // A real picture drew over it.
+  assert.equal(c.coverPixelVerdict(pixels(w, h, (x) => (x < 24 ? [30, 60, 120] : [250, 250, 250])), magenta), "picture")
+})
+
+test("a blank small cover is never packed into an announcement", () => {
+  const blank = sizedJpeg(192, 284, 1491).toString("base64")
+  const real = sizedJpeg(192, 290, 9000).toString("base64")
+  const blankWork = { ...river, id: "w1", cid: "zDvBlankCover", title: "Blank", coverPng: blank, mine: true }
+  const realWork = { ...river, id: "w2", cid: "zDvRealCover", title: "Real", coverPng: real, mine: true, addedAt: 5 }
+  const ann = c.readAnnouncement(c.catalogPointer("zDvCat", [blankWork, realWork], {}))
+  const byCid = Object.fromEntries(ann.works.map((w) => [w.cid, w]))
+  assert.equal(byCid.zDvBlankCover.coverPng, undefined, "the blank thumbnail stays home")
+  assert.equal(byCid.zDvRealCover.coverPng, real, "a real thumbnail still rides along")
+})
+
 test("EPUB books stand after the PDFs, each group in its own order", () => {
   const list = [
     { cid: "a", filename: "a.epub" }, { cid: "b", filename: "b.pdf" },

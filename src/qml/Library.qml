@@ -8543,15 +8543,26 @@ Item {
             finish("")
         }
 
-        // An Internet Archive book shares the cover JPEG archive.org keeps for it; the book's own
-        // first page or EPUB cover is the fallback.
+        // An Internet Archive book shares the cover JPEG archive.org keeps for it;
+        // a tiny, blank, or broken placeholder falls back to the book's own cover.
         var archiveId = (draft && draft.archiveId) ? String(draft.archiveId) : ""
         if (archiveId) {
             iaCover(archiveId, function (dataUrl) {
                 if (gen !== shareGen || !sharing) return
                 var iaBytes = Catalog.rasterFromDataUrl(dataUrl)
-                if (iaBytes && iaBytes.length >= 24 && iaBytes.length <= 400000) {
+                var decision = Catalog.iaCoverDecision(dataUrl)
+                if (decision === "use" && iaBytes) {
                     uploadCover(iaBytes)
+                    return
+                }
+                if (decision === "probe" && iaBytes && typeof coverShrink.probe === "function") {
+                    coverShrink.probe(dataUrl, function (verdict) {
+                        if (gen !== shareGen || !sharing) return
+                        if (Catalog.iaCoverDecision(dataUrl, verdict) === "use")
+                            uploadCover(iaBytes)
+                        else
+                            coverFromBook()
+                    })
                     return
                 }
                 coverFromBook()
@@ -9392,7 +9403,13 @@ Item {
             property bool armed: false
             onImageLoaded: {
                 var job = coverShrink.probeJob
-                if (job && !armed && isImageLoaded(job.url)) {
+                if (!job || armed)
+                    return
+                if (isImageError(job.url)) {
+                    coverShrink.endProbe("unknown")
+                    return
+                }
+                if (isImageLoaded(job.url)) {
                     armed = true
                     requestPaint()
                 }
@@ -9443,6 +9460,10 @@ Item {
             coverProbeCanvas.armed = false
             probeGuard.restart()
             coverProbeCanvas.loadImage(probeJob.url)
+            if (coverProbeCanvas.isImageError(probeJob.url)) {
+                endProbe("unknown")
+                return
+            }
             if (coverProbeCanvas.isImageLoaded(probeJob.url)) {
                 coverProbeCanvas.armed = true
                 coverProbeCanvas.requestPaint()

@@ -1065,12 +1065,10 @@ var INLINE_MAYBE_BLANK_RATIO = 0.16
 // A pixel with a channel darker than this is ink; a blank cover has (almost) none.
 var INLINE_INK_LEVEL = 235
 
-// { kind: "jpeg" | "png", width, height, bytes } of a small inline cover,
-// read from its header; null when it is not one or its size is unknown.
-function inlineCoverSize(raw) {
-    var b64 = cleanInlineCover(raw)
-    if (!b64 || b64.length > COVER_INLINE_MAX) return null
-    var bytes = b64decode(b64.replace(/[^A-Za-z0-9+/]/g, ""))
+// { kind: "jpeg" | "png", width, height, bytes } from raw JPEG/PNG bytes;
+// null when the header is missing or dimensions are out of bounds.
+function rasterImageSize(bytes) {
+    if (!bytes || typeof bytes !== "string" || bytes.length < 24) return null
     var w = 0
     var h = 0
     var kind = ""
@@ -1098,8 +1096,19 @@ function inlineCoverSize(raw) {
             i += 2 + len
         }
     }
-    if (!kind || !(w > 32 && h > 32) || w > 4096 || h > 4096) return null
+    if (!kind || !(w > 0 && h > 0) || w > 4096 || h > 4096) return null
     return { kind: kind, width: w, height: h, bytes: bytes.length }
+}
+
+// { kind: "jpeg" | "png", width, height, bytes } of a small inline cover,
+// read from its header; null when it is not one or its size is unknown.
+function inlineCoverSize(raw) {
+    var b64 = cleanInlineCover(raw)
+    if (!b64 || b64.length > COVER_INLINE_MAX) return null
+    var bytes = b64decode(b64.replace(/[^A-Za-z0-9+/]/g, ""))
+    var size = rasterImageSize(bytes)
+    if (!size || !(size.width > 32 && size.height > 32)) return null
+    return size
 }
 
 // Cheap first filter: true when a small cover is small enough for its size
@@ -4063,6 +4072,32 @@ function readIaCover(result) {
     if (!url || url.length > 600000) return ""
     if (!/^data:image\/(jpeg|png);base64,[A-Za-z0-9+\/]+=*$/.test(url)) return ""
     return url
+}
+
+var IA_COVER_MIN_BYTES = 1024
+var IA_COVER_MAX_BYTES = 400000
+var IA_COVER_MIN_SIDE = 64
+
+// Decide whether an Internet Archive cover JPEG/PNG should be shared ("use"),
+// checked by its pixels ("probe"), or replaced by the book's own cover
+// ("fallback"). archive.org serves a tiny or blank placeholder for items with
+// no cover of their own.
+function iaCoverDecision(dataUrl, pixelVerdict) {
+    var bytes = rasterFromDataUrl(dataUrl)
+    if (!bytes || bytes.length < IA_COVER_MIN_BYTES || bytes.length > IA_COVER_MAX_BYTES)
+        return "fallback"
+    var size = rasterImageSize(bytes)
+    if (!size || size.width < IA_COVER_MIN_SIDE || size.height < IA_COVER_MIN_SIDE)
+        return "fallback"
+    var verdict = String(pixelVerdict || "")
+    if (verdict === "blank" || verdict === "unknown")
+        return "fallback"
+    if (verdict === "picture")
+        return "use"
+    if (inlineCoverMaybeBlank(dataUrl)
+            || (size.bytes / (size.width * size.height) < INLINE_MAYBE_BLANK_RATIO))
+        return "probe"
+    return "use"
 }
 
 // archive.org writes English as "eng" or "English"; like Gutenberg rows, only other languages get a tag.

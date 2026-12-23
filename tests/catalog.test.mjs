@@ -2930,3 +2930,45 @@ test("Internet Archive rows, covers, cutoff and credit line", () => {
     { path: "/a/b.epub", size: 10, title: "Pride and prejudice", author: "Austen", sourceLabel: "Internet Archive" })
   assert.equal(st.fetched[0].sourceLabel, "Internet Archive")
 })
+
+test("iaCoverDecision: rejects missing, tiny, corrupt, blank or unloaded IA covers; keeps real ones", () => {
+  const realB64 = readFileSync(new URL("./fixtures/real-thumb.jpg", import.meta.url)).toString("base64")
+  const blankB64 = readFileSync(new URL("./fixtures/blank-thumb.jpg", import.meta.url)).toString("base64")
+  const realUrl = "data:image/jpeg;base64," + realB64
+  const blankUrl = "data:image/jpeg;base64," + blankB64
+
+  // Missing / non-image / tiny byte size -> fallback.
+  assert.equal(c.iaCoverDecision(""), "fallback")
+  assert.equal(c.iaCoverDecision("data:text/plain;base64,aGVsbG8="), "fallback")
+  assert.equal(c.iaCoverDecision("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ=="), "fallback")
+
+  // Small dimensions (32x32 PNG padded past 1 KB) -> fallback.
+  const tinyPng = Buffer.alloc(1500, 0)
+  Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]).copy(tinyPng, 0)
+  tinyPng.writeUInt32BE(32, 16)
+  tinyPng.writeUInt32BE(32, 20)
+  assert.equal(c.iaCoverDecision("data:image/png;base64," + tinyPng.toString("base64")), "fallback")
+
+  // Large blank placeholder above COVER_INLINE_MAX (400x600 JPEG of 20 KB -> 0.083 B/px < 0.16) -> probe.
+  const bigBlankJpg = Buffer.alloc(20000, 0)
+  Buffer.from([0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08]).copy(bigBlankJpg, 0)
+  bigBlankJpg.writeUInt16BE(600, 7)
+  bigBlankJpg.writeUInt16BE(400, 9)
+  const bigBlankUrl = "data:image/jpeg;base64," + bigBlankJpg.toString("base64")
+  assert.equal(c.iaCoverDecision(bigBlankUrl), "probe")
+  assert.equal(c.iaCoverDecision(bigBlankUrl, "blank"), "fallback")
+  assert.equal(c.iaCoverDecision(bigBlankUrl, "unknown"), "fallback")
+  assert.equal(c.iaCoverDecision(bigBlankUrl, "picture"), "use")
+
+  // Real blank fixture -> probe first, then blank/unknown -> fallback, picture -> use.
+  assert.equal(c.iaCoverDecision(blankUrl), "probe")
+  assert.equal(c.iaCoverDecision(blankUrl, "blank"), "fallback")
+  assert.equal(c.iaCoverDecision(blankUrl, "unknown"), "fallback")
+  assert.equal(c.iaCoverDecision(blankUrl, "picture"), "use")
+
+  // Real cover fixture -> use directly (unless pixels explicitly say blank/unknown).
+  assert.equal(c.iaCoverDecision(realUrl), "use")
+  assert.equal(c.iaCoverDecision(realUrl, "picture"), "use")
+  assert.equal(c.iaCoverDecision(realUrl, "blank"), "fallback")
+  assert.equal(c.iaCoverDecision(realUrl, "unknown"), "fallback")
+})

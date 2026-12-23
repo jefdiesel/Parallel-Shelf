@@ -1111,5 +1111,107 @@ Item {
             compare(countCalls(ana, "parallel_shelf_core", "fetchGutenbergToDir"), fetchBefore,
                     "no second Gutenberg download on retry")
         }
+
+        function fixtureBase64(rel) {
+            var path = decodeURIComponent(String(Qt.resolvedUrl(rel)).replace(/^file:\/\//, ""))
+            var raw = Bytes.readFile(path)
+            return raw ? Bytes.base64(raw) : ""
+        }
+
+        function makeCoverPdf(relPath) {
+            var stream = "0.1 0.2 0.5 rg 10 10 180 280 re f\n"
+            var objs = [
+                "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+                "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+                "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Contents 4 0 R >>\nendobj\n",
+                "4 0 obj\n<< /Length " + stream.length + " >>\nstream\n" + stream + "endstream\nendobj\n"
+            ]
+            var body = "%PDF-1.4\n"
+            var offs = [0]
+            var i
+            for (i = 0; i < objs.length; i++) {
+                offs.push(body.length)
+                body += objs[i]
+            }
+            var xrefAt = body.length
+            body += "xref\n0 " + (objs.length + 1) + "\n0000000000 65535 f \n"
+            for (i = 1; i < offs.length; i++) {
+                var s = String(offs[i])
+                while (s.length < 10) s = "0" + s
+                body += s + " 00000 n \n"
+            }
+            body += "trailer\n<< /Size " + (objs.length + 1) + " /Root 1 0 R >>\nstartxref\n" + xrefAt + "\n%%EOF\n"
+            var full = dir + "/" + relPath
+            var written = false
+            Bytes.writeFile(full, body, function () { written = true })
+            tryVerify(function () { return written }, 5000)
+            return full
+        }
+
+        function test_ia_blank_or_tiny_cover_falls_back_to_book_cover() {
+            var blankB64 = fixtureBase64("../fixtures/blank-thumb.jpg")
+            verify(blankB64.length > 100, "blank-thumb.jpg fixture read")
+            var blankBytes = Catalog.b64decode(blankB64)
+            var tinyB64 = Qt.btoa("\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9")
+            var ownPdf = makeCoverPdf("ia-own-cover.pdf")
+
+            function shareIaPdfWithCover(iaId, title, coverB64, label) {
+                var files = {}
+                files[iaId] = {
+                    title: title,
+                    pdf: { path: ownPdf }
+                }
+                var rows = [
+                    { id: iaId, title: title, authors: "Jarrad Hope", year: 1894, language: "eng", downloads: 100 }
+                ]
+                var ana = install({
+                    sandboxImagesEnabled: true,
+                    iaSearchRows: rows,
+                    archiveFiles: files,
+                    iaCoverBase64: coverB64
+                })
+                running(ana)
+                var fb = openFreeBooks(ana)
+                var up = ana.shelf.uploadPanel
+
+                waitForRendering(fb.iaTabButton)
+                mouseClick(fb.iaTabButton)
+                fb.iaSearchInput.text = title
+                waitForRendering(fb.iaSearchButton)
+                mouseClick(fb.iaSearchButton)
+                tryVerify(function () { return !fb.busy && fb.iaRows.length === 1 }, 5000, label + ": search found book")
+                var cb = null
+                tryVerify(function () {
+                    cb = findChild(fb, "shelf.free.ia.check." + iaId)
+                    return cb !== null && cb.visible
+                }, 3000)
+                waitForRendering(cb)
+                mouseClick(cb)
+                waitForRendering(fb.iaPdfButton)
+                mouseClick(fb.iaPdfButton)
+                waitForRendering(fb.iaGetSelectedButton)
+                mouseClick(fb.iaGetSelectedButton)
+                tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 1 }, 10000,
+                          label + ": PDF staged")
+                waitForRendering(up.batchShareButton)
+                mouseClick(up.batchShareButton)
+                tryVerify(function () { return !up.batchSharing && ana.shelf.library.works.length === 1 }, 20000,
+                          label + ": book shared")
+
+                var work = ana.shelf.library.works[0]
+                verify(work && work.cover && String(work.cover).length > 0,
+                       label + ": shared book has a cover")
+                var uploaded = network.files[work.cover]
+                verify(uploaded && uploaded.length > 24, label + ": cover bytes are in Storage")
+                compare(Catalog.isPng(uploaded), true,
+                        label + ": shared cover is the book's own rendered PNG, not the IA placeholder JPEG")
+                verify(uploaded !== blankBytes, label + ": blank IA placeholder was not shared")
+                ana.destroy()
+                wait(50)
+            }
+
+            shareIaPdfWithCover("blankplaceholder00", "Blank Cover Book", blankB64, "blank IA cover")
+            shareIaPdfWithCover("tinyplaceholder00", "Tiny Cover Book", tinyB64, "tiny IA cover")
+        }
     }
 }

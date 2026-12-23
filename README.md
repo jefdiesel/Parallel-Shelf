@@ -92,7 +92,7 @@ To undo it, open the book and click **Remove from my shelf**. The book goes back
 **Download** saves a copy to `Downloads/Parallel Shelf/`. It never overwrites a file that is already there. When the book is not on your computer yet, it asks how to fetch it:
 
 - **Normal** takes seconds. The people who share the book can see that your computer asked for it, and your computer then helps share it.
-- **Private** goes through the Logos mixnet, a chain of other computers, so nobody can easily tell that you asked for it. Allow a few minutes; you can use the app meanwhile. Your computer does not share the book on.
+- **Private** goes through the Logos mixnet, a chain of other computers, so nobody can easily tell that you asked for it. Allow a few minutes; you can use the app meanwhile. It says how far it is and why it waits, and explains how the mixnet works. Your computer does not share the book on.
 
 Opening a book fetches it the normal way. To get one privately, point at it on Parallel Shelf and click **Private download** instead of opening it. Only the download is hidden: books you share yourself stay visible to everyone.
 

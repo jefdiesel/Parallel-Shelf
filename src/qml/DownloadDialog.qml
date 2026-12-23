@@ -52,15 +52,17 @@ Rectangle {
         Words {
             objectName: "shelf.download.normal.text"
             visible: !panel.status
-            text: "Normal: fast, usually seconds. The people sharing this book can see that your computer asked for it, and your computer then helps share it."
+            textFormat: Text.StyledText
+            text: "<b>Normal</b>: the direct route. Your computer asks the people who share this book, so it is here in seconds, but they can see who asked. Your computer then helps share it."
         }
 
         Words {
             objectName: "shelf.download.private.text"
             visible: !panel.status
-            text: "Private: the request goes through the Logos mixnet, a chain of other computers, so nobody can easily tell that you asked for this book. "
+            textFormat: Text.StyledText
+            text: "<b>Private</b>: through the mixnet. Your request hops across several machines before it reaches the book, so it is hard to trace back to you. The long way round takes longer: "
                   + Catalog.privateWait(panel.work ? panel.work.size : 0)
-                  + " You can keep using Parallel Shelf meanwhile. Your computer does not share the book on."
+                  + ". You can read other books meanwhile. Your computer does not share this one, since that would show you have it."
         }
 
         Words {
@@ -68,13 +70,13 @@ Rectangle {
             visible: !panel.status
             color: panel.pal.mute
             font.pixelSize: 12
-            text: "Only the download is hidden. Books you share yourself stay visible to everyone."
+            text: "Only this download goes dark. Everyone can still see the books you share yourself."
         }
 
         Words {
             objectName: "shelf.download.status"
             visible: !!panel.status
-            text: panel.status + "\n\nThis goes through a chain of other computers, so it takes longer than a normal download. You can close this and keep using Parallel Shelf."
+            text: panel.status + "\n\nYou can close this and keep using Parallel Shelf. The book is saved to Downloads when it is through."
         }
 
         Item {

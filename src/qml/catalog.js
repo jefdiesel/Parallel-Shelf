@@ -2649,11 +2649,28 @@ function sizeLabel(bytes) {
     return (Math.round(bytes / 100000) / 10) + " MB"
 }
 
+// Shown in turn while a private download runs. From the Logos specifications
+// (docs/anoncomms/raw/mix.md and logos-mixnet.md in logos-co/logos-lips) and
+// docs.logos.co/storage/concepts/mix.
+var MIXNET_FACTS = [
+    "Your request is wrapped in layers of encryption, like an onion. Each machine on the route peels off one layer and learns only where to send it next.",
+    "A route is three machines long. None of them sees the whole route.",
+    "Each machine holds your request for a random moment before passing it on. That makes it hard to match what goes in with what comes out.",
+    "Everything in the mixnet is encrypted and cut to the same size. From outside, your book looks like all the other traffic.",
+    "The book comes back to a sealed return address that works only once. Even the computer sending it cannot easily tell who you are.",
+    "The mixnet hides who asks for a book, not who shares it. Computers that share books stay visible, so that others can find them."
+]
+
+function mixnetFact(waitedMs) {
+    var i = Math.floor(Math.max(0, waitedMs) / 15000) % MIXNET_FACTS.length
+    return "How the mixnet works, " + (i + 1) + " of " + MIXNET_FACTS.length + ":\n" + MIXNET_FACTS[i]
+}
+
 // What the Download popup says about the wait. Measured over the mixnet:
 // about half a minute to find a route, then about 25 KB a second from
 // a home computer (8.4 MB: 6.5 minutes) and ten times that from a server.
 function privateWait(bytes) {
-    return "It is slower: allow about " + Math.ceil((61 + (Number(bytes) || 0) / 25000) / 60) + " minutes."
+    return "about " + Math.ceil((61 + (Number(bytes) || 0) / 25000) / 60) + " minutes"
 }
 
 function clock(ms) {

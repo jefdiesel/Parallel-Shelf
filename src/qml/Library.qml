@@ -5723,8 +5723,10 @@ Item {
     // the queue, which does one book at a time. A book stays private: see
     // call(), wantedReadvertiseCids() and announcePriority().
     readonly property var privacyArg: ({ downloadToUrl: 4, downloadChunks: 3, downloadManifest: 1, fetch: 1 })
-    readonly property string privateFailed: "The private download did not finish. Try again in a moment."
-    property var privateFetches: ({})    // cid: { work, size, dest, got, aliveMs, tries, save, ask }
+    readonly property string privateFailed: "The private download did not get through. Maybe nobody who has this book is online, or the mixnet is down. Try again later."
+    property var privateFetches: ({})    // cid: { work, size, dest, got, aliveMs, startMs, tries, save, ask, said }
+    property int privateRev: 0           // a note changed
+    property bool privateAsking: false   // Storage answers nothing else meanwhile, 7-9 s
     property int privateStallMs: 600000
     property int privateRetryMs: 10000
     // Storage needs about 40 s to connect to the mixnet. Asked before that,
@@ -5764,6 +5766,7 @@ Item {
     function choosesDownload(work, done) {
         var cid = Catalog.cleanText(work && work.cid, 200)
         if (privateFetches[cid]) {
+            privateFetches[cid].save = true    // Download was pressed
             done(true)
             return
         }
@@ -5792,17 +5795,17 @@ Item {
         }
         setPrivate(cid, true)
         clearRetryWork(cid)
-        entry = { work: work, size: Number(work.size) || 0, dest: "", got: 0, aliveMs: Date.now(), tries: 0, save: save }
+        entry = { work: work, size: Number(work.size) || 0, dest: "", got: 0,
+                  aliveMs: Date.now(), startMs: Date.now(), tries: 0, save: save }
         var next = Object.assign({}, privateFetches)
         next[cid] = entry
         privateFetches = next
         setCidProgress(cid, 0, entry.size)
-        fetchStatusChanged(work, privateNote(cid))
+        sayPrivate(cid)
         log("private download cid=" + cid)
         entry.ask = function ask() {
             if (privateFetches[cid] !== entry) return
             if (storageState !== "running") {
-                fetchStatusChanged(work, storageWaitNote())
                 waitForStorage(ask, function () { finishPrivate(cid, privateFailed) })
                 return
             }
@@ -5811,7 +5814,9 @@ Item {
                 afterMs(early, ask)
                 return
             }
+            privateAsking = true
             call("storage_module", "downloadToUrl", [cid, entry.dest, false, Catalog.BLOCK, true, false], function (r) {
+                privateAsking = false
                 if (privateFetches[cid] === entry && !stillGoing(r)) askPrivatelyAgain(cid)
             }, 120000)
         }
@@ -5836,8 +5841,30 @@ Item {
     }
 
     function privateNote(cid) {
+        if (storageState !== "running") return storageWaitNote()
         var pct = Math.round(cidPct(cid) * 100)
-        return "Downloading privately: " + (pct > 0 ? pct + "%" : "finding a route…")
+        var quiet = Date.now() - privateFetches[cid].aliveMs
+        if (pct > 0)
+            return "Coming through the mixnet: " + pct + "%."
+                 + (quiet > 20000 ? " The route is slow right now, because every piece takes the long way round to cover your tracks. It goes on by itself." : "")
+        return quiet > 90000
+            ? "Still finding a route through the mixnet. There is no shortcut: going direct would show who is asking. This can take a few minutes."
+            : "Finding a route through the mixnet. Your request hops across several machines, so it is hard to trace back to you. Usually about a minute."
+    }
+
+    function sayPrivate(cid) {
+        var entry = privateFetches[cid]
+        var note = privateNote(cid)
+        if (note + privateFact(cid) === entry.said) return
+        entry.said = note + privateFact(cid)
+        privateRev++
+        fetchStatusChanged(entry.work, note)
+    }
+
+    // Something to learn meanwhile, where there is room for it.
+    function privateFact(cid) {
+        var entry = privateFetches[cid]
+        return entry ? "\n\n" + Catalog.mixnetFact(Date.now() - entry.startMs) : ""
     }
 
     // `last`: Storage says it is done.
@@ -5851,8 +5878,8 @@ Item {
                 entry.tries = 0
                 entry.aliveMs = Date.now()
                 setCidProgress(cid, n, entry.size)
-                fetchStatusChanged(entry.work, privateNote(cid))
             }
+            sayPrivate(cid)
             if (n > 0 && n >= entry.size && (last || entry.size > 0)) finishPrivate(cid, "")
             else if (last) askPrivatelyAgain(cid)
             else if (Date.now() - entry.aliveMs > privateStallMs) finishPrivate(cid, privateFailed)
@@ -6125,8 +6152,13 @@ Item {
             return
         }
         started.asked = true
+        var held = privateAsking
+        if (held)
+            fetchStatusChanged(started.openWork || started.work,
+                               "Your private download is opening its route through the mixnet. Storage does that first, so this book waits a few seconds.")
         function asked(accepted) {
             if (job !== started) return
+            if (held) fetchStatusChanged(started.openWork || started.work, "Downloading…")
             // storage_module_plugin.h:350-356 — downloadToUrl is asynchronous;
             // ok means the download was dispatched. Completion arrives via
             // storageDownloadDone (or jobPoll if events are dropped).

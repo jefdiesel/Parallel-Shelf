@@ -92,6 +92,7 @@ Item {
     property var editingWork: null
     property var stoppingWork: null
     property var choosingWork: null    // the book the Download popup is about
+    property string privateNotice: ""  // what `notice` last said about a private download
     property bool stopFinished: false
     property string stopResultText: ""
     property bool stopResultOk: true
@@ -1800,9 +1801,11 @@ Item {
     function downloadPrivately() {
         var work = choosingWork
         closeDownload()
-        notice = "“" + work.title + "” is downloading privately. You can keep using Parallel Shelf."
         library.downloadPrivately(work, true)
+        sayPrivate(work, library.privateNote(work.cid))
     }
+
+    function sayPrivate(work, note) { notice = privateNotice = "“" + work.title + "”: " + note }
 
     function openEdit(work) {
         if (!work) return
@@ -2077,10 +2080,14 @@ Item {
 
         onFetchStatusChanged: function (work, note) {
             if (root.isOpen(root.reading, work))
-                root.readingNote = note
+                root.readingNote = note + library.privateFact(work.cid)
             // A Save waiting for Storage says so too.
             if (root.saving && work && root.saving.id === work.id)
                 root.notice = note
+            // Kept up to date until something else is said here.
+            else if (work && library.privateFetches[work.cid] && root.notice && root.notice === root.privateNotice
+                     && root.notice.indexOf("“" + work.title + "”: ") === 0)
+                root.sayPrivate(work, note)
         }
 
         onTextReady: function (work, text) {
@@ -2595,7 +2602,8 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             y: root.narrow ? (noticeText.visible ? noticeText.y + noticeText.height : gutenberg.y + gutenberg.height) + 10
-                           : Math.max(96, gutenberg.y + gutenberg.height + 6)
+                           : Math.max(96, gutenberg.y + gutenberg.height + 6,
+                                      noticeText.visible ? noticeText.y + noticeText.height + 6 : 0)
             anchors.leftMargin: 18
             anchors.rightMargin: 18
             pal: root.roomPal
@@ -2827,9 +2835,9 @@ Item {
         pal: root.pal
         work: root.choosingWork
         status: {
-            var _rev = library.cidProgressRev
+            var _rev = library.privateRev
             var cid = work ? work.cid : ""
-            return library.privateFetches[cid] ? library.privateNote(cid) : ""
+            return library.privateFetches[cid] ? library.privateNote(cid) + library.privateFact(cid) : ""
         }
         onNormalRequested: root.downloadNormally()
         onPrivateRequested: root.downloadPrivately()

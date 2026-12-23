@@ -113,12 +113,12 @@ Item {
             press(ben, "cardPrivateButton")
             tryVerify(function () { return popup(ben).visible }, 3000, "the popup explains it first")
             compare(asked(ben, "downloadToUrl", work.cid).length, 0, "nothing is fetched before you choose")
-            verify(findChild(popup(ben), "shelf.download.private.text").text.indexOf("mixnet") > 0)
-            verify(findChild(popup(ben), "shelf.download.private.text").text.indexOf("minute") > 0, "says how long")
+            verify(findChild(popup(ben), "shelf.download.private.text").text.indexOf("through the mixnet") > 0)
+            verify(findChild(popup(ben), "shelf.download.private.text").text.indexOf("about 2 minutes") > 0, "says how long")
 
             press(ben, "shelf.download.private")
             verify(!popup(ben).visible)
-            verify(ben.shelf.notice.indexOf("privately") > 0, ben.shelf.notice)
+            verify(ben.shelf.notice.indexOf("“Quiet Book”: Finding a route through the mixnet.") === 0, ben.shelf.notice)
             tryVerify(function () { return savedPath !== "" }, 8000, "saved to Downloads")
             compare(Bytes.readFile(savedPath), body)
             compare(asked(ben, "downloadToUrl", work.cid).length, 1)
@@ -192,21 +192,48 @@ Item {
             tryVerify(function () { return asked(ben, "downloadToUrl", slow.cid).length === 1 }, 3000)
             var dest = ben.basecamp.lastDownloadToUrlDest
 
+            verify(ben.shelf.notice.indexOf("about a minute") > 0, ben.shelf.notice)
+            ben.shelf.library.privateFetches[slow.cid].aliveMs -= 100000
+            tryVerify(function () { return ben.shelf.notice.indexOf("“Slow Book”: Still finding a route") === 0 }, 3000, ben.shelf.notice)
+
+            // A long title does not push the line into the search box.
+            var line = findChild(ben.shelf, "shelf.notice")
+            var search = findChild(ben.shelf, "shelf.search")
+            ben.shelf.notice = "A long title. ".repeat(20) + ben.shelf.notice
+            verify(line.lineCount > 2)
+            tryVerify(function () { return search.y >= line.y + line.height }, 1000, "the search box makes room")
+            ben.shelf.notice = ""
+
+            // Storage sets up a private download before it answers others.
             ben.basecamp.hangDownloadToUrl = false
+            ben.shelf.library.privateAsking = true
+            var said = []
+            ben.shelf.library.fetchStatusChanged.connect(function (w, note) { if (w.cid === other.cid) said.push(note) })
             ben.shelf.open(other)
             tryVerify(function () { return ben.shelf.readingPages.length > 0 }, 5000, "the other book opens")
+            verify(said[0].indexOf("this book waits a few seconds") > 0, said[0])
+            compare(said[1], "Downloading…")
             ben.shelf.closeReader()
 
             // Opening the slow one waits for the private download.
             ben.shelf.open(slow)
-            tryVerify(function () { return ben.shelf.readingNote.indexOf("privately") > 0 }, 3000, ben.shelf.readingNote)
+            tryVerify(function () { return ben.shelf.readingNote.indexOf("mixnet") > 0 }, 3000, ben.shelf.readingNote)
             verify(TestFileBytes.writePiece(dest, 0, body.substring(0, 50)))
             tryVerify(function () { return ben.shelf.readingNote.indexOf("%") > 0 }, 3000, "says how far it is")
+
+            // The longer waits are explained, in the book view, the popup and
+            // the line on the shelf.
+            var lib = ben.shelf.library
+            verify(ben.shelf.readingNote.indexOf("How the mixnet works, 1 of 6") > 0, ben.shelf.readingNote)
+            lib.privateFetches[slow.cid].startMs -= 15000
+            tryVerify(function () { return ben.shelf.readingNote.indexOf("How the mixnet works, 2 of 6") > 0 }, 3000, ben.shelf.readingNote)
+            lib.privateFetches[slow.cid].aliveMs -= 30000
+            tryVerify(function () { return ben.shelf.readingNote.indexOf("route is slow") > 0 }, 3000, ben.shelf.readingNote)
             var card = findChild(ben.shelf, "rightCase").cardByCid.get(slow.cid)
             verify(findChild(card, "cardFetchBar").visible, "on its card too")
             verify(findChild(card, "cardFetchPct").text.indexOf("%") > 0)
             askFor(ben, slow)
-            verify(findChild(popup(ben), "shelf.download.status").text.indexOf("%") > 0)
+            verify(findChild(popup(ben), "shelf.download.status").text.indexOf("%. The route is slow") > 0)
             press(ben, "shelf.download.normal")
             verify(!popup(ben).visible, "Close leaves it running")
             askFor(ben, slow)
@@ -259,7 +286,7 @@ Item {
             lib.privateStallMs = 200
             ben.shelf.open(other)
             tryVerify(function () { return ben.shelf.readingFailed }, 5000)
-            verify(ben.shelf.readingNote.indexOf("did not finish") > 0, ben.shelf.readingNote)
+            verify(ben.shelf.readingNote.indexOf("did not get through") > 0, ben.shelf.readingNote)
             ben.shelf.closeReader()
             onlyPrivate(ben, other.cid)
         }

@@ -4,7 +4,7 @@ What changed in each version of Parallel Shelf, newest first.
 
 ## 0.3.17
 
-- **Private downloads.** **Download** now asks how when the book is not on your computer yet, and says what each way does. **Normal** works as before. **Private** goes through the Logos mixnet, a chain of other computers, so nobody can easily tell who asked for the book. It takes minutes instead of seconds, and you can use the app meanwhile. Point at a book on Parallel Shelf to find **Private download** before you open it, because opening a book fetches it the normal way.
+- **Private downloads.** **Download** now asks how when the book is not on your computer yet, and says what each way does. **Normal** works as before. **Private** goes through the Logos mixnet, a chain of other computers, so nobody can easily tell who asked for the book. It takes minutes instead of seconds; the app says how long, how far it is and why it waits, with short facts about how the mixnet works, and you can use it meanwhile. Point at a book on Parallel Shelf to find **Private download** before you open it, because opening a book fetches it the normal way.
 - **A private book is not shared on.** Your computer never offers it to others, also not after a restart, and the list it sends does not show that you have it. If the download breaks off, it goes on from where it was.
 
 ## 0.3.16

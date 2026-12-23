@@ -7651,12 +7651,19 @@ Item {
         }
     }
 
+    function forgetArchiveIdForPath(path) {
+        var p = Catalog.pathOf(path)
+        // Copied, not deleted from (see Catalog.without).
+        if (p && archiveIdByPath[p])
+            archiveIdByPath = Catalog.without(archiveIdByPath, p)
+    }
+
     // Cancel (or a newer download) drops the previous one. Once shared, the file is the book's source.
     function discardStagedPath(path) {
         var p = Catalog.pathOf(path)
         if (!p) return
         if (fetchedForAdd === p) fetchedForAdd = ""
-        if (archiveIdByPath[p]) archiveIdByPath = Catalog.without(archiveIdByPath, p)
+        forgetArchiveIdForPath(p)
         if (fetchedBatchForAdd && fetchedBatchForAdd.length) {
             var kept = []
             var i
@@ -7686,6 +7693,7 @@ Item {
         var p = Catalog.pathOf(path)
         if (!p) return
         if (fetchedForAdd === p) fetchedForAdd = ""
+        forgetArchiveIdForPath(p)
         if (!fetchedBatchForAdd || !fetchedBatchForAdd.length) return
         var kept = []
         var i
@@ -8954,6 +8962,7 @@ Item {
         announce(true)
         if (forThisShare) {
             var title = draft ? draft.title : ""
+            forgetArchiveIdForPath(fileSource)
             endShare()
             if (batchSharing) {
                 _completeBatchStep(true, "")
@@ -8994,6 +9003,7 @@ Item {
                 failShare("Logos Storage did not answer. Try again.")
             } else {
                 var title = draft ? draft.title : ""
+                forgetArchiveIdForPath(fileSource)
                 endShare()
                 if (batchSharing) {
                     _completeBatchStep(true, "")

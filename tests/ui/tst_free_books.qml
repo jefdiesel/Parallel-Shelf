@@ -1118,8 +1118,8 @@ Item {
             return raw ? Bytes.base64(raw) : ""
         }
 
-        function makeCoverPdf(relPath) {
-            var stream = "0.1 0.2 0.5 rg 10 10 180 280 re f\n"
+        function makeCoverPdf(relPath, tag) {
+            var stream = "0.1 0.2 0.5 rg 10 10 180 280 re f\n% " + String(tag || "cover") + "\n"
             var objs = [
                 "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
                 "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
@@ -1212,6 +1212,76 @@ Item {
 
             shareIaPdfWithCover("blankplaceholder00", "Blank Cover Book", blankB64, "blank IA cover")
             shareIaPdfWithCover("tinyplaceholder00", "Tiny Cover Book", tinyB64, "tiny IA cover")
+        }
+
+        function test_ia_archive_id_by_path_cleared_after_share() {
+            var pdf1 = makeCoverPdf("ia-leak-1.pdf", "book1")
+            var pdf2 = makeCoverPdf("ia-leak-2.pdf", "book2")
+            var pdf3 = makeCoverPdf("ia-leak-3.pdf", "book3")
+            var cover = iaCoverBase64()
+            var files = {}
+            files["singlebook00"] = { title: "Single IA Book", pdf: { path: pdf1 } }
+            files["batchbook01"] = { title: "Batch IA One", pdf: { path: pdf2 } }
+            files["batchbook02"] = { title: "Batch IA Two", pdf: { path: pdf3 } }
+            var rows = [
+                { id: "singlebook00", title: "Single IA Book", authors: "Author A", year: 1890, language: "eng", downloads: 50 },
+                { id: "batchbook01", title: "Batch IA One", authors: "Author B", year: 1891, language: "eng", downloads: 40 },
+                { id: "batchbook02", title: "Batch IA Two", authors: "Author C", year: 1892, language: "eng", downloads: 30 }
+            ]
+            var ana = install({
+                sandboxImagesEnabled: true,
+                iaSearchRows: rows,
+                archiveFiles: files,
+                iaCoverBase64: cover
+            })
+            running(ana)
+            var lib = ana.shelf.library
+            var fb = openFreeBooks(ana)
+            var up = ana.shelf.uploadPanel
+
+            // Single IA share via batch flow (1 book) and direct library.share() both clear archiveIdByPath.
+            waitForRendering(fb.iaTabButton)
+            mouseClick(fb.iaTabButton)
+            fb.iaSearchInput.text = "IA"
+            waitForRendering(fb.iaSearchButton)
+            mouseClick(fb.iaSearchButton)
+            tryVerify(function () { return !fb.busy && fb.iaRows.length === 3 }, 5000)
+
+            var c1 = findChild(fb, "shelf.free.ia.check.batchbook01")
+            var c2 = findChild(fb, "shelf.free.ia.check.batchbook02")
+            verify(c1 && c2)
+            waitForRendering(c1)
+            mouseClick(c1)
+            mouseClick(c2)
+            waitForRendering(fb.iaPdfButton)
+            mouseClick(fb.iaPdfButton)
+            waitForRendering(fb.iaGetSelectedButton)
+            mouseClick(fb.iaGetSelectedButton)
+            tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 2 }, 10000)
+            var p1 = Catalog.pathOf(up.batchItems[0].path)
+            var p2 = Catalog.pathOf(up.batchItems[1].path)
+            compare(lib.archiveIdByPath[p1], "batchbook01", "staged batch book 1 recorded in archiveIdByPath")
+            compare(lib.archiveIdByPath[p2], "batchbook02", "staged batch book 2 recorded in archiveIdByPath")
+
+            waitForRendering(up.batchShareButton)
+            mouseClick(up.batchShareButton)
+            tryVerify(function () { return !up.batchSharing && lib.works.length === 2 }, 20000)
+            compare(Object.keys(lib.archiveIdByPath).length, 0,
+                    "batch share drops archiveIdByPath entries after sharing")
+
+            // Direct single share of an IA-staged file also drops its entry.
+            var singleReady = ""
+            var onReady = function (stagedPath) { singleReady = stagedPath }
+            lib.freeBookReady.connect(onReady)
+            lib.startFreeBookFetch("archive", "singlebook00", "Single IA Book", "Author A", "", false, "pdf")
+            tryVerify(function () { return singleReady.length > 0 }, 8000, "single IA book staged")
+            lib.freeBookReady.disconnect(onReady)
+            var ps = Catalog.pathOf(singleReady)
+            compare(lib.archiveIdByPath[ps], "singlebook00", "staged single book recorded in archiveIdByPath")
+            lib.share("Single IA Book", "Author A", ps)
+            tryVerify(function () { return !lib.sharing && lib.works.length === 3 }, 20000, "single IA book shared")
+            compare(Object.keys(lib.archiveIdByPath).length, 0,
+                    "single share drops archiveIdByPath entry after sharing")
         }
     }
 }

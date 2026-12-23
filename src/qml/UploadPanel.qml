@@ -467,7 +467,7 @@ Rectangle {
                 font.family: "Georgia"
             }
 
-            Text {
+            ShelfText {
                 objectName: "shelf.add.batchWarning"
                 width: parent.width
                 wrapMode: Text.WordWrap
@@ -566,7 +566,7 @@ Rectangle {
                         }
                     }
 
-                    Text {
+                    ShelfText {
                         objectName: "shelf.add.batchMeta." + batchRow.index
                         width: parent.width
                         elide: Text.ElideRight
@@ -576,7 +576,7 @@ Rectangle {
                         text: Catalog.reviewRowMeta(batchRow.modelData)
                     }
 
-                    Text {
+                    ShelfText {
                         objectName: "shelf.add.batchOcrNote." + batchRow.index
                         visible: text.length > 0
                         width: parent.width
@@ -587,7 +587,7 @@ Rectangle {
                         text: Catalog.reviewRowOcrNote(batchRow.modelData)
                     }
 
-                    Text {
+                    ShelfText {
                         objectName: "shelf.add.batchYearNote." + batchRow.index
                         visible: text.length > 0
                         width: parent.width
@@ -598,7 +598,7 @@ Rectangle {
                         text: Catalog.reviewRowYearNote(batchRow.modelData)
                     }
 
-                    Text {
+                    ShelfText {
                         objectName: "shelf.add.batchStatus." + batchRow.index
                         visible: batchRow.rowStatus !== "ready"
                         width: parent.width
@@ -645,7 +645,7 @@ Rectangle {
                 }
             }
 
-            Text {
+            ShelfText {
                 id: batchNoteText
                 objectName: "shelf.add.batchNote"
                 width: parent.width

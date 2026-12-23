@@ -1977,7 +1977,7 @@ Item {
         TextMetrics {
             id: tipTitleMetrics
             font.pixelSize: 13
-            font.family: "Avenir Next"
+            font.family: "Public Sans"
             font.weight: Font.DemiBold
             text: tooltipTitle.text
         }
@@ -1985,7 +1985,7 @@ Item {
         TextMetrics {
             id: tipAuthorMetrics
             font.pixelSize: 12
-            font.family: "Avenir Next"
+            font.family: "Public Sans"
             text: tooltipAuthor.text
         }
 
@@ -2013,7 +2013,7 @@ Item {
                 width: Math.max(40, Math.min(spineTooltip.textMaxW,
                                              Math.ceil(Math.max(tipTitleMetrics.width, tipAuthorMetrics.width)) + 2))
 
-                Text {
+                ShelfText {
                     id: tooltipTitle
                     objectName: "spineTooltipTitle"
                     width: parent.width
@@ -2023,12 +2023,11 @@ Item {
                     textFormat: Text.PlainText
                     color: "#f5fbff"
                     font.pixelSize: 13
-                    font.family: "Avenir Next"
                     font.weight: Font.DemiBold
                     text: bay.hoveredSpineWork ? Catalog.cleanText(bay.hoveredSpineWork.title || bay.hoveredSpineWork.filename, Catalog.TITLE_MAX) : ""
                 }
 
-                Text {
+                ShelfText {
                     id: tooltipAuthor
                     objectName: "spineTooltipAuthor"
                     width: parent.width
@@ -2039,7 +2038,6 @@ Item {
                     textFormat: Text.PlainText
                     color: "#d0dce4"
                     font.pixelSize: 12
-                    font.family: "Avenir Next"
                     text: bay.hoveredSpineWork ? Catalog.cleanText(bay.hoveredSpineWork.author, Catalog.AUTHOR_MAX) : ""
                 }
             }

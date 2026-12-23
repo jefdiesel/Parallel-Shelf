@@ -125,7 +125,7 @@ Item {
             anchors.centerIn: parent
             rotation: 90
 
-            Text {
+            ShelfText {
                 id: authorEl
                 objectName: "spineAuthor"
                 visible: spine.authorSurname.length > 0 && rotatedSlot.width >= 70
@@ -139,7 +139,6 @@ Item {
                 color: spine.inkColor
                 opacity: 0.85
                 font.pixelSize: 10
-                font.family: "Avenir Next"
             }
 
             Text {

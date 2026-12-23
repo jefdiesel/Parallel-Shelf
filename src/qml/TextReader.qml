@@ -848,37 +848,15 @@ Item {
             width: textScroll.width
             height: reader.verticalPad + (reader.hasNextChapter ? 72 : 8)
 
-            Rectangle {
+            ShelfButton {
                 id: nextChapterButton
                 objectName: "textNextChapter"
-                visible: reader.hasNextChapter
+                visible: reader.hasNextChapter && !!reader.pal
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: 16
-                width: nextChapterLabel.implicitWidth + 36
-                height: 36
-                radius: 6
-                color: nextChapterMouse.containsMouse
-                       ? (reader.pal ? reader.pal.paperDeep : "#e7dfd0")
-                       : (reader.pal ? reader.pal.paper : "#f3eee4")
-                border.color: reader.pal ? reader.pal.line : "#d5cec0"
-
-                Text {
-                    id: nextChapterLabel
-                    anchors.centerIn: parent
-                    text: "Next chapter \u203a"
-                    textFormat: Text.PlainText
-                    color: reader.pal ? reader.pal.tealDeep : "#4f686f"
-                    font.family: "Georgia"
-                    font.pixelSize: 15
-                }
-
-                MouseArea {
-                    id: nextChapterMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: reader.requestNextChapter()
-                }
+                pal: reader.pal
+                text: "Next chapter \u203a"
+                onClicked: reader.requestNextChapter()
             }
         }
 

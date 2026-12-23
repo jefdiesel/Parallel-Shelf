@@ -2836,7 +2836,8 @@ Item {
             }
         }
 
-        Rectangle {
+        // Covers | Spines, as two of the Logos buttons (the one shown is active).
+        Row {
             id: viewSwitch
             objectName: "shelf.viewSwitch"
             z: 9
@@ -2844,92 +2845,32 @@ Item {
             anchors.rightMargin: 18
             y: search.y
             height: search.height
-            width: viewSwitchRow.implicitWidth + 6
-            radius: 6
-            color: root.roomPal.white
-            border.width: 1
-            border.color: root.roomPal.line
+            spacing: 4
 
-            Row {
-                id: viewSwitchRow
-                anchors.centerIn: parent
-                spacing: 2
+            ShelfButton {
+                id: coversBtn
+                objectName: "shelf.view.covers"
+                height: viewSwitch.height
+                pal: root.roomPal
+                compact: true
+                active: root.shelfView !== "spines"
+                text: "Covers"
+                Accessible.role: Accessible.Button
+                Accessible.name: "Covers"
+                onClicked: root.setShelfView("covers")
+            }
 
-                Rectangle {
-                    id: coversBtn
-                    objectName: "shelf.view.covers"
-                    readonly property bool selected: root.shelfView !== "spines"
-                    width: Math.max(58, coversLabel.implicitWidth + 18)
-                    height: viewSwitch.height - 6
-                    radius: 4
-                    color: selected ? root.roomPal.teal
-                                    : (coversArea.containsMouse ? root.roomPal.paper : "transparent")
-                    border.width: activeFocus ? 2 : 0
-                    border.color: root.roomPal.ink
-                    activeFocusOnTab: true
-                    Accessible.role: Accessible.Button
-                    Accessible.name: "Covers"
-                    Keys.onReturnPressed: root.setShelfView("covers")
-                    Keys.onEnterPressed: root.setShelfView("covers")
-                    Keys.onSpacePressed: root.setShelfView("covers")
-
-                    Text {
-                        id: coversLabel
-                        anchors.centerIn: parent
-                        text: "Covers"
-                        textFormat: Text.PlainText
-                        color: coversBtn.selected ? root.roomPal.white : root.roomPal.ink
-                        font.pixelSize: 12
-                        font.family: "Avenir Next"
-                        font.weight: coversBtn.selected ? Font.DemiBold : Font.Normal
-                    }
-
-                    MouseArea {
-                        id: coversArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.setShelfView("covers")
-                    }
-                }
-
-                Rectangle {
-                    id: spinesBtn
-                    objectName: "shelf.view.spines"
-                    readonly property bool selected: root.shelfView === "spines"
-                    width: Math.max(58, spinesLabel.implicitWidth + 18)
-                    height: viewSwitch.height - 6
-                    radius: 4
-                    color: selected ? root.roomPal.teal
-                                    : (spinesArea.containsMouse ? root.roomPal.paper : "transparent")
-                    border.width: activeFocus ? 2 : 0
-                    border.color: root.roomPal.ink
-                    activeFocusOnTab: true
-                    Accessible.role: Accessible.Button
-                    Accessible.name: "Spines"
-                    Keys.onReturnPressed: root.setShelfView("spines")
-                    Keys.onEnterPressed: root.setShelfView("spines")
-                    Keys.onSpacePressed: root.setShelfView("spines")
-
-                    Text {
-                        id: spinesLabel
-                        anchors.centerIn: parent
-                        text: "Spines"
-                        textFormat: Text.PlainText
-                        color: spinesBtn.selected ? root.roomPal.white : root.roomPal.ink
-                        font.pixelSize: 12
-                        font.family: "Avenir Next"
-                        font.weight: spinesBtn.selected ? Font.DemiBold : Font.Normal
-                    }
-
-                    MouseArea {
-                        id: spinesArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.setShelfView("spines")
-                    }
-                }
+            ShelfButton {
+                id: spinesBtn
+                objectName: "shelf.view.spines"
+                height: viewSwitch.height
+                pal: root.roomPal
+                compact: true
+                active: root.shelfView === "spines"
+                text: "Spines"
+                Accessible.role: Accessible.Button
+                Accessible.name: "Spines"
+                onClicked: root.setShelfView("spines")
             }
         }
 

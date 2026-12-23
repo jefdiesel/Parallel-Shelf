@@ -1294,6 +1294,28 @@ Item {
     // pages from (a book that came from memory is saved to a hold first).
     property bool readerSourceReady: false
 
+    // Someone else's book that is still "Opening…" after a while: say why it
+    // may be slow (Storage keeps looking for up to 30 s before it gives up).
+    property int openSlowHintMs: 8000
+    readonly property string openSlowNote: "Opening… still looking for this book. The person who shared it may be offline right now."
+    Timer {
+        id: openSlowHint
+        property var work: null
+        interval: root.openSlowHintMs
+        repeat: false
+        onTriggered: {
+            var w = openSlowHint.work
+            if (!w || !root.isOpen(root.reading, w) || root.isOwn(w))
+                return
+            // A private download says what the mixnet is doing instead.
+            if (library.privateFetches[w.cid] || library.isPrivate(w.cid))
+                return
+            if (root.readingNote !== "Opening…" || (Number(library.fetchProgress) || 0) > 0)
+                return
+            root.readingNote = root.openSlowNote
+        }
+    }
+
     function readerScrolls() {
         return !!(reader && reader.scrollPdf)
     }
@@ -1786,6 +1808,8 @@ Item {
             reading = work
             readingPages = []
             readingNote = "Opening…"
+            openSlowHint.work = work
+            openSlowHint.restart()
             readingFailed = false
             readingPdf = ""
             readerSourceReady = false
@@ -1899,6 +1923,7 @@ Item {
     }
 
     function closeReader() {
+        openSlowHint.stop()
         if (reading && reading.cid && readingEpub && reader
                 && reader.textReader.screenCount > 0
                 && reader.textReader.layoutReady

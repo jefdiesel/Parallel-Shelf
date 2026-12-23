@@ -335,6 +335,38 @@ Item {
             compare(ana.basecamp.downloads, 0, "no catalog was fetched")
         }
 
+        function test_slow_open_says_the_sharer_may_be_offline() {
+            var ana = install({ hangDownloadToUrl: true })
+            running(ana)
+            ana.shelf.openSlowHintMs = 300
+            // A book from someone who is not online: Storage never answers.
+            var stranger = {
+                id: "far-away-1",
+                title: "Far Away Book",
+                author: "Someone Else",
+                kind: "book",
+                filename: "far-away.pdf",
+                cid: "zDvZRwzmAHbMdm6WVMmCnwKBYz2DRgD7zxRkiNfdBQkTLqqmSdFX",
+                size: 123456,
+                addedAt: Date.now()
+            }
+            ana.shelf.open(stranger)
+            compare(ana.shelf.readingNote, "Opening…", "first the plain wait")
+            tryVerify(function () { return ana.basecamp.lastDownloadToUrlDest.length > 0 }, 5000,
+                      "the download has started")
+            tryVerify(function () { return ana.shelf.readingNote === ana.shelf.openSlowNote }, 3000,
+                      "a slow open says the sharer may be offline")
+            verify(ana.shelf.readerPanel.fetching, "the wait bar stays up")
+            ana.shelf.closeReader()
+            // Your own book never gets the hint.
+            share(ana, "Near Book", "Ana", "file://" + file("near.txt", Bytes.utf8("Right here at home.")))
+            has(ana, 1)
+            ana.shelf.open(ana.shelf.library.works[0])
+            wait(700)
+            verify(ana.shelf.readingNote !== ana.shelf.openSlowNote, "no offline hint for your own book")
+            ana.shelf.closeReader()
+        }
+
         function test_a_book_reaches_someone_else() {
             var ana = install()
             var ben = install()

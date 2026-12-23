@@ -324,7 +324,9 @@ Rectangle {
     }
 
     // Up/Down arrow keys: scroll the page; at its top or bottom edge (or when
-    // the whole page fits) turn the page, as the mouse wheel does.
+    // the whole page fits) turn the page, as the mouse wheel does. The one
+    // place the reader's Up/Down go: the scrolling PDF view, the text column,
+    // or the one-page view.
     readonly property int arrowStep: 60
     function arrowScroll(dir) {
         if (!panel.visible || !panel.hasActiveContent)
@@ -333,6 +335,16 @@ Rectangle {
         var ps = panel.scrollPdf ? pdfScrollLoader.item : null
         if (ps) {
             ps.scrollBy(dir * panel.arrowStep)
+            return
+        }
+        // Text (EPUBs, PDF Text mode) scrolls as one column: two lines a
+        // press. At the top or end of the chapter the page turns, as above.
+        if (panel.inTextReader) {
+            var lines = Math.round(textReader.wheelStep * 2 / 3)
+            if (!textReader.scrollBy(dir * lines)) {
+                if (dir > 0) panel.nextPage("")
+                else panel.prevPage("")
+            }
             return
         }
         var f = null
@@ -1407,8 +1419,11 @@ Rectangle {
                 panel.focusReader()
                 mouse.accepted = false
             }
+            // The text scrolls with the trackpad or wheel, line by line.
             onWheel: function (wheel) {
-                panel.handlePageWheel(wheel, null)
+                if (panel.visible && panel.inTextReader)
+                    textReader.wheelScroll(wheel)
+                wheel.accepted = true
             }
         }
     }

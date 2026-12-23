@@ -1290,6 +1290,46 @@ Item {
 
     property int paintGen: 0
     property int paintTimeoutMs: 30000
+    // Scrolling PDF reader: true once core has a file to draw this book's
+    // pages from (a book that came from memory is saved to a hold first).
+    property bool readerSourceReady: false
+
+    function readerScrolls() {
+        return !!(reader && reader.scrollPdf)
+    }
+
+    // The file core draws from: the saved hold first (written from bytes
+    // that were checked), then the download.
+    function readerPaintPath(work) {
+        var hold = (library && typeof library.cardHold === "function") ? (library.cardHold(work) || "") : ""
+        if (hold)
+            return hold
+        return (library && typeof library.destPath === "function") ? (library.destPath(work) || "") : ""
+    }
+
+    // PdfScroll.qml asks for each page it is about to show.
+    function requestReaderPage(index, width, done) {
+        var work = root.reading
+        if (typeof done !== "function")
+            return
+        if (!work || !Catalog.isPdf(root.readingPdf)) {
+            done(root.noImage("Could not draw this page."))
+            return
+        }
+        disk.paintPdfCid = work.cid || ""
+        disk.paintPdfPath = root.readerPaintPath(work)
+        // One page is drawn at a time, as in the one-page view: PdfScroll asks
+        // for one page and then for the one nearest the reader, so pages
+        // scrolled or skipped past are never drawn.
+        root.pageDrawing = true
+        root.requestSandboxPage(work.cid, index, width, function (res) {
+            root.pageDrawing = false
+            var after = root.pageAfter
+            root.pageAfter = null
+            if (after) Qt.callLater(after)
+            done(res)
+        })
+    }
     property bool paintFailed: false
 
     Timer {
@@ -1454,6 +1494,12 @@ Item {
 
     function paintCorePage(work, page) {
         if (!work || !Catalog.isPdf(root.readingPdf)) return
+        // The scrolling reader asks core for its own pages.
+        if (root.readerScrolls()) {
+            paintWatch.stop()
+            paintWait.stop()
+            return
+        }
         var gen = ++root.paintGen
         root.paintFailed = false
         if (String(root.readingNote).indexOf("Could not draw") === 0)
@@ -1742,6 +1788,7 @@ Item {
             readingNote = "Opening…"
             readingFailed = false
             readingPdf = ""
+            readerSourceReady = false
             root.clearReaderPdfUrl()
             root.holdPageAhead("")
             readingPath = ""
@@ -1878,6 +1925,7 @@ Item {
         readingEpub = false
         readingPages = []
         readingPdf = ""
+        readerSourceReady = false
         root.clearReaderPdfUrl()
         root.holdPageAhead("")
         readingPath = ""
@@ -2154,6 +2202,40 @@ Item {
             }
             root.readingNote = ""
             if (!Catalog.isPdf(pdf)) return
+            if (root.readerScrolls()) {
+                // A book that came from memory (or one of yours with no hold
+                // yet) is saved first, so core has a file for every page and a
+                // failed download cannot take it away mid-read.
+                var from = String(library.lastFetchFrom || "")
+                var fromMemory = from === "lastShare" || from === "ram" || from === "memory"
+                // Only your own books and kept ones get a hold (as in keepWork).
+                var needHold = !Catalog.isPageStub(pdf)
+                        && (library.isMine(work) || (fromMemory && library.isKept(work)))
+                if (needHold && typeof disk.persistHold === "function") {
+                    root.readerSourceReady = false
+                    var hint = library && library.lastShareFile ? library.lastShareFile[work.cid] : ""
+                    disk.persistHold(work.cid, pdf, function (ok, holdPath) {
+                        if (ok && holdPath && !library.isMine(work) && !library.isKept(work)) {
+                            // Removed while the copy was made: as in keepWork,
+                            // a late hold must not bring its record back.
+                            if (typeof disk.forgetHold === "function")
+                                disk.forgetHold(work.cid, function () {})
+                        } else if (ok && holdPath) {
+                            library.rememberHold(work.cid, holdPath)
+                            library.dropCachedBytes(work.cid)
+                        } else {
+                            console.log("parallel-shelf: reader could not save " + work.cid + " for drawing")
+                        }
+                        if (root.isOpen(root.reading, work))
+                            root.readerSourceReady = true
+                    }, hint)
+                } else {
+                    root.readerSourceReady = true
+                }
+                if (root.hasSandboxImagesApi())
+                    root.paintCover(work.cid)
+                return
+            }
             // Core copyFile of the Choose/stage PDF into the hold, then
             // QFile-writes page-<cid>-N.png to PdfPages.pathFor (this Loader
             // document). Image.source is that relative name. Never file://,
@@ -2785,6 +2867,8 @@ Item {
         pdfBytes: root.readingPdf
         progress: library.fetchProgress
         pdfUrl: root.readingPdfUrl
+        pageHost: root
+        pageSourceReady: root.readerSourceReady
         showingEpub: root.readingEpub
         textMode: root.readingTextMode
         textChapters: (root.readingEpubInfo && root.readingEpubInfo.chapters) ? root.readingEpubInfo.chapters : []

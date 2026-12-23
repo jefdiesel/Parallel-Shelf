@@ -484,7 +484,7 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   assert.match(reader, /zoomBar/)
   assert.match(reader, /zoomSlider/)
   assert.match(reader, /objectName: "pdfPan"/)
-  assert.match(reader, /interactive: panel.showingPdf && panel.zoom > 1.02/)
+  assert.match(reader, /interactive: panel.showingPdf && !panel.scrollPdf && panel.zoom > 1.02/)
   assert.match(pdfPages, /loadRetry/)
   assert.match(pdfPages, /interval: 200/)
   assert.match(pdfPages, /dest skip core/)
@@ -889,4 +889,34 @@ test("a share holds cover book downloads, and the cover wait starts with the fir
   assert.match(pump, /storageState !== "running" \|\| shareActive/)
   assert.match(bookcase, /!graceTimer\.running && \(bay\.works \|\| \[\]\)\.length > 0\)/)
   assert.doesNotMatch(bookcase, /Component\.onCompleted: \{\s*bay\.syncWorkModel\(\)\s*graceTimer\.start\(\)/)
+})
+
+test("a PDF scrolls like a document when Basecamp has SandboxImages", () => {
+  const reader = readFileSync(new URL("../src/qml/ReaderPanel.qml", import.meta.url), "utf8")
+  const scroll = readFileSync(new URL("../src/qml/PdfScroll.qml", import.meta.url), "utf8")
+  const main = readFileSync(new URL("../src/qml/Main.qml", import.meta.url), "utf8")
+  const files = readFileSync(new URL("../src/qml/FileBytes.qml", import.meta.url), "utf8")
+  // Only QtQuick: the Basecamp sandbox allows no other import here.
+  assert.deepEqual(scroll.match(/^import .*$/gm), ["import QtQuick 2.15"])
+  assert.match(reader, /readonly property bool scrollPdf: panel\.showingPdf && !panel\.textMode/)
+  assert.match(reader, /source: Qt\.resolvedUrl\("PdfScroll\.qml"\)/)
+  assert.match(reader, /active: panel\.showingPdf && !panel\.scrollPdf/)
+  // The wheel turns pages only in the one-page view; the scroll view scrolls.
+  assert.match(reader, /visible: panel\.showingPdf && !panel\.scrollPdf && panel\.pages\.length > 0/)
+  // Pages are decoded off the main thread, nearest first, one at a time, and let go far behind.
+  assert.match(scroll, /asynchronous: true/)
+  assert.match(scroll, /property int maxInFlight: 1/)
+  assert.match(scroll, /property int keepPages: 8/)
+  // Pages are let go before the view is unloaded (and again on destruction).
+  assert.match(scroll, /function shutDown\(\) \{[\s\S]*?list\.releaseAll\(\)/)
+  assert.match(reader, /pdfScrollLoader\.item\.shutDown\(\)[\s\S]*?pdfScrollLoader\.active = panel\.scrollPdf/)
+  // Main draws through the same cached SandboxImages path, and never paints the one-page view while scrolling.
+  assert.match(main, /function requestReaderPage\(index, width, done\)/)
+  // One page is drawn at a time, in both views (pageDrawing).
+  assert.match(main, /root\.pageDrawing = true\s*root\.requestSandboxPage\(work\.cid, index, width, function \(res\) \{\s*root\.pageDrawing = false/)
+  assert.match(main, /if \(root\.readerScrolls\(\)\) \{\s*paintWatch\.stop\(\)/)
+  // Your own book, or a kept one opened from memory, is copied into a hold before any
+  // page is drawn; a hold that lands after the book was removed is forgotten (0.3.15).
+  assert.match(main, /library\.isMine\(work\) \|\| \(fromMemory && library\.isKept\(work\)\)/)
+  assert.match(main, /!library\.isMine\(work\) && !library\.isKept\(work\)\) \{[\s\S]*?disk\.forgetHold\(work\.cid/)
 })

@@ -458,16 +458,16 @@ Item {
             ]
         }
 
-        function test_ia_search_pick_two_get_pdf_review_and_share() {
+        function test_ia_search_pick_two_get_mixed_formats_review_and_share() {
             var files = {}
             files["prideprejudice00aust"] = {
                 title: "Pride and prejudice",
-                epub: { path: epubPath },
-                pdf: { base64: Qt.btoa("%PDF-1.4\n% Pride and prejudice, 1894 scan\n%%EOF\n") }
+                epub: { path: epubPath, size: 864127 },
+                pdf: { base64: Qt.btoa("%PDF-1.4\n% Pride and prejudice, 1894 scan\n%%EOF\n"), size: 2264137 }
             }
             files["prideprejudiceno00austuoft"] = {
                 title: "Pride and prejudice : a novel",
-                pdf: { base64: Qt.btoa("%PDF-1.4\n% Pride and prejudice, a novel, 1833 scan\n%%EOF\n") }
+                pdf: { base64: Qt.btoa("%PDF-1.4\n% Pride and prejudice, a novel, 1833 scan\n%%EOF\n"), size: 2264137 }
             }
             var cover = iaCoverBase64()
             verify(cover.length > 1000, "cover JPEG fixture read")
@@ -485,8 +485,10 @@ Item {
             verify(fb.creditLabel.text.indexOf("Project Gutenberg") >= 0
                    && fb.creditLabel.text.indexOf("Internet Archive") >= 0,
                    "credit line names Project Gutenberg and the Internet Archive with cutoff year")
+            compare(findChild(fb, "shelf.free.ia.formatEpub"), null, "no global EPUB toggle button")
+            compare(findChild(fb, "shelf.free.ia.formatPdf"), null, "no global PDF toggle button")
 
-            // Search: immediate feedback, then rows with title, author, year and source label.
+            // Search: immediate feedback, then rows with title, author, year, source label and size preview.
             fb.bookSearchInput.text = "pride austen"
             ana.basecamp.holdFreeBookCalls = true
             waitForRendering(fb.bookSearchButton)
@@ -506,11 +508,17 @@ Item {
             compare(fb.bookSearchButton.text, "Search")
             var meta = null
             var srcLabel = null
+            var sz0 = null
+            var sz1 = null
             tryVerify(function () {
                 meta = findChild(fb, "shelf.free.meta.prideprejudice00aust")
                 srcLabel = findChild(fb, "shelf.free.source.prideprejudice00aust")
+                sz0 = findChild(fb, "shelf.free.ia.size.prideprejudice00aust")
+                sz1 = findChild(fb, "shelf.free.ia.size.prideprejudiceno00austuoft")
                 return meta !== null && meta.visible && srcLabel !== null && srcLabel.visible
-            }, 3000, "row for prideprejudice00aust drawn")
+                    && sz0 !== null && sz0.text === "EPUB · 0.9 MB"
+                    && sz1 !== null && sz1.text === "PDF · 2.3 MB"
+            }, 5000, "rows show per-book format and size preview")
             compare(meta.text, "Austen, Jane, 1775-1817; Thomson, Hugh, 1860-1920, ill")
             compare(srcLabel.text, "· 1894 · Internet Archive")
             // Covers come through the core for drawn rows; nothing is downloaded.
@@ -519,9 +527,8 @@ Item {
                 return img !== null && String(img.source).length > 0
             }, 5000, "row shows the archive.org cover")
             compare(countCalls(ana, "parallel_shelf_core", "fetchArchiveToDir"), 0, "searching downloads no book")
-            compare(countCalls(ana, "parallel_shelf_core", "iaFiles"), 0, "searching reads no book details")
 
-            // Pick two books, then PDF.
+            // Pick two books (one comes as EPUB, the other as PDF — no global toggle).
             var c1 = findChild(fb, "shelf.free.check.prideprejudice00aust")
             var c2 = findChild(fb, "shelf.free.check.prideprejudiceno00austuoft")
             verify(c1 && c2, "check boxes drawn")
@@ -529,17 +536,9 @@ Item {
             mouseClick(c1)
             mouseClick(c2)
             compare(fb.selectedBooks.length, 2)
-            compare(fb.selectedCountLabel.text, "2 selected")
+            compare(fb.selectedCountLabel.text, "2 selected · about 3.1 MB")
+            compare(fb.largeWarningLabel.visible, false, "under 20 MB shows no large warning")
             compare(fb.getSelectedButton.text, "Get 2 books")
-            compare(fb.iaFormat, "epub", "EPUB is the default")
-            compare(fb.iaEpubButton.visible, true)
-            compare(fb.iaPdfButton.visible, true)
-            compare(fb.iaFormatNoteLabel.text, Catalog.FREE_IA_FORMAT_EPUB_NOTE)
-            waitForRendering(fb.iaPdfButton)
-            mouseClick(fb.iaPdfButton)
-            compare(fb.iaFormat, "pdf")
-            compare(fb.iaPdfButton.active, true)
-            compare(fb.iaFormatNoteLabel.text, Catalog.FREE_IA_FORMAT_PDF_NOTE)
 
             // Get: immediate feedback and step progress, one book at a time.
             ana.basecamp.holdFreeBookCalls = true
@@ -548,7 +547,6 @@ Item {
             compare(fb.batchGetting, true)
             compare(fb.getSelectedButton.enabled, false)
             compare(fb.getSelectedButton.text, "Getting…")
-            compare(fb.iaPdfButton.enabled, false, "format is fixed while getting")
             compare(fb.bookStatusLabel.text, "Getting 1 of 2: Pride and prejudice…")
             tryVerify(function () { return countCalls(ana, "parallel_shelf_core", "fetchArchiveToDir") === 1 }, 5000,
                       "the first download reaches the core")
@@ -565,15 +563,30 @@ Item {
                 if (call.module === "parallel_shelf_core" && call.method === "fetchArchiveToDir")
                     asked.push(call.args[0] + ":" + call.args[1])
             }
-            compare(asked, ["prideprejudice00aust:pdf", "prideprejudiceno00austuoft:pdf"])
+            compare(asked, ["prideprejudice00aust:auto", "prideprejudiceno00austuoft:auto"])
 
-            // Staged and shown in the review list like Gutenberg books.
+            // Staged and shown in the review list with per-book format, OCR note (EPUB only), and year note.
             tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 2 }, 8000,
                       "Add window switches to the review list with 2 books")
             compare(ana.shelf.library.works.length, 0, "nothing shared before pressing Share")
             var meta0 = findChild(up, "shelf.add.batchMeta.0")
-            verify(meta0 && meta0.text.indexOf("from Internet Archive") >= 0, "row credits the Internet Archive")
-            verify(String(up.batchItems[0].path).indexOf(".pdf") > 0, "the PDF was staged")
+            var meta1 = findChild(up, "shelf.add.batchMeta.1")
+            var ocr0 = findChild(up, "shelf.add.batchOcrNote.0")
+            var ocr1 = findChild(up, "shelf.add.batchOcrNote.1")
+            var yr0 = findChild(up, "shelf.add.batchYearNote.0")
+            var yr1 = findChild(up, "shelf.add.batchYearNote.1")
+            verify(meta0 && meta0.text.indexOf("EPUB") >= 0 && meta0.text.indexOf("from Internet Archive") >= 0,
+                   "row 0 shows EPUB + size + source: " + (meta0 ? meta0.text : ""))
+            verify(meta1 && meta1.text.indexOf("PDF") >= 0 && meta1.text.indexOf("from Internet Archive") >= 0,
+                   "row 1 shows PDF + size + source: " + (meta1 ? meta1.text : ""))
+            verify(ocr0 && ocr0.visible && ocr0.text === Catalog.FREE_IA_EPUB_OCR_NOTE,
+                   "EPUB IA row shows machine-read note")
+            verify(ocr1 && !ocr1.visible, "PDF IA row hides machine-read note")
+            var wantYear = Catalog.iaReviewYearNote(Catalog.iaCutoffYear())
+            verify(yr0 && yr0.visible && yr0.text === wantYear, "IA row 0 shows archive.org year warning")
+            verify(yr1 && yr1.visible && yr1.text === wantYear, "IA row 1 shows archive.org year warning")
+            verify(String(up.batchItems[0].path).indexOf(".epub") > 0, "book 0 staged as EPUB")
+            verify(String(up.batchItems[1].path).indexOf(".pdf") > 0, "book 1 staged as PDF")
             compare(up.batchItems[0].title, "Pride and prejudice")
             compare(up.batchItems[0].author, "Austen, Jane, 1775-1817; Thomson, Hugh, 1860-1920, ill")
             compare(up.batchShareButton.text, "Share 2 books")
@@ -588,19 +601,27 @@ Item {
             compare(up.batchItems[0].status, "shared")
             compare(up.batchItems[1].status, "shared")
             var works = ana.shelf.library.works
+            var exts = []
             for (i = 0; i < works.length; i++) {
-                verify(String(works[i].filename).indexOf(".pdf") > 0, "shared as a PDF: " + works[i].filename)
+                exts.push(String(works[i].filename).indexOf(".epub") > 0 ? "epub" : "pdf")
                 verify(works[i].cover && String(works[i].cover).length > 0,
                        "shared with the archive.org cover: " + works[i].title)
             }
+            verify(exts.indexOf("epub") >= 0 && exts.indexOf("pdf") >= 0,
+                   "shared one EPUB and one PDF in the same batch")
         }
 
         function test_ia_core_errors_show_plainly() {
             var rows = [
-                { id: "lendingonly00", title: "A Lending Only Book", authors: "Some Author", year: 1925, language: "eng" }
+                { id: "lendingonly00", title: "A Lending Only Book", authors: "Some Author", year: 1925, language: "eng" },
+                { id: "busybook00", title: "A Lending Busy Book", authors: "Some Author", year: 1920, language: "eng" }
             ]
             var files = {}
             files["lendingonly00"] = { error: "This book is lending-only on the Internet Archive, so it cannot be downloaded." }
+            files["busybook00"] = {
+                iaFilesError: "The Internet Archive is busy; try again in a minute.",
+                error: "The Internet Archive is busy; try again in a minute."
+            }
             var ana = install({
                 sandboxImagesEnabled: true,
                 iaSearchRows: rows,
@@ -626,12 +647,16 @@ Item {
 
             ana.basecamp.iaSearchError = ""
             mouseClick(fb.bookSearchButton)
-            tryVerify(function () { return !fb.busy && fb.bookRows.length === 1 }, 3000, "search works again")
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 2 }, 3000, "search works again")
             var check1 = null
+            var check2 = null
             tryVerify(function () {
                 check1 = findChild(fb, "shelf.free.check.lendingonly00")
-                return check1 !== null && check1.visible
-            }, 3000)
+                check2 = findChild(fb, "shelf.free.check.busybook00")
+                var sz1 = findChild(fb, "shelf.free.ia.size.lendingonly00")
+                return check1 !== null && check1.visible && check2 !== null && check2.visible
+                    && sz1 !== null && sz1.text === "Size unknown"
+            }, 3000, "failed size lookup shows Size unknown and stays tickable")
             waitForRendering(check1)
             mouseClick(check1)
             compare(fb.getSelectedButton.text, "Get 1 book")
@@ -644,7 +669,21 @@ Item {
             verify(fb.picking, "the search stays open")
             compare(up.batchItems.length, 0, "nothing staged")
             compare(ana.shelf.library.fetchingChain, false)
-            compare(fb.getSelectedButton.enabled, true, "Get can be pressed again")
+            // Unusable row's tick is cleared and disabled so the next Get does not try it again.
+            compare(fb.selectedBooks.length, 0, "unusable row tick was cleared")
+            mouseClick(check1)
+            compare(fb.selectedBooks.length, 0, "unusable row tick is disabled")
+
+            // A transient error (busy) stays ticked so Get can be pressed again.
+            waitForRendering(check2)
+            mouseClick(check2)
+            compare(fb.selectedBooks.length, 1)
+            mouseClick(fb.getSelectedButton)
+            tryVerify(function () {
+                return !fb.busy && fb.bookStatusLabel.text === "The Internet Archive is busy; try again in a minute."
+            }, 5000, "transient error shown")
+            compare(fb.selectedBooks.length, 1, "transient error keeps tick")
+            compare(fb.getSelectedButton.enabled, true, "Get can be pressed again for transient error")
 
             fb.bookSearchInput.text = "zzzz-no-such-book"
             mouseClick(fb.bookSearchButton)
@@ -1176,8 +1215,6 @@ Item {
                 }, 3000)
                 waitForRendering(cb)
                 mouseClick(cb)
-                waitForRendering(fb.iaPdfButton)
-                mouseClick(fb.iaPdfButton)
                 waitForRendering(fb.getSelectedButton)
                 mouseClick(fb.getSelectedButton)
                 tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 1 }, 10000,
@@ -1240,8 +1277,6 @@ Item {
             waitForRendering(c1)
             mouseClick(c1)
             mouseClick(c2)
-            waitForRendering(fb.iaPdfButton)
-            mouseClick(fb.iaPdfButton)
             waitForRendering(fb.getSelectedButton)
             mouseClick(fb.getSelectedButton)
             tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 2 }, 10000)
@@ -1472,12 +1507,11 @@ Item {
             mouseClick(cPg)
             mouseClick(cIa)
             compare(fb.selectedBooks.length, 2)
-            compare(fb.selectedCountLabel.text, "2 selected")
+            verify(fb.selectedCountLabel.text.indexOf("2 selected") === 0,
+                   "selection count shown: " + fb.selectedCountLabel.text)
             compare(fb.getSelectedButton.text, "Get 2 books")
 
-            // Pick PDF for the IA book; Gutenberg stays EPUB.
-            waitForRendering(fb.iaPdfButton)
-            mouseClick(fb.iaPdfButton)
+            // Automatic per-book format: IA book has PDF only so comes as PDF; Gutenberg comes as EPUB.
             waitForRendering(fb.getSelectedButton)
             mouseClick(fb.getSelectedButton)
 
@@ -1486,66 +1520,320 @@ Item {
             compare(up.batchItems[0].sourceLabel, "Project Gutenberg")
             verify(String(up.batchItems[0].path).indexOf(".epub") > 0, "Gutenberg fetched as EPUB")
             compare(up.batchItems[1].sourceLabel, "Internet Archive")
-            verify(String(up.batchItems[1].path).indexOf(".pdf") > 0, "Internet Archive fetched in chosen PDF format")
+            verify(String(up.batchItems[1].path).indexOf(".pdf") > 0, "Internet Archive fetched in its available PDF format")
 
             var meta0 = findChild(up, "shelf.add.batchMeta.0")
             var meta1 = findChild(up, "shelf.add.batchMeta.1")
-            verify(meta0 && meta0.text.indexOf("from Project Gutenberg") >= 0)
-            verify(meta1 && meta1.text.indexOf("from Internet Archive") >= 0)
+            var yr0 = findChild(up, "shelf.add.batchYearNote.0")
+            var yr1 = findChild(up, "shelf.add.batchYearNote.1")
+            var ocr0 = findChild(up, "shelf.add.batchOcrNote.0")
+            var ocr1 = findChild(up, "shelf.add.batchOcrNote.1")
+            verify(meta0 && meta0.text.indexOf("EPUB") >= 0 && meta0.text.indexOf("from Project Gutenberg") >= 0)
+            verify(meta1 && meta1.text.indexOf("PDF") >= 0 && meta1.text.indexOf("from Internet Archive") >= 0)
+            verify(yr0 && !yr0.visible, "Gutenberg gets no archive.org year warning")
+            verify(yr1 && yr1.visible && yr1.text === Catalog.iaReviewYearNote(Catalog.iaCutoffYear()),
+                   "Internet Archive row shows archive.org year warning")
+            verify(ocr0 && !ocr0.visible, "Gutenberg gets no IA OCR note")
+            verify(ocr1 && !ocr1.visible, "IA PDF gets no IA OCR note")
         }
 
-        function test_epub_pdf_choice_only_visible_when_ia_row_ticked() {
+        // ---- Round 4: per-book format, size preview, >20 MB warning, unusable rows, year warning --
+
+        function test_ia_size_preview_large_warning_oversized_skip_and_review_notes() {
             var pgRows = [
-                { id: 1342, title: "Pride and Prejudice", authors: "Austen, Jane", language: "en", issued: "1998-06-01" }
+                { id: 1342, title: "Hemingway Classic PG", authors: "Hemingway, Ernest", language: "en", issued: "2000-01-01" }
             ]
             var iaRows = [
-                { id: "prideprejudice00aust", title: "Pride and prejudice", authors: "Austen, Jane", year: 1894, language: "eng", downloads: 100 }
+                { id: "hemingway_202012", title: "The Complet Short Story", authors: "Ernest Hemingway", year: 1927, language: "eng", downloads: 500 },
+                { id: "in.ernet.dli.2015.459824", title: "Death In The Afternoon", authors: "Ernest Hemingway", year: 1923, language: "eng", downloads: 400 },
+                { id: "unknown_size_hem", title: "Hemingway Unknown Size", authors: "Ernest Hemingway", year: 1925, language: "eng", downloads: 200 },
+                { id: "giant_only_hem", title: "Hemingway Too Big", authors: "Ernest Hemingway", year: 1924, language: "eng", downloads: 100 }
             ]
+            var pgFiles = {
+                "1342": { path: epubPath, filename: "Hemingway Classic - pg1342.epub", contentType: "application/epub+zip", source: "Project Gutenberg" }
+            }
+            var archiveFiles = {
+                "hemingway_202012": {
+                    title: "The Complet Short Story",
+                    epub: { path: epubPath, size: 864127 },
+                    pdf: { base64: Qt.btoa("%PDF-1.4\n% hem pdf\n%%EOF\n"), size: 2264137 }
+                },
+                "in.ernet.dli.2015.459824": {
+                    title: "Death In The Afternoon",
+                    // 503 MB EPUB must be skipped in favour of the 36 MB PDF!
+                    epub: { path: epubPath, size: 503868692 },
+                    pdf: { base64: Qt.btoa("%PDF-1.4\n% DLI scan\n%%EOF\n"), size: 36016811 }
+                },
+                "unknown_size_hem": {
+                    title: "Hemingway Unknown Size",
+                    iaFilesError: "The Internet Archive did not answer in time. Try again.",
+                    epub: { path: epubPath, size: 500000 }
+                },
+                "giant_only_hem": {
+                    title: "Hemingway Too Big",
+                    epub: { path: epubPath, size: 503868692 }
+                }
+            }
             var ana = install({
                 sandboxImagesEnabled: true,
+                holdIaFiles: true,
                 freeCatalogRows: pgRows,
                 freeCatalogUpdateResult: { rows: 1, fetchedAt: 1734600000 },
-                iaSearchRows: iaRows
+                gutenbergFiles: pgFiles,
+                iaSearchRows: iaRows,
+                archiveFiles: archiveFiles,
+                iaCoverBase64: iaCoverBase64()
+            })
+            var fb = openFreeBooks(ana)
+            var up = ana.shelf.uploadPanel
+
+            // No global EPUB/PDF toggle buttons anywhere.
+            compare(findChild(fb, "shelf.free.ia.formatEpub"), null)
+            compare(findChild(fb, "shelf.free.ia.formatPdf"), null)
+
+            fb.bookSearchInput.text = "hemingway"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 5 }, 5000, "all 5 rows loaded")
+
+            // While iaFiles is held in flight, IA rows show "Checking size…" and concurrency is capped at 3.
+            var szHem = null
+            var szDli = null
+            tryVerify(function () {
+                szHem = findChild(fb, "shelf.free.ia.size.hemingway_202012")
+                szDli = findChild(fb, "shelf.free.ia.size.in.ernet.dli.2015.459824")
+                return szHem !== null && szHem.visible && szDli !== null && szDli.visible
+            }, 3000)
+            compare(szHem.text, "Checking size…")
+            compare(szDli.text, "Checking size…")
+            verify(ana.basecamp.heldIaFilesSteps.length <= 3, "iaFiles concurrency capped to a few at a time")
+
+            // Release iaFiles lookups -> size previews populate.
+            ana.basecamp.holdIaFiles = false
+            ana.basecamp.flushIaFiles()
+            tryVerify(function () {
+                return szHem.text === "EPUB · 0.9 MB"
+                    && szDli.text === "PDF · 36 MB · large"
+            }, 5000, "per-row format and size previews resolved (503 MB EPUB skipped for 36 MB PDF)")
+            compare(String(szDli.color).toLowerCase(), "#9a5b13", "large book size highlighted in amber")
+
+            var szUnk = null
+            var errGiant = null
+            tryVerify(function () {
+                szUnk = findChild(fb, "shelf.free.ia.size.unknown_size_hem")
+                errGiant = findChild(fb, "shelf.free.rowError.giant_only_hem")
+                return szUnk !== null && szUnk.text === "Size unknown"
+                    && errGiant !== null && errGiant.visible
+            }, 5000, "lookup failure shows Size unknown; oversized-only shows plain too-big error")
+            compare(errGiant.text, "This book is too big to get (504 MB).")
+
+            // Giant-only row cannot be ticked; unknown-size row CAN still be ticked.
+            var cGiant = findChild(fb, "shelf.free.check.giant_only_hem")
+            var cUnk = findChild(fb, "shelf.free.check.unknown_size_hem")
+            if (cGiant) {
+                waitForRendering(cGiant)
+                mouseClick(cGiant)
+                compare(fb.selectedBooks.length, 0, "oversized-only row is disabled")
+            }
+            verify(cUnk !== null)
+            waitForRendering(cUnk)
+            mouseClick(cUnk)
+            compare(fb.selectedBooks.length, 1, "Size unknown row can still be ticked")
+            compare(fb.selectedCountLabel.text, "1 selected")
+            mouseClick(cUnk) // untick
+
+            // Tick hemingway_202012 (0.9 MB EPUB) + DLI (36 MB PDF, large) + Gutenberg PG book (unknown size).
+            var cPg = findChild(fb, "shelf.free.check.1342")
+            var cHem = findChild(fb, "shelf.free.check.hemingway_202012")
+            var cDli = findChild(fb, "shelf.free.check.in.ernet.dli.2015.459824")
+            verify(cPg && cHem && cDli)
+            waitForRendering(cHem)
+            mouseClick(cHem)
+            mouseClick(cDli)
+            compare(fb.selectedCountLabel.text, "2 selected · about 37 MB")
+            compare(fb.largeWarningLabel.visible, true)
+            compare(fb.largeWarningLabel.text, "1 of the picked books is over 20 MB (total about 37 MB).")
+            compare(fb.getSelectedButton.enabled, true, "large warning never blocks Get")
+
+            // Add Gutenberg book (size unknown -> left out of total, still says "about").
+            mouseClick(cPg)
+            compare(fb.selectedCountLabel.text, "3 selected · about 37 MB")
+
+            // Get all 3 -> review list shows format + size per book, OCR note only on IA EPUB, year warning only on IA.
+            waitForRendering(fb.getSelectedButton)
+            mouseClick(fb.getSelectedButton)
+            tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 3 }, 10000,
+                      "all 3 books land in the review list")
+
+            var wantYear = Catalog.iaReviewYearNote(Catalog.iaCutoffYear())
+            // Row 0: hemingway_202012 (IA EPUB)
+            verify(String(up.batchItems[0].path).indexOf(".epub") > 0, "hemingway_202012 came as EPUB")
+            var m0 = findChild(up, "shelf.add.batchMeta.0")
+            var o0 = findChild(up, "shelf.add.batchOcrNote.0")
+            var y0 = findChild(up, "shelf.add.batchYearNote.0")
+            verify(m0 && m0.text.indexOf("EPUB") >= 0 && m0.text.indexOf("from Internet Archive") >= 0)
+            verify(o0 && o0.visible && o0.text === Catalog.FREE_IA_EPUB_OCR_NOTE, "IA EPUB shows OCR note")
+            verify(y0 && y0.visible && y0.text === wantYear, "IA EPUB shows archive.org year note")
+
+            // Row 1: DLI (IA PDF, after 503 MB EPUB skipped)
+            verify(String(up.batchItems[1].path).indexOf(".pdf") > 0, "DLI book came as PDF")
+            var m1 = findChild(up, "shelf.add.batchMeta.1")
+            var o1 = findChild(up, "shelf.add.batchOcrNote.1")
+            var y1 = findChild(up, "shelf.add.batchYearNote.1")
+            verify(m1 && m1.text.indexOf("PDF") >= 0 && m1.text.indexOf("from Internet Archive") >= 0)
+            verify(o1 && !o1.visible, "IA PDF does NOT show OCR note")
+            verify(y1 && y1.visible && y1.text === wantYear, "IA PDF shows archive.org year note")
+
+            // Row 2: Project Gutenberg (EPUB)
+            verify(String(up.batchItems[2].path).indexOf(".epub") > 0, "Gutenberg book came as EPUB")
+            var m2 = findChild(up, "shelf.add.batchMeta.2")
+            var o2 = findChild(up, "shelf.add.batchOcrNote.2")
+            var y2 = findChild(up, "shelf.add.batchYearNote.2")
+            verify(m2 && m2.text.indexOf("EPUB") >= 0 && m2.text.indexOf("from Project Gutenberg") >= 0)
+            verify(o2 && !o2.visible, "Gutenberg EPUB does NOT show IA OCR note")
+            verify(y2 && !y2.visible, "Gutenberg EPUB does NOT show archive.org year note")
+        }
+
+        function test_ia_size_lookup_cached_and_cancelled_on_close_and_new_search() {
+            var iaRows = [
+                { id: "cached_ia_book", title: "Cached Archive Book", authors: "Author A", year: 1900, language: "eng", downloads: 100 },
+                { id: "other_ia_book", title: "Other Book", authors: "Author B", year: 1905, language: "eng", downloads: 90 }
+            ]
+            var archiveFiles = {
+                "cached_ia_book": {
+                    title: "Cached Archive Book",
+                    epub: { path: epubPath, size: 1200000 }
+                },
+                "other_ia_book": {
+                    title: "Other Book",
+                    pdf: { base64: Qt.btoa("%PDF-1.4\n% other\n%%EOF\n"), size: 5400000 }
+                }
+            }
+            var ana = install({
+                sandboxImagesEnabled: true,
+                holdIaFiles: true,
+                iaSearchRows: iaRows,
+                archiveFiles: archiveFiles
             })
             var fb = openFreeBooks(ana)
 
-            fb.bookSearchInput.text = "pride"
+            // 1. In-flight iaFiles lookup cancelled on close().
+            fb.bookSearchInput.text = "cached"
             waitForRendering(fb.bookSearchButton)
             mouseClick(fb.bookSearchButton)
-            tryVerify(function () { return !fb.busy && fb.bookRows.length === 2 }, 3000)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 1 }, 5000)
+            tryVerify(function () { return ana.basecamp.heldIaFilesSteps.length === 1 }, 3000, "iaFiles in flight")
+            fb.close()
+            compare(fb.iaInfoInFlight, 0, "in-flight counter cleared on close")
+            ana.basecamp.flushIaFiles()
+            wait(50)
+            compare(Object.keys(fb.iaFileInfo).length, 0, "late iaFiles reply ignored after close")
 
-            // Nothing selected -> format choice hidden.
-            compare(fb.iaEpubButton.visible, false)
-            compare(fb.iaPdfButton.visible, false)
-            compare(fb.iaFormatNoteLabel.visible, false)
+            // 2. Re-open and start search for "other", then start a new search for "cached" while "other" is in flight.
+            fb = openFreeBooks(ana)
+            fb.bookSearchInput.text = "other"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 1 }, 5000)
+            tryVerify(function () { return ana.basecamp.heldIaFilesSteps.length === 1 }, 3000, "other_ia_book iaFiles in flight")
 
-            // Only Project Gutenberg selected -> format choice still hidden.
-            var cPg = findChild(fb, "shelf.free.check.1342")
-            var cIa = findChild(fb, "shelf.free.check.prideprejudice00aust")
-            verify(cPg && cIa)
-            waitForRendering(cPg)
-            mouseClick(cPg)
-            compare(fb.selectedBooks.length, 1)
-            compare(fb.iaEpubButton.visible, false, "EPUB button hidden with only PG ticked")
-            compare(fb.iaPdfButton.visible, false, "PDF button hidden with only PG ticked")
-            compare(fb.iaFormatNoteLabel.visible, false, "format note hidden with only PG ticked")
+            var callsBeforeCached = countCalls(ana, "parallel_shelf_core", "iaFiles")
+            fb.bookSearchInput.text = "cached"
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () {
+                var sz = findChild(fb, "shelf.free.ia.size.cached_ia_book")
+                return !fb.busy && sz !== null && sz.text === "EPUB · 1.2 MB"
+            }, 5000, "cached identifier resolves immediately from Library cache")
+            compare(countCalls(ana, "parallel_shelf_core", "iaFiles"), callsBeforeCached,
+                    "cached identifier makes zero extra core iaFiles calls")
 
-            // Tick an Internet Archive row -> format choice appears with note explaining both sources.
-            mouseClick(cIa)
+            // Flushing the superseded "other_ia_book" reply must not pollute the new search's iaFileInfo.
+            ana.basecamp.holdIaFiles = false
+            ana.basecamp.flushIaFiles()
+            wait(50)
+            compare(fb.iaFileInfo["other_ia_book"], undefined, "superseded iaFiles reply ignored after new search")
+        }
+
+        function test_unusable_ia_row_after_get_does_not_retry_on_next_get() {
+            var iaRows = [
+                { id: "bad_after_get", title: "Hidden Unusable Book", authors: "Author X", year: 1910, language: "eng", downloads: 100 },
+                { id: "good_retry_book", title: "Hidden Good Book", authors: "Author Y", year: 1912, language: "eng", downloads: 90 }
+            ]
+            var archiveFiles = {
+                "bad_after_get": {
+                    title: "Hidden Unusable Book",
+                    iaFilesError: "temporary timeout",
+                    error: "This book has no EPUB or PDF copy on the Internet Archive."
+                },
+                "good_retry_book": {
+                    title: "Hidden Good Book",
+                    iaFilesError: "temporary timeout",
+                    error: "The Internet Archive is busy; try again in a minute."
+                }
+            }
+            var ana = install({
+                sandboxImagesEnabled: true,
+                iaSearchRows: iaRows,
+                archiveFiles: archiveFiles
+            })
+            var fb = openFreeBooks(ana)
+            var up = ana.shelf.uploadPanel
+
+            fb.bookSearchInput.text = "hidden"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 2 }, 5000)
+
+            var cBad = null
+            var cGood = null
+            tryVerify(function () {
+                cBad = findChild(fb, "shelf.free.check.bad_after_get")
+                cGood = findChild(fb, "shelf.free.check.good_retry_book")
+                return cBad !== null && cGood !== null
+            }, 3000)
+            waitForRendering(cBad)
+            mouseClick(cBad)
+            mouseClick(cGood)
             compare(fb.selectedBooks.length, 2)
-            compare(fb.iaEpubButton.visible, true, "EPUB button shown when IA row ticked")
-            compare(fb.iaPdfButton.visible, true, "PDF button shown when IA row ticked")
-            compare(fb.iaFormatNoteLabel.visible, true, "format note shown when IA row ticked")
-            verify(fb.iaFormatNoteLabel.text.indexOf("Internet Archive") >= 0
-                   && fb.iaFormatNoteLabel.text.indexOf("Project Gutenberg books are always EPUB") >= 0,
-                   "format note clarifies IA vs PG: " + fb.iaFormatNoteLabel.text)
 
-            // Untick the Internet Archive row -> format choice hides again while PG stays selected.
-            mouseClick(cIa)
-            compare(fb.selectedBooks.length, 1)
-            compare(fb.iaEpubButton.visible, false, "EPUB button hidden again after unticking IA")
-            compare(fb.iaPdfButton.visible, false, "PDF button hidden again after unticking IA")
-            compare(fb.iaFormatNoteLabel.visible, false, "format note hidden again after unticking IA")
+            // First Get: bad_after_get fails permanently (unusable), good_retry_book fails transiently (busy).
+            waitForRendering(fb.getSelectedButton)
+            mouseClick(fb.getSelectedButton)
+            tryVerify(function () { return !fb.busy }, 5000)
+            var badErr = findChild(fb, "shelf.free.rowError.bad_after_get")
+            verify(badErr && badErr.visible && badErr.text.indexOf("no EPUB or PDF copy") >= 0,
+                   "unusable row says so plainly")
+            compare(fb.selectedBooks.length, 1, "unusable row unticked while transient row remains ticked")
+            compare(fb.selectedBooks[0].id, "good_retry_book")
+
+            // Now good_retry_book recovers; pressing Get again must NOT call fetchArchiveToDir for bad_after_get.
+            var badCallsBefore = 0
+            var i
+            for (i = 0; i < ana.basecamp.calls.length; i++) {
+                var c = ana.basecamp.calls[i]
+                if (c.module === "parallel_shelf_core" && c.method === "fetchArchiveToDir" && c.args[0] === "bad_after_get")
+                    badCallsBefore++
+            }
+            compare(badCallsBefore, 1, "bad_after_get was tried once")
+
+            ana.basecamp.archiveFiles = {
+                "bad_after_get": archiveFiles["bad_after_get"],
+                "good_retry_book": {
+                    title: "Hidden Good Book",
+                    epub: { path: epubPath, size: 700000 }
+                }
+            }
+            waitForRendering(fb.getSelectedButton)
+            mouseClick(fb.getSelectedButton)
+            tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 1 }, 8000,
+                      "second Get succeeds for the remaining valid book")
+            var badCallsAfter = 0
+            for (i = 0; i < ana.basecamp.calls.length; i++) {
+                var c2 = ana.basecamp.calls[i]
+                if (c2.module === "parallel_shelf_core" && c2.method === "fetchArchiveToDir" && c2.args[0] === "bad_after_get")
+                    badCallsAfter++
+            }
+            compare(badCallsAfter, 1, "second Get did NOT try bad_after_get again")
         }
 
         function test_close_cancels_in_flight_mixed_search_and_mixed_batch() {

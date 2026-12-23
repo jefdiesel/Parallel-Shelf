@@ -91,6 +91,8 @@ Item {
     property var archiveIdByPath: ({})
     property var iaCoverCache: ({})
     property var iaCoverOrder: []
+    property var iaFilesCache: ({})
+    property var iaFilesOrder: []
     property bool viewVisible: true
     property bool addFormOpen: false
     property int incomingPollMs: Catalog.INCOMING_POLL_MS
@@ -7651,6 +7653,36 @@ Item {
         }
     }
 
+    // Picked file format and size for an Internet Archive item (cached per identifier).
+    function iaFiles(id, done) {
+        if (typeof done !== "function") return
+        var key = String(id || "")
+        if (!Catalog.isArchiveId(key)) {
+            done({ ok: false, id: "", picked: null, tooBig: false, oversizedBytes: 0, note: "", error: "That is not a valid Internet Archive identifier." })
+            return
+        }
+        if (Object.prototype.hasOwnProperty.call(iaFilesCache, key)) {
+            done(iaFilesCache[key])
+            return
+        }
+        call("parallel_shelf_core", "iaFiles", [key], function (r) {
+            var info = Catalog.readIaFiles(r)
+            if (info.ok) rememberIaFiles(key, info)
+            done(info)
+        }, 35000)
+    }
+
+    function rememberIaFiles(key, info) {
+        if (!Object.prototype.hasOwnProperty.call(iaFilesCache, key))
+            iaFilesOrder = iaFilesOrder.concat([key])
+        iaFilesCache[key] = info
+        // Copied, not deleted from (see Catalog.without).
+        if (iaFilesOrder.length > 60) {
+            iaFilesCache = Catalog.lastKeys(iaFilesCache, iaFilesOrder, 60)
+            iaFilesOrder = iaFilesOrder.slice(-60)
+        }
+    }
+
     function forgetArchiveIdForPath(path) {
         var p = Catalog.pathOf(path)
         // Copied, not deleted from (see Catalog.without).
@@ -7801,7 +7833,8 @@ Item {
 
         if (kind === "archive") {
             var iaId = String(idOrUrls || "")
-            var iaFormat = String(format || "") === "pdf" ? "pdf" : "epub"
+            var iaFormat = (String(format || "") === "pdf" || String(format || "") === "epub")
+                ? String(format) : "auto"
             chainFetchStatus = "Downloading from the Internet Archive…"
             chainFetchProgress = 0.2
             // The core reads the book's details (30 s), then downloads with a 180 s idle timeout

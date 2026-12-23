@@ -2082,8 +2082,9 @@ inline QUrl parallelShelfFreeBooksArchiveDownloadUrl(const QString &id, const QS
     encoded.reserve(segs.size());
     for (const QString &seg : segs)
         encoded.append(QString::fromLatin1(QUrl::toPercentEncoding(seg)));
-    return QUrl(QStringLiteral("https://archive.org/download/") + id
-                + QLatin1Char('/') + encoded.join(QLatin1Char('/')));
+    const QByteArray raw = (QStringLiteral("https://archive.org/download/") + id
+                            + QLatin1Char('/') + encoded.join(QLatin1Char('/'))).toLatin1();
+    return QUrl::fromEncoded(raw, QUrl::StrictMode);
 }
 
 inline QString parallelShelfFreeBooksArchiveTooBigMessage(qint64 bytes)

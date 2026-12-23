@@ -42,16 +42,24 @@ Item {
     property var doiBatchErrors: []
     property string failedLandingUrl: ""
 
-    property string iaFormat: "epub" // "epub" or "pdf", for Internet Archive books
     readonly property int iaCutoff: Catalog.iaCutoffYear()
     // Covers shown in Internet Archive rows: identifier -> image source ("" = asked, none yet).
     property var iaCoverSrc: ({})
     property var iaCoverMapped: []
     property int iaCoverGen: 0
+    // Per-row Internet Archive picked file preview: identifier -> {state, format, size, usable, note}.
+    property var iaFileInfo: ({})
+    property var iaInfoQueue: []
+    property int iaInfoInFlight: 0
+    property int iaInfoMaxInFlight: 3
+    property int iaInfoGen: 0
+    // Rows that turned out to have no usable file (source:id -> plain reason); tick cleared & disabled.
+    property var unusableRows: ({})
 
     signal batchReady(var items, int failedCount)
 
     readonly property bool hasIaSelected: Catalog.hasArchiveSelection(selectedBooks)
+    readonly property var selectionSummary: Catalog.freeSelectionSummary(selectedBooks, iaFileInfo)
     readonly property bool busy: updatingCatalog || searchingBooks || findingDoi || searchingIa
                                  || downloading || batchGetting || !!(library && library.fetchingChain)
 
@@ -59,14 +67,12 @@ Item {
     property alias bookSearchButton: bookSearchBtn
     property alias bookStatusLabel: bookStatusText
     property alias selectedCountLabel: selectedCountText
+    property alias largeWarningLabel: largeWarningText
     property alias getSelectedButton: getSelectedBtn
     property alias clearSelectedButton: clearSelectedBtn
     property alias getPdfButton: getPdfBtn
     property alias landingUrlInput: landingUrlEdit
     property alias closeButton: closeBtn
-    property alias iaEpubButton: iaEpubBtn
-    property alias iaPdfButton: iaPdfBtn
-    property alias iaFormatNoteLabel: iaFormatNoteText
     property alias creditLabel: bookCreditText
 
     function open() {
@@ -88,6 +94,7 @@ Item {
         var partialPaths = (wasBatch && box.batchState && box.batchState.fetched)
             ? Catalog.unsharedStagedPaths(box.batchState.fetched) : []
         opGen++
+        resetIaInfo()
         if (library && library.fetchingChain
                 && typeof library.cancelChainFetch === "function") {
             library.cancelChainFetch()
@@ -160,6 +167,7 @@ Item {
         // Only DOIs (and nothing else) -> OpenAlex paper lookup, no book search.
         var doiQuery = Catalog.parseDoiQuery(rawText, Catalog.FREE_BATCH_MAX)
         if (doiQuery.isDoi) {
+            box.resetIaInfo()
             box.showingDoi = true
             if (doiQuery.entries.length > 1) {
                 if (doiQuery.capped && doiQuery.message)
@@ -177,11 +185,13 @@ Item {
         box.doiBatchErrors = []
         box.failedLandingUrl = ""
         box.releaseIaCovers()
+        box.resetIaInfo()
         box.pgRows = []
         box.iaRows = []
         box.bookRows = []
         box.rowErrors = ({})
         box.rowSourceErrors = ({})
+        box.unusableRows = ({})
         box.lastQuery = query
 
         var gen = ++box.opGen
@@ -260,8 +270,28 @@ Item {
 
     // ---- Selection & unified batch download --------------------------------
 
+    function markRowUnusable(source, id, reason) {
+        var src = source === "archive" ? "archive" : "gutenberg"
+        var key = Catalog.batchRowKey(id, src)
+        if (!key) return
+        var msg = String(reason || "This book has no EPUB or PDF copy on the Internet Archive.")
+        var nextUnusable = {}
+        var k
+        for (k in box.unusableRows) nextUnusable[k] = box.unusableRows[k]
+        nextUnusable[key] = msg
+        box.unusableRows = nextUnusable
+        var nextErrs = {}
+        for (k in box.rowSourceErrors) nextErrs[k] = box.rowSourceErrors[k]
+        nextErrs[key] = msg
+        box.rowSourceErrors = nextErrs
+        box.selectedBooks = Catalog.removeBatchSelection(box.selectedBooks, id, src)
+    }
+
     function toggleBookSelection(row) {
         if (box.busy || !row || row.id === undefined || row.id === null) return
+        var src = (row.source === "archive") ? "archive" : "gutenberg"
+        var srcKey = Catalog.batchRowKey(row.id, src)
+        if (box.unusableRows && box.unusableRows[srcKey]) return
         var res = Catalog.toggleBatchSelection(box.selectedBooks, row, Catalog.FREE_BATCH_MAX)
         box.selectedBooks = res.selected
         if (res.capped && res.message) {
@@ -275,14 +305,12 @@ Item {
         if (box.busy) return
         box.selectedBooks = []
         box.rowErrors = ({})
-        box.rowSourceErrors = ({})
+        var kept = {}
+        var k
+        for (k in box.unusableRows) kept[k] = box.unusableRows[k]
+        box.rowSourceErrors = kept
         if (box.bookStatus === Catalog.FREE_BATCH_CAP_MSG)
             box.bookStatus = ""
-    }
-
-    function setIaFormat(format) {
-        if (box.busy) return
-        box.iaFormat = format === "pdf" ? "pdf" : "epub"
     }
 
     function getGutenbergBook(row) {
@@ -318,7 +346,11 @@ Item {
         var failCount = Object.keys(sourceErrs).length || Object.keys(errs).length
         if (kind === "books") {
             box.rowErrors = errs
-            box.rowSourceErrors = sourceErrs
+            var mergedErrs = {}
+            var ek
+            for (ek in box.unusableRows) mergedErrs[ek] = box.unusableRows[ek]
+            for (ek in sourceErrs) mergedErrs[ek] = sourceErrs[ek]
+            box.rowSourceErrors = mergedErrs
         }
         if (!fetched.length) {
             if (kind === "doi") {
@@ -357,7 +389,7 @@ Item {
         var label = cur.title || (src === "archive" ? String(cur.id) : ("Book #" + cur.id))
         box.bookStatus = Catalog.batchProgressText("Getting", st.index + 1, st.queue.length, label)
         if (src === "archive") {
-            box.library.startFreeBookFetch("archive", String(cur.id), cur.title || "", cur.authors || "", "", true, box.iaFormat)
+            box.library.startFreeBookFetch("archive", String(cur.id), cur.title || "", cur.authors || "", "", true, "auto")
         } else {
             box.library.startFreeBookFetch("gutenberg", String(cur.id), cur.title || "", cur.authors || "", "", true)
         }
@@ -373,7 +405,10 @@ Item {
         if (!plan.items.length) return
         var gen = ++box.opGen
         box.rowErrors = ({})
-        box.rowSourceErrors = ({})
+        var keptErrs = {}
+        var uk
+        for (uk in box.unusableRows) keptErrs[uk] = box.unusableRows[uk]
+        box.rowSourceErrors = keptErrs
         box.batchKind = "books"
         box.batchState = Catalog.createBatchGetState(plan.items)
         box.batchGetting = true
@@ -384,7 +419,68 @@ Item {
         box.stepBatchBooks(gen)
     }
 
-    // ---- Internet Archive covers -------------------------------------------
+    // ---- Internet Archive covers & size previews ---------------------------
+
+    function setIaFileInfo(key, info) {
+        var next = {}
+        var k
+        for (k in box.iaFileInfo) next[k] = box.iaFileInfo[k]
+        next[key] = info
+        box.iaFileInfo = next
+    }
+
+    function resetIaInfo() {
+        box.iaInfoGen++
+        box.iaInfoInFlight = 0
+        box.iaInfoQueue = []
+        box.iaFileInfo = ({})
+    }
+
+    // Looks up each on-screen IA row's picked format and size (a few at a time, cached per
+    // identifier in Library, cancelled on close or new search).
+    function requestIaInfo(id) {
+        var key = String(id || "")
+        if (!key || !box.library || typeof box.library.iaFiles !== "function") return
+        if (Object.prototype.hasOwnProperty.call(box.iaFileInfo, key)) return
+        box.setIaFileInfo(key, { state: "loading", format: "", size: 0, usable: true, note: "" })
+        box.iaInfoQueue = box.iaInfoQueue.concat([key])
+        box.pumpIaInfo()
+    }
+
+    function pumpIaInfo() {
+        while (box.iaInfoInFlight < box.iaInfoMaxInFlight
+                && box.iaInfoQueue.length > 0
+                && box.picking) {
+            var key = box.iaInfoQueue[0]
+            box.iaInfoQueue = box.iaInfoQueue.slice(1)
+            box.iaInfoInFlight++
+            var gen = box.iaInfoGen
+            var sync = true
+            ;(function (rowKey, reqGen) {
+                box.library.iaFiles(rowKey, function (info) {
+                    if (reqGen !== box.iaInfoGen || !box.picking) return
+                    box.iaInfoInFlight = Math.max(0, box.iaInfoInFlight - 1)
+                    if (!info || !info.ok) {
+                        box.setIaFileInfo(rowKey, { state: "error", format: "", size: 0, usable: true, note: "" })
+                    } else if (!info.picked) {
+                        var msg = info.note || "This book has no EPUB or PDF copy on the Internet Archive."
+                        box.setIaFileInfo(rowKey, { state: "ready", format: "", size: 0, usable: false, note: msg })
+                        box.markRowUnusable("archive", rowKey, msg)
+                    } else {
+                        box.setIaFileInfo(rowKey, {
+                            state: "ready",
+                            format: info.picked.format,
+                            size: info.picked.size,
+                            usable: true,
+                            note: ""
+                        })
+                    }
+                    if (!sync) box.pumpIaInfo()
+                })
+            })(key, gen)
+            sync = false
+        }
+    }
 
     function setIaCover(key, url) {
         var next = {}
@@ -426,7 +522,10 @@ Item {
         }
     }
 
-    Component.onDestruction: releaseIaCovers()
+    Component.onDestruction: {
+        releaseIaCovers()
+        resetIaInfo()
+    }
 
     // ---- Paper by DOI (OpenAlex) -------------------------------------------
 
@@ -617,7 +716,13 @@ Item {
                 box.batchState = Catalog.recordBatchGetResult(box.batchState, false, { error: msg })
                 if (box.batchKind === "books") {
                     box.rowErrors = box.batchState.errors
-                    box.rowSourceErrors = box.batchState.sourceErrors
+                    if (cur && cur.source === "archive" && Catalog.isArchiveUnusableError(msg))
+                        box.markRowUnusable("archive", cur.id, msg)
+                    var mergedSource = {}
+                    var sk
+                    for (sk in box.unusableRows) mergedSource[sk] = box.unusableRows[sk]
+                    for (sk in box.batchState.sourceErrors) mergedSource[sk] = box.batchState.sourceErrors[sk]
+                    box.rowSourceErrors = mergedSource
                     Qt.callLater(function () { box.stepBatchBooks(gen) })
                 } else {
                     box.doiBatchErrors = box.doiBatchErrors.concat([{
@@ -782,6 +887,9 @@ Item {
                     readonly property bool thisDownloading: box.downloading && box.downloadingId === rowIdStr
                                                             && (!box.downloadingSource || box.downloadingSource === rowSource)
                     readonly property bool isChecked: Catalog.isBatchSelected(box.selectedBooks, rowIdStr, rowSource)
+                    readonly property bool isUnusable: !!(box.unusableRows && box.unusableRows[rowSourceKey])
+                    readonly property var iaPreview: isArchive
+                        ? Catalog.iaRowSizePreview(box.iaFileInfo ? box.iaFileInfo[rowIdStr] : null) : null
                     readonly property string rowError: (box.rowSourceErrors && box.rowSourceErrors[rowSourceKey])
                         ? String(box.rowSourceErrors[rowSourceKey]) : ""
                     readonly property string coverSource: (isArchive && box.iaCoverSrc && rowIdStr && box.iaCoverSrc[rowIdStr])
@@ -795,14 +903,17 @@ Item {
                         : "transparent"
 
                     Component.onCompleted: {
-                        if (isArchive) box.requestIaCover(rowIdStr)
+                        if (isArchive) {
+                            box.requestIaCover(rowIdStr)
+                            box.requestIaInfo(rowIdStr)
+                        }
                     }
 
                     MouseArea {
                         objectName: "shelf.free.row." + bookRowItem.rowIdStr
                         anchors.fill: parent
-                        enabled: !box.busy
-                        cursorShape: Qt.PointingHandCursor
+                        enabled: !box.busy && !bookRowItem.isUnusable
+                        cursorShape: bookRowItem.isUnusable ? Qt.ArrowCursor : Qt.PointingHandCursor
                         onClicked: box.toggleBookSelection(bookRowItem.modelData)
                     }
 
@@ -814,7 +925,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 34
                         height: parent.height
-                        opacity: box.busy ? 0.45 : 1
+                        opacity: (box.busy || bookRowItem.isUnusable) ? 0.35 : 1
 
                         Rectangle {
                             anchors.centerIn: parent
@@ -943,6 +1054,26 @@ Item {
                         }
 
                         ShelfText {
+                            objectName: bookRowItem.isArchive
+                                ? ("shelf.free.ia.size." + bookRowItem.rowIdStr)
+                                : ("shelf.free.format." + bookRowItem.rowIdStr)
+                            visible: bookRowItem.isArchive
+                                ? (!bookRowItem.isUnusable && bookRowItem.rowError.length === 0)
+                                : bookRowItem.isChecked
+                            width: parent.width
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                            color: (bookRowItem.iaPreview && bookRowItem.iaPreview.large)
+                                ? "#9a5b13"
+                                : (box.pal ? box.pal.mute : "#5c675f")
+                            font.pixelSize: 11
+                            font.bold: !!(bookRowItem.iaPreview && bookRowItem.iaPreview.large)
+                            text: bookRowItem.isArchive
+                                ? (bookRowItem.iaPreview ? bookRowItem.iaPreview.text : "Checking size…")
+                                : "EPUB"
+                        }
+
+                        ShelfText {
                             visible: bookRowItem.isArchive && bookRowItem.thisDownloading
                             width: parent.width
                             textFormat: Text.PlainText
@@ -979,7 +1110,7 @@ Item {
                 }
             }
 
-            // ---- Unified selection bar (EPUB/PDF shown only when an IA row is ticked) --
+            // ---- Unified selection bar (totals + >20 MB warning, no format toggle) --
             Rectangle {
                 id: selectionBar
                 objectName: "shelf.free.selectionBar"
@@ -1014,31 +1145,7 @@ Item {
                             textFormat: Text.PlainText
                             color: box.pal ? box.pal.ink : "#1c2321"
                             font.pixelSize: 13
-                            text: box.selectedBooks.length + " selected"
-                        }
-
-                        ShelfButton {
-                            id: iaEpubBtn
-                            objectName: "shelf.free.ia.formatEpub"
-                            visible: box.hasIaSelected
-                            pal: box.pal
-                            compact: true
-                            active: box.iaFormat === "epub"
-                            enabled: !box.busy
-                            text: "EPUB"
-                            onClicked: box.setIaFormat("epub")
-                        }
-
-                        ShelfButton {
-                            id: iaPdfBtn
-                            objectName: "shelf.free.ia.formatPdf"
-                            visible: box.hasIaSelected
-                            pal: box.pal
-                            compact: true
-                            active: box.iaFormat === "pdf"
-                            enabled: !box.busy
-                            text: "PDF"
-                            onClicked: box.setIaFormat("pdf")
+                            text: box.selectionSummary.countText
                         }
 
                         ShelfButton {
@@ -1066,15 +1173,15 @@ Item {
                     }
 
                     ShelfText {
-                        id: iaFormatNoteText
-                        objectName: "shelf.free.ia.formatNote"
-                        visible: box.hasIaSelected
+                        id: largeWarningText
+                        objectName: "shelf.free.largeWarning"
+                        visible: box.selectionSummary.largeWarning.length > 0
                         width: parent.width
                         wrapMode: Text.WordWrap
                         textFormat: Text.PlainText
-                        color: box.pal ? box.pal.mute : "#5c675f"
+                        color: "#9a5b13"
                         font.pixelSize: 11
-                        text: Catalog.iaFormatNote(box.iaFormat)
+                        text: box.selectionSummary.largeWarning
                     }
                 }
             }

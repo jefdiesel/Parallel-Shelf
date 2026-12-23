@@ -911,14 +911,21 @@ test("free books wires the Internet Archive core methods, string args, host poli
   assert.equal((archiveGets.match(/parallelShelfFreeBooksHttpGet\(/g) || []).length, 4)
   assert.equal((archiveGets.match(/ParallelShelfFreeBooksHostPolicy::ArchiveOnly/g) || []).length, 4)
 
-  // The view: one unified search (no tab buttons), IA format controls, no network of its own, sandbox imports only.
+  // The view: one unified search (no tab buttons, no global EPUB/PDF toggle), per-row IA size preview, no network of its own, sandbox imports only.
+  const upload = readFileSync(new URL("../src/qml/UploadPanel.qml", import.meta.url), "utf8")
   assert.doesNotMatch(freeQml, /objectName: "shelf\.free\.tab/)
-  assert.match(freeQml, /objectName: "shelf\.free\.ia\.formatEpub"/)
+  assert.doesNotMatch(freeQml, /objectName: "shelf\.free\.ia\.formatEpub"/)
+  assert.doesNotMatch(freeQml, /objectName: "shelf\.free\.ia\.formatPdf"/)
   assert.match(freeQml, /library\.iaSearch\(/)
+  assert.match(freeQml, /library\.iaFiles\(/)
+  assert.match(freeQml, /objectName: "shelf\.free\.largeWarning"/)
+  assert.match(upload, /objectName: "shelf\.add\.batchYearNote\."/)
+  assert.match(upload, /objectName: "shelf\.add\.batchOcrNote\."/)
   assert.doesNotMatch(freeQml, /XMLHttpRequest/)
   assert.doesNotMatch(freeQml, /https?:\/\//)
   assert.deepEqual(freeQml.match(/^import .*$/gm), ["import QtQuick 2.15", 'import "catalog.js" as Catalog'])
   assert.match(lib, /call\("parallel_shelf_core", "iaSearch", \[String\(query \|\| ""\), lim\]/)
+  assert.match(lib, /call\("parallel_shelf_core", "iaFiles", \[key\]/)
   assert.match(lib, /call\("parallel_shelf_core", "fetchArchiveToDir", \[iaId, iaFormat\]/)
   assert.match(lib, /call\("parallel_shelf_core", "iaCover", \[key\]/)
   assert.match(lib, /Catalog\.readFreeBookFile\(r, Catalog\.FREE_IA_SOURCE\)/)

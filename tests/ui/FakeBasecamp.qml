@@ -91,6 +91,8 @@ Item {
     property var heldFileMetaSteps: []
     property bool holdCopyFile: false               // hold copyFile replies until flushCopyFile()
     property var heldCopyFileSteps: []
+    property bool holdIaFiles: false                // hold iaFiles replies until flushIaFiles()
+    property var heldIaFilesSteps: []
     property bool copyFileFails: false              // make core copyFile fail
     property var fileMetaMap: ({})                  // optional test map: path -> {title, author, source}
     property int fileMetaTimeouts: 0                // fail first N core fileMeta calls with timeout
@@ -246,6 +248,18 @@ Item {
         pending = pending.concat(take)
     }
 
+    function flushIaFiles(count) {
+        if (count === undefined || count <= 0 || count >= heldIaFilesSteps.length) {
+            var all = heldIaFilesSteps
+            heldIaFilesSteps = []
+            pending = pending.concat(all)
+            return
+        }
+        var take = heldIaFilesSteps.slice(0, count)
+        heldIaFilesSteps = heldIaFilesSteps.slice(count)
+        pending = pending.concat(take)
+    }
+
     function flushChainCalls(count) {
         if (count === undefined || count <= 0 || count >= heldChainSteps.length) {
             var all = heldChainSteps
@@ -325,9 +339,16 @@ Item {
                 && (method === "freeCatalogStatus" || method === "freeCatalogUpdate"
                     || method === "freeCatalogSearch" || method === "fetchGutenbergToDir"
                     || method === "openAccessByDoi" || method === "fetchPdfUrlToDir"
-                    || method === "iaSearch" || method === "iaFiles" || method === "fetchArchiveToDir")
+                    || method === "iaSearch" || method === "fetchArchiveToDir")
                 && fake.holdFreeBookCalls) {
             heldFreeBookSteps = heldFreeBookSteps.concat([function () {
+                var ans = shelfCore(method, args)
+                callback(JSON.stringify(ans))
+            }])
+            return
+        }
+        if (module === "parallel_shelf_core" && method === "iaFiles" && fake.holdIaFiles) {
+            heldIaFilesSteps = heldIaFilesSteps.concat([function () {
                 var ans = shelfCore(method, args)
                 callback(JSON.stringify(ans))
             }])
@@ -904,35 +925,113 @@ Item {
             }
             return ok(ihits)
         }
-        if (method === "iaFiles") {
-            if (wrong(method, args, ["string"])) return failed("bad arguments")
-            var fid = String(args[0] || "")
-            if (!Catalog.isArchiveId(fid)) return failed("That is not a valid Internet Archive identifier.")
-            var fentry = fake.archiveFiles ? fake.archiveFiles[fid] : null
-            if (!fentry) return failed("No book with this identifier was found on the Internet Archive.")
-            if (fentry.error) return failed(String(fentry.error))
-            var finfo = { id: fid, title: String(fentry.title || fid), authors: String(fentry.authors || ""), year: Number(fentry.year || 0), note: "" }
-            if (fentry.epub) finfo.epub = { name: fid + ".epub", size: 1, md5: "", sha1: "" }
-            if (fentry.pdf) finfo.pdf = { name: fid + ".pdf", size: 1, md5: "", sha1: "" }
-            return ok(finfo)
-        }
-        if (method === "fetchArchiveToDir") {
+        if (method === "iaFiles" || method === "fetchArchiveToDir") {
+            var archiveSizeOf = function (entry) {
+                if (!entry) return 0
+                if (typeof entry.size === "number" && entry.size > 0) return entry.size
+                if (typeof entry.base64 === "string") return Math.max(1, Math.floor(entry.base64.length * 3 / 4))
+                if (entry.path) return Math.max(1, TestFileBytes.fileSize(entry.path))
+                return 1
+            }
+            var pickArchiveEntry = function (aid, aentry) {
+                var maxBytes = Catalog.FREE_BOOK_BYTES_MAX
+                var epubPref = 60000000
+                var epub = null
+                var pdf = null
+                var smallestOver = 0
+                if (aentry.epub && !aentry.epub.private && !aentry.epub.lcp) {
+                    var esz = archiveSizeOf(aentry.epub)
+                    if (esz > maxBytes) {
+                        if (!smallestOver || esz < smallestOver) smallestOver = esz
+                    } else {
+                        epub = { format: "epub", name: String(aentry.epub.name || (aid + ".epub")), size: esz, entry: aentry.epub }
+                    }
+                }
+                if (aentry.pdf && !aentry.pdf.private) {
+                    var psz = archiveSizeOf(aentry.pdf)
+                    if (psz > maxBytes) {
+                        if (!smallestOver || psz < smallestOver) smallestOver = psz
+                    } else {
+                        pdf = { format: "pdf", name: String(aentry.pdf.name || (aid + ".pdf")), size: psz, entry: aentry.pdf }
+                    }
+                }
+                var picked = null
+                if (epub && pdf) {
+                    if (epub.size > epubPref && pdf.size > 0 && pdf.size < epub.size)
+                        picked = pdf
+                    else
+                        picked = epub
+                } else if (epub) {
+                    picked = epub
+                } else if (pdf) {
+                    picked = pdf
+                }
+                var tooBig = !picked && smallestOver > 0
+                var note = ""
+                if (tooBig)
+                    note = "This book is too big to get (" + Math.max(1, Math.round(smallestOver / 1000000)) + " MB)."
+                else if (!picked)
+                    note = "This book has no EPUB or PDF copy on the Internet Archive."
+                else if (!epub)
+                    note = "This book has no EPUB copy on the Internet Archive."
+                else if (!pdf)
+                    note = "This book has no PDF copy on the Internet Archive."
+                return { epub: epub, pdf: pdf, picked: picked, tooBig: tooBig, oversizedBytes: smallestOver, note: note }
+            }
+            if (method === "iaFiles") {
+                if (wrong(method, args, ["string"])) return failed("bad arguments")
+                var fid = String(args[0] || "")
+                if (!Catalog.isArchiveId(fid)) return failed("That is not a valid Internet Archive identifier.")
+                var fentry = fake.archiveFiles ? fake.archiveFiles[fid] : null
+                if (!fentry) return failed("No book with this identifier was found on the Internet Archive.")
+                if (fentry.iaFilesError) return failed(String(fentry.iaFilesError))
+                if (fentry.error) return failed(String(fentry.error))
+                var fpick = pickArchiveEntry(fid, fentry)
+                var finfo = {
+                    id: fid,
+                    title: String(fentry.title || fid),
+                    authors: String(fentry.authors || ""),
+                    year: Number(fentry.year || 0),
+                    note: fpick.note
+                }
+                if (fpick.epub) finfo.epub = { name: fpick.epub.name, size: fpick.epub.size, md5: "", sha1: "" }
+                if (fpick.pdf) finfo.pdf = { name: fpick.pdf.name, size: fpick.pdf.size, md5: "", sha1: "" }
+                if (fpick.picked) finfo.picked = { format: fpick.picked.format, name: fpick.picked.name, size: fpick.picked.size, md5: "", sha1: "" }
+                if (fpick.tooBig) {
+                    finfo.tooBig = true
+                    finfo.oversizedBytes = fpick.oversizedBytes
+                }
+                return ok(finfo)
+            }
             if (wrong(method, args, ["string", "string"])) return failed("bad arguments")
             var aid = String(args[0] || "")
-            var afmt = String(args[1] || "")
+            var afmt = String(args[1] || "").toLowerCase()
             if (!Catalog.isArchiveId(aid)) return failed("That is not a valid Internet Archive identifier.")
-            if (afmt !== "epub" && afmt !== "pdf") return failed("Choose EPUB or PDF.")
+            var isAuto = (afmt === "" || afmt === "auto")
+            if (!isAuto && afmt !== "epub" && afmt !== "pdf") return failed("Choose EPUB or PDF.")
             var aentry = fake.archiveFiles ? fake.archiveFiles[aid] : null
             if (!aentry) return failed("No book with this identifier was found on the Internet Archive.")
             if (aentry.error) return failed(String(aentry.error))
-            var afile = aentry[afmt]
-            if (!afile) {
-                return failed(afmt === "epub"
-                    ? "This book has no EPUB copy on the Internet Archive. Try PDF."
-                    : "This book has no PDF copy on the Internet Archive. Try EPUB.")
+            var apick = pickArchiveEntry(aid, aentry)
+            var chosenFmt = ""
+            var afile = null
+            if (isAuto) {
+                if (!apick.picked) return failed(apick.note || "This book has no EPUB or PDF copy on the Internet Archive.")
+                chosenFmt = apick.picked.format
+                afile = apick.picked.entry
+            } else {
+                chosenFmt = afmt
+                var chosenCand = afmt === "epub" ? apick.epub : apick.pdf
+                if (!chosenCand) {
+                    if (apick.tooBig) return failed(apick.note)
+                    return failed(afmt === "epub"
+                        ? "This book has no EPUB copy on the Internet Archive."
+                        : "This book has no PDF copy on the Internet Archive.")
+                }
+                afile = chosenCand.entry
             }
             if (afile.error) return failed(String(afile.error))
-            var aName = String(afile.filename || (String(aentry.title || aid) + " - " + aid + "." + afmt))
+            var aName = String(afile.filename || (String(aentry.title || aid) + " - " + aid + "." + chosenFmt))
             var aStaged = TestFileBytes.stageDest(aName)
             if (!aStaged || aStaged.charAt(0) !== "/") return failed("Could not prepare a staging file.")
             if (typeof afile.base64 === "string") {
@@ -942,7 +1041,7 @@ Item {
                 if (!TestFileBytes.copyFile(afile.path, aStaged))
                     return failed("Could not stage test Internet Archive file.")
             } else {
-                return failed("No test file configured for " + aid + " " + afmt)
+                return failed("No test file configured for " + aid + " " + chosenFmt)
             }
             var aSize = TestFileBytes.fileSize(aStaged)
             var aSha = afile.sha256 ? String(afile.sha256).toLowerCase() : TestFileBytes.sha256File(aStaged)
@@ -952,10 +1051,10 @@ Item {
                 bytes: aSize,
                 sha256: aSha,
                 filename: aName,
-                contentType: afmt === "pdf" ? "application/pdf" : "application/epub+zip",
+                contentType: chosenFmt === "pdf" ? "application/pdf" : "application/epub+zip",
                 source: "Internet Archive",
                 id: aid,
-                format: afmt
+                format: chosenFmt
             })
         }
         if (method === "iaCover") {

@@ -204,6 +204,8 @@ Rectangle {
         list[index] = {
             key: cur.key,
             id: cur.id,
+            source: cur.source,
+            format: cur.format,
             path: cur.path,
             size: cur.size,
             title: cur.title,
@@ -571,13 +573,29 @@ Rectangle {
                         textFormat: Text.PlainText
                         color: panel.pal.mute
                         font.pixelSize: 11
-                        text: {
-                            var sz = Catalog.sizeLabel(batchRow.modelData ? Number(batchRow.modelData.size || 0) : 0)
-                            var src = (batchRow.modelData && batchRow.modelData.sourceLabel)
-                                ? String(batchRow.modelData.sourceLabel)
-                                : "Project Gutenberg"
-                            return sz ? (sz + " · from " + src) : ("from " + src)
-                        }
+                        text: Catalog.reviewRowMeta(batchRow.modelData)
+                    }
+
+                    Text {
+                        objectName: "shelf.add.batchOcrNote." + batchRow.index
+                        visible: text.length > 0
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        textFormat: Text.PlainText
+                        color: panel.pal.mute
+                        font.pixelSize: 11
+                        text: Catalog.reviewRowOcrNote(batchRow.modelData)
+                    }
+
+                    Text {
+                        objectName: "shelf.add.batchYearNote." + batchRow.index
+                        visible: text.length > 0
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        textFormat: Text.PlainText
+                        color: "#9a5b13"
+                        font.pixelSize: 11
+                        text: Catalog.reviewRowYearNote(batchRow.modelData)
                     }
 
                     Text {

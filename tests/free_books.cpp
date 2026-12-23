@@ -1083,8 +1083,9 @@ void testArchiveParsing()
     check(!parallelShelfFreeBooksArchiveSafeFileName(QStringLiteral("a\\b.pdf")), "backslash rejected");
     const QUrl dlUrl = parallelShelfFreeBooksArchiveDownloadUrl(
         QStringLiteral("hemingway_202012"), QStringLiteral("sub/The Book #1.pdf"));
-    check(dlUrl.isValid()
-              && dlUrl.toString() == QStringLiteral("https://archive.org/download/hemingway_202012/sub/The%20Book%20%231.pdf"),
+    check(dlUrl.isValid() && dlUrl.fragment().isEmpty()
+              && dlUrl.toString(QUrl::FullyEncoded)
+                     == QStringLiteral("https://archive.org/download/hemingway_202012/sub/The%20Book%20%231.pdf"),
           "download URL encodes spaces and # per path segment");
     check(parallelShelfFreeBooksValidateUrlHost(dlUrl, ParallelShelfFreeBooksHostPolicy::ArchiveOnly),
           "download URL passes ArchiveOnly");

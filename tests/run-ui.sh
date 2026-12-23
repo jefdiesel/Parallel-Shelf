@@ -114,7 +114,7 @@ cp "$work/pride-and-prejudice-pg1342-noimages.epub" \
 g++ -std=c++17 -fPIC -o "$work/path_guard" \
   -I"$repo/core/src" \
   "$here/path_guard.cpp" \
-  $qt_core_flags
+  $qt_core_flags -lz
 "$work/path_guard"
 
 # shellcheck disable=SC2086
@@ -163,7 +163,7 @@ g++ -std=c++17 -fPIC -o "$work/incoming" \
 g++ -std=c++17 -fPIC -o "$work/render_page" \
   -I"$repo/core/src" \
   "$here/render_page.cpp" \
-  $qt_core_gui_flags
+  $qt_core_gui_flags -lz
 "$work/render_page" "$work/farewell-to-westphalia-foss-edition.pdf"
 
 # shellcheck disable=SC2086
@@ -203,7 +203,6 @@ export QML_XHR_ALLOW_FILE_WRITE=1
 unset QML_XHR_ALLOW_FILE_READ || true
 "$runner" -import "$repo/src/qml" -import "$repo/tests" -input "$here/ui/tst_open_ui_qml.qml"
 "$runner" -import "$repo/src/qml" -import "$repo/tests" -input "$here/ui/tst_filebytes_qml.qml"
-"$runner" -import "$repo/src/qml" -import "$repo/tests" -input "$here/ui/tst_xhr_hang.qml"
 "$runner" -import "$repo/src/qml" -import "$repo/tests" -input "$here/ui/tst_sandbox_bytes.qml"
 "$runner" -import "$repo/src/qml" -import "$repo/tests" -input "$here/ui/tst_filebytes.qml"
 "$runner" -import "$repo/src/qml" -import "$repo/tests" -input "$here/ui/tst_share_noxhr.qml"

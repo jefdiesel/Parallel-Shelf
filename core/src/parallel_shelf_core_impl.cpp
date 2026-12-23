@@ -1,4 +1,5 @@
 #include "parallel_shelf_core_impl.h"
+#include "cover_draw.h"
 #include "epub.h"
 #include "file_meta.h"
 #include "file_read.h"
@@ -32,6 +33,7 @@ std::string reply(bool ok, const QJsonValue &value, const QString &error)
 
 void ParallelShelfCoreImpl::onContextReady()
 {
+    parallelShelfWakePdftoppm();
 }
 
 std::string ParallelShelfCoreImpl::snapshot()
@@ -314,6 +316,15 @@ std::string ParallelShelfCoreImpl::copyFile(const std::string& src, const std::s
     return reply(true, QJsonValue(parallelShelfResolvePath(to)), QString());
 }
 
+static QString whyNoPage(const QString &cid)
+{
+    if (parallelShelfPdfForCid(cid.trimmed()).isEmpty())
+        return QStringLiteral("No local copy of this book.");
+    if (parallelShelfPdftoppmBin().isEmpty())
+        return QStringLiteral("pdftoppm is missing from this install.");
+    return QStringLiteral("pdftoppm could not be run.");
+}
+
 std::string ParallelShelfCoreImpl::renderPage(const std::string& cid, int64_t page, int64_t width,
                                              const std::string& dest)
 {
@@ -332,14 +343,7 @@ std::string ParallelShelfCoreImpl::renderPage(const std::string& cid, int64_t pa
             || !path.endsWith(QLatin1String(".png"))
             || !parallelShelfAllowDiskRead(path)
             || parallelShelfFileSize(path) < 32) {
-        if (parallelShelfPdfForCid(qcid.trimmed()).isEmpty())
-            return reply(false, QJsonValue(),
-                         QStringLiteral("No local copy of this book."));
-        if (parallelShelfPdftoppmBin().isEmpty())
-            return reply(false, QJsonValue(),
-                         QStringLiteral("pdftoppm is missing from this install."));
-        return reply(false, QJsonValue(),
-                     QStringLiteral("pdftoppm could not be run."));
+        return reply(false, QJsonValue(), whyNoPage(qcid));
     }
     return reply(true, QJsonValue(path), QString());
 }
@@ -353,16 +357,28 @@ std::string ParallelShelfCoreImpl::renderPageDataUrl(const std::string& cid, int
     if (dataUrl.isEmpty() || !dataUrl.startsWith(QLatin1String("data:image/png;base64,"))) {
         if (!err.isEmpty())
             return reply(false, QJsonValue(), err);
-        if (parallelShelfPdfForCid(qcid.trimmed()).isEmpty())
-            return reply(false, QJsonValue(),
-                         QStringLiteral("No local copy of this book."));
-        if (parallelShelfPdftoppmBin().isEmpty())
-            return reply(false, QJsonValue(),
-                         QStringLiteral("pdftoppm is missing from this install."));
-        return reply(false, QJsonValue(),
-                     QStringLiteral("pdftoppm could not be run."));
+        return reply(false, QJsonValue(), whyNoPage(qcid));
     }
     return reply(true, QJsonValue(dataUrl), QString());
+}
+
+std::string ParallelShelfCoreImpl::drawCover(const std::string& cid, int64_t width,
+                                            const std::string& dest)
+{
+    QString err;
+    const QJsonObject cover = parallelShelfDrawCover(QString::fromStdString(cid), int(width),
+                                                     QString::fromStdString(dest), &err);
+    if (cover.isEmpty())
+        return reply(false, QJsonValue(), err.isEmpty() ? QStringLiteral("Could not draw this cover.") : err);
+    return reply(true, QJsonValue(cover), QString());
+}
+
+std::string ParallelShelfCoreImpl::pictureDataUrl(const std::string& path)
+{
+    const QString url = parallelShelfPictureDataUrl(QString::fromStdString(path));
+    if (url.isEmpty())
+        return reply(false, QJsonValue(), QStringLiteral("Could not read this picture."));
+    return reply(true, QJsonValue(url), QString());
 }
 
 std::string ParallelShelfCoreImpl::pdfPageCount(const std::string& cid, const std::string& path)

@@ -43,17 +43,11 @@ test("pageCacheKey normalizes cid, page and width bounds", () => {
   assert.equal(s.epubCoverCacheKey(""), "")
 })
 
-test("estimateDataUrlBytes and isPngDataUrl enforce the 6 MB cap", () => {
+test("estimateDataUrlBytes reads the size from the base64 length", () => {
   assert.equal(s.estimateDataUrlBytes("data:image/png;base64,TWFu"), 3)
   assert.equal(s.estimateDataUrlBytes("data:image/png;base64,TWE="), 2)
   assert.equal(s.estimateDataUrlBytes("data:image/png;base64,TQ=="), 1)
   assert.equal(s.estimateDataUrlBytes("no-comma"), 0)
-  assert.equal(s.isPngDataUrl(samplePngDataUrl), true)
-  assert.equal(s.isPngDataUrl(sampleJpgDataUrl), false)
-  assert.equal(s.isPngDataUrl("data:image/png;base64,"), false)
-
-  const hugeB64 = "A".repeat(Math.ceil(((s.SANDBOX_IMAGE_MAX_BYTES + 30) * 4) / 3))
-  assert.equal(s.isPngDataUrl("data:image/png;base64," + hugeB64), false)
 })
 
 test("resolveSandboxDataUrl registers valid PNG/JPEG and rejects invalid or oversized inputs", () => {
@@ -88,39 +82,6 @@ test("resolveSandboxDataUrl registers valid PNG/JPEG and rejects invalid or over
   const threw = s.resolveSandboxDataUrl(samplePngDataUrl, () => { throw new Error("budget") })
   assert.equal(threw.ok, false)
   assert.equal(threw.code, "limit_or_budget")
-})
-
-test("resolveSandboxImageReply handles both core reply and LNS Browser reply shapes", () => {
-  const sourceFor = () => "image://sandbox-media/42"
-
-  const coreOk = s.resolveSandboxImageReply({ ok: true, value: samplePngDataUrl, error: "" }, sourceFor)
-  assert.equal(coreOk.ok, true)
-  assert.equal(coreOk.source, "image://sandbox-media/42")
-
-  const coreTooLarge = s.resolveSandboxImageReply(
-    { ok: false, value: "", error: "Page image exceeds the 6 MB display limit." },
-    sourceFor
-  )
-  assert.equal(coreTooLarge.ok, false)
-  assert.equal(coreTooLarge.code, "too_large")
-
-  const lnsOk = s.resolveSandboxImageReply(
-    { status: "ok", data_url: samplePngDataUrl, bytes: 100, width: 612, height: 792 },
-    sourceFor
-  )
-  assert.equal(lnsOk.ok, true)
-  assert.equal(lnsOk.source, "image://sandbox-media/42")
-
-  const lnsWide = s.resolveSandboxImageReply(
-    { status: "ok", data_url: samplePngDataUrl, bytes: 100, width: 5000, height: 500 },
-    sourceFor
-  )
-  assert.equal(lnsWide.ok, false)
-  assert.equal(lnsWide.code, "too_large")
-
-  const lnsUnsupported = s.resolveSandboxImageReply({ status: "unsupported" }, sourceFor)
-  assert.equal(lnsUnsupported.ok, false)
-  assert.equal(lnsUnsupported.code, "unsupported")
 })
 
 test("registry refcounts sandbox URLs, caches while in use, and frees on last release", () => {

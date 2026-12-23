@@ -35,6 +35,11 @@ public:
     std::string renderPage(const std::string& cid, int64_t page, int64_t width,
                            const std::string& dest);
     std::string renderPageDataUrl(const std::string& cid, int64_t page, int64_t width);
+    // A book's cover at card size ({dataUrl, saved, kind, width}); with a
+    // dest inside this app's folder, also saved there by this core.
+    std::string drawCover(const std::string& cid, int64_t width, const std::string& dest);
+    // A cover picture saved in this app's folder, whole, as a data URL.
+    std::string pictureDataUrl(const std::string& path);
     std::string pdfPageCount(const std::string& cid, const std::string& path);
     std::string epubInfo(const std::string& cid);
     std::string epubChapter(const std::string& cid, int64_t index);

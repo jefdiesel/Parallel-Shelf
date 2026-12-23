@@ -2,7 +2,7 @@ import QtQuick 2.15
 import QtTest 1.2
 import QtCore
 import "../../src/qml"
-import "../../src/qml/catalog.js" as Catalog
+import "bytes.js" as Bytes
 
 // Proof for 1.0.0: QML_XHR_ALLOW_FILE_READ unset, FileBytes.nativeImpl null
 // (tests/TestFileBytes is not imported by the view). Share stages the Farewell
@@ -54,12 +54,12 @@ Item {
         }
 
         function test_share_uploadUrl_pdf_body_via_core() {
-            if (Catalog.fileXhrAllowed()) {
+            if (Bytes.fileXhrAllowed()) {
                 console.log("CORE_SHARE skipped: QML_XHR_ALLOW_FILE_READ is set")
                 verify(true)
                 return
             }
-            compare(Catalog.fileXhrAllowed(), false)
+            compare(Bytes.fileXhrAllowed(), false)
             var ana = createTemporaryObject(installMaker, bench, { network: network })
             var library = ana.shelf.library
             compare(library.files.nativeImpl, null)
@@ -76,7 +76,7 @@ Item {
                         + " size=" + library.works[0].size
                         + " stored=" + network.files[library.works[0].cid].length
                         + " nativeImpl=" + (library.files.nativeImpl ? "yes" : "no")
-                        + " xhr=" + Catalog.fileXhrAllowed())
+                        + " xhr=" + Bytes.fileXhrAllowed())
 
             compare(ana.basecamp.firstFileChunk, "%PDF-")
             compare(library.works[0].size, 2276462)

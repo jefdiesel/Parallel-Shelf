@@ -22,6 +22,8 @@ Item {
     property var lnsRecords: ({})                   // optional test map: name -> resolve object or null
     property var lezBlobs: ({})                     // optional test map: cid -> { path?, base64?, sha256?, contentType?, content_type?, filename, source?, error? }
     property bool silentConnectionStatus: false     // getConnectionStatus never calls back (a stuck Delivery)
+    property int downloadsLosingPieces: 0           // the next downloadToUrl calls leave out the middle of the file
+    property bool downloadInParts: false            // downloadToUrl writes the file in two parts, 600 ms apart
     property bool hangDownloadToUrl: false          // downloadToUrl returns ok but never sends progress/done
     property string lastDownloadToUrlDest: ""       // dest path of the most recent downloadToUrl call
     property bool holdChainCalls: false             // hold names.resolve / fetchLezToDir until flushChainCalls()
@@ -252,6 +254,11 @@ Item {
             if (k.indexOf("memory:partial:") === 0) n++
         return n
     }
+    function dropHeld(key) {
+        fake.held = Catalog.without(fake.held, key)
+        fake.heldUsed = Catalog.without(fake.heldUsed, key)
+    }
+
     function evictHeld(keep) {
         while (true) {
             var total = 0
@@ -264,8 +271,7 @@ Item {
             }
             if (total <= fake.heldBudgetBytes || !oldest) return
             noteHeld("Freed the memory copy of " + heldName(oldest) + " to stay under the budget.")
-            delete fake.held[oldest]
-            delete fake.heldUsed[oldest]
+            dropHeld(oldest)
         }
     }
 
@@ -303,7 +309,8 @@ Item {
             return
         }
         var isRender = (module === "parallel_shelf_core"
-                        && (method === "renderPage" || method === "renderPageDataUrl"))
+                        && (method === "renderPage" || method === "renderPageDataUrl"
+                            || method === "drawCover"))
         if (isRender && fake.hangRenderPage)
             return
         if (isRender && fake.holdRenderPage) {
@@ -376,7 +383,7 @@ Item {
     // the same QFile helper the core module ships (tests/TestFileBytes). The
     // view never imports that plugin; it only calls callModuleAsync.
     function shelfCore(method, args) {
-        if (method === "snapshot") return ok('{"version":"0.3.15"}')
+        if (method === "snapshot") return ok('{"version":"0.3.16"}')
         // The real core reads QRandomGenerator::system(). Tests need distinct,
         // well-formed seeds, not secret ones: 32 bytes counted up per call.
         if (method === "newSeed") {
@@ -395,8 +402,7 @@ Item {
             for (var di = 0; di < keys.length; di++) {
                 if (fake.held[keys[di]] !== undefined) {
                     freed += String(fake.held[keys[di]]).length
-                    delete fake.held[keys[di]]
-                    delete fake.heldUsed[keys[di]]
+                    dropHeld(keys[di])
                 }
             }
             return ok(freed)
@@ -611,6 +617,20 @@ Item {
                 return failed("Could not draw this page.")
             return ok(dataUrl)
         }
+        if (method === "drawCover") {
+            if (wrong(method, args, ["string", "number", "string"])) return failed("bad arguments")
+            if (fake.renderPageError)
+                return failed(fake.renderPageError)
+            var cover = JSON.parse(TestFileBytes.drawCover(args[0], args[1], args[2]) || "{}")
+            if (!cover.dataUrl)
+                return failed(cover.error || "Could not draw this cover.")
+            return ok(cover)
+        }
+        if (method === "pictureDataUrl") {
+            if (wrong(method, args, ["string"])) return failed("bad arguments")
+            var picture = TestFileBytes.pictureDataUrl(args[0])
+            return picture ? ok(picture) : failed("Could not read this picture.")
+        }
         if (method === "pdfPageCount") {
             if (wrong(method, args, ["string", "string"])) return failed("bad arguments")
             var pages = TestFileBytes.pdfPageCount(args[0], args[1])
@@ -648,9 +668,9 @@ Item {
         if (method === "forgetHold") {
             if (wrong(method, args, ["string"])) return failed("bad arguments")
             var fcid = String(args[0] || "")
-            delete fake.holdMap[fcid]
-            delete fake.sourceMap[fcid]
-            delete fake.held["memory:" + fcid]
+            fake.holdMap = Catalog.without(fake.holdMap, fcid)
+            fake.sourceMap = Catalog.without(fake.sourceMap, fcid)
+            dropHeld("memory:" + fcid)
             return JSON.parse(TestFileBytes.forgetHold(fcid))
         }
         if (method === "setLegacyViewWrite") {
@@ -877,7 +897,7 @@ Item {
             if (wrong(method, args, ["string"])) return failed("bad arguments")
             if (uploads[args[0]] === undefined) return failed("no such session")
             var cid = network.put(uploads[args[0]])
-            delete uploads[args[0]]
+            uploads = Catalog.without(uploads, args[0])
             return ok(cid)
         }
         if (method === "uploadCancel" || method === "downloadCancel") {
@@ -930,9 +950,9 @@ Item {
         if (method === "remove") {
             if (wrong(method, args, ["string"])) return failed("bad arguments")
             var rcid = args[0]
-            delete advertised[rcid]
+            advertised[rcid] = false
             if (!fake.failRemoveDone && network && network.files)
-                delete network.files[rcid]
+                network.files = Catalog.without(network.files, rcid)
             if (!fake.hangRemoveDone) {
                 events.push(function () {
                     storageEvent("storageRemoveDone", {
@@ -1024,7 +1044,7 @@ Item {
     function downloadChunks(cid, chunkSize, events, local) {
         downloads++
         var bytes = network.files[cid]
-        delete cancelled[cid]
+        cancelled[cid] = false
         if (fake.localChunksMiss && local === true) {
             events.push(function () {
                 storageEvent("storageDownloadDone",
@@ -1085,9 +1105,16 @@ Item {
         return ok()
     }
 
+    Timer {
+        id: partSoon
+        property var rest: null
+        interval: 600
+        onTriggered: rest()
+    }
+
     function downloadToUrl(cid, path, events) {
         var bytes = network.files[cid]
-        delete cancelled[cid]
+        cancelled[cid] = false
         if (path.charAt(0) !== "/") {
             network.mistake("downloadToUrl needs an absolute path, got " + path)
             return failed("not an absolute path")
@@ -1131,8 +1158,25 @@ Item {
             storageEvent("storageDownloadProgress",
                          { success: true, sessionId: cid, bytes: half, total: bytes.length })
         })
+        var third = Math.floor(bytes.length / 3)
+        var written = bytes
+        if (fake.downloadsLosingPieces > 0) {
+            fake.downloadsLosingPieces--
+            written = bytes.slice(0, third) + bytes.slice(2 * third)
+        }
+        if (fake.downloadInParts) {
+            events.push(function () {
+                TestFileBytes.writePiece(path, 0, bytes.slice(0, third))
+                partSoon.rest = function () {
+                    TestFileBytes.writePiece(path, third, bytes.slice(third))
+                    storageEvent("storageDownloadDone", { success: true, sessionId: cid })
+                }
+                partSoon.start()
+            })
+            return ok(cid)
+        }
         events.push(function () {
-            TestFileBytes.writePiece(path, 0, bytes)
+            TestFileBytes.writePiece(path, 0, written)
             if (cancelled[cid]) return
             storageEvent("storageDownloadProgress",
                          { success: true, sessionId: cid, bytes: bytes.length - half, total: bytes.length })

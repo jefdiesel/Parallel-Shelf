@@ -277,9 +277,62 @@ inline QString parallelShelfBasecampRootFromCore(const QString &coreBinaryPath)
     return QString();
 }
 
+// The core's own install path does not change while it runs: found once
+// (a test that points it elsewhere gets an answer for that path).
 inline QString parallelShelfBasecampRoot()
 {
-    return parallelShelfBasecampRootFromCore(parallelShelfDetectCoreBinaryPath());
+    QString overridePath;
+    {
+        QMutexLocker lock(&parallelShelfGuardTestMutex());
+        overridePath = parallelShelfCoreBinaryOverrideRef();
+    }
+    if (!overridePath.isEmpty())
+        return parallelShelfBasecampRootFromCore(overridePath);
+    static const QString root = parallelShelfBasecampRootFromCore(parallelShelfDetectCoreBinaryPath());
+    return root;
+}
+
+// parallelShelfCacheDir / parallelShelfWorkDir ask QStandardPaths and check
+// up to a dozen candidate folders: ~0.3-0.5 ms a call, and lookups call
+// them for every CID. Their answer is kept while what it depends on (home,
+// XDG folders, application and organization names) is the same and the
+// folder is still there.
+inline QString parallelShelfDirInputsKey()
+{
+    QString overrides;
+    {
+        QMutexLocker lock(&parallelShelfGuardTestMutex());
+        overrides = parallelShelfCoreBinaryOverrideRef() + QLatin1Char('|')
+            + parallelShelfViewDirOverrideRef() + QLatin1Char('|')
+            + (parallelShelfForceEmptyAppFoldersForTestRef() ? QLatin1Char('1') : QLatin1Char('0'));
+    }
+    return overrides + QLatin1Char('|') + QString::fromLocal8Bit(qgetenv("HOME")) + QLatin1Char('|')
+        + QString::fromLocal8Bit(qgetenv("XDG_CACHE_HOME")) + QLatin1Char('|')
+        + QString::fromLocal8Bit(qgetenv("XDG_DATA_HOME")) + QLatin1Char('|')
+        + QCoreApplication::organizationName() + QLatin1Char('|')
+        + QCoreApplication::applicationName();
+}
+
+struct ParallelShelfDirMemo {
+    QMutex lock;
+    QString key;
+    QString dir;
+};
+
+template <typename Compute>
+inline QString parallelShelfRememberedDir(ParallelShelfDirMemo &memo, Compute compute)
+{
+    const QString key = parallelShelfDirInputsKey();
+    {
+        QMutexLocker lock(&memo.lock);
+        if (!memo.dir.isEmpty() && memo.key == key && QFileInfo(memo.dir).isDir())
+            return memo.dir;
+    }
+    const QString dir = compute();
+    QMutexLocker lock(&memo.lock);
+    memo.key = key;
+    memo.dir = dir;
+    return dir;
 }
 
 inline QString parallelShelfModuleDataRoot()
@@ -516,7 +569,14 @@ inline QString parallelShelfPickDir(const QString &root)
     return QString();
 }
 
+inline QString parallelShelfCacheDirUncached();
 inline QString parallelShelfCacheDir()
+{
+    static ParallelShelfDirMemo memo;
+    return parallelShelfRememberedDir(memo, [] { return parallelShelfCacheDirUncached(); });
+}
+
+inline QString parallelShelfCacheDirUncached()
 {
     const QString home = parallelShelfUnixHome();
     const QString modData = parallelShelfModuleDataRoot();
@@ -552,7 +612,14 @@ inline QString parallelShelfCacheDir()
 
 // Muster swarmWorkDir: instance persistence / AppData, never global /tmp
 // and never Cache (Mac wipes Cache across Basecamp restarts).
+inline QString parallelShelfWorkDirUncached();
 inline QString parallelShelfWorkDir()
+{
+    static ParallelShelfDirMemo memo;
+    return parallelShelfRememberedDir(memo, [] { return parallelShelfWorkDirUncached(); });
+}
+
+inline QString parallelShelfWorkDirUncached()
 {
     const QString home = parallelShelfUnixHome();
     const QString modData = parallelShelfModuleDataRoot();

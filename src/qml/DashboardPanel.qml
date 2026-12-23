@@ -45,7 +45,7 @@ Item {
         })
     }
     property string tab: "dashboard"
-    readonly property string uiFont: "Avenir Next"
+    readonly property string uiFont: "Public Sans"
     readonly property string titleFont: "Georgia"
 
     signal closeRequested()
@@ -361,7 +361,7 @@ Item {
                             text: logRow.hasDetails ? (logRow.isOpen ? "▾" : "▸") : ""
                             color: panel.pal.tealDeep
                             font.pixelSize: 12
-                            font.family: "Menlo"
+                            font.family: "Fira Code"
                         }
                         TextEdit {
                             width: parent.width - 18
@@ -370,7 +370,7 @@ Item {
                             wrapMode: TextEdit.Wrap
                             color: logRow.hasDetails ? panel.pal.tealDeep : panel.pal.ink
                             font.pixelSize: 12
-                            font.family: "Menlo"
+                            font.family: "Fira Code"
                             text: String(logRow.modelData.text || "")
                             MouseArea {
                                 anchors.fill: parent
@@ -380,8 +380,7 @@ Item {
                                     var id = logRow.modelData.id
                                     var next = {}
                                     for (var k in panel.openLogRows) next[k] = panel.openLogRows[k]
-                                    if (next[id]) delete next[id]
-                                    else next[id] = true
+                                    next[id] = !next[id]
                                     panel.openLogRows = next
                                 }
                             }
@@ -406,7 +405,7 @@ Item {
                             wrapMode: TextEdit.Wrap
                             color: panel.pal.ink
                             font.pixelSize: 11
-                            font.family: "Menlo"
+                            font.family: "Fira Code"
                             text: parent.visible ? String(logRow.modelData.details || "") : ""
                         }
                     }
@@ -498,7 +497,7 @@ Item {
                                 textFormat: Text.PlainText
                                 color: "#f5fbff"
                                 font.pixelSize: 9
-                                font.family: "Avenir Next"
+                                font.family: "Public Sans"
                             }
                         }
                     }

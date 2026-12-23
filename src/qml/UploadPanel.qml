@@ -9,7 +9,6 @@ Rectangle {
     property var listFolder
     property var files: null
     property var library: null
-    property string homeDir: ""
     property bool busy: false
     property real progress: 0
     property bool fetchingChain: false
@@ -51,7 +50,6 @@ Rectangle {
     property alias fetchChainButton: fetchChainBtn
     property alias chainSizeLabel: chainSizeLine
     property alias noteLabel: noteText
-    property alias incomingHintText: incomingHint
     readonly property var picker: dialog.item
     readonly property string pickerHere: (dialog.item && dialog.item.here) ? dialog.item.here : ""
 
@@ -239,7 +237,6 @@ Rectangle {
             var d = dialog.item.defaultDir()
             if (d) return d
         }
-        if (panel.homeDir) return panel.homeDir
         var os = Qt.platform.os
         if (os === "osx" || os === "macos") return "/Users"
         if (os === "linux") return "/home"
@@ -388,7 +385,7 @@ Rectangle {
             font.family: "Georgia"
         }
 
-        Text {
+        ShelfText {
             objectName: "shelf.add.warning"
             width: parent.width
             wrapMode: Text.WordWrap
@@ -397,7 +394,7 @@ Rectangle {
             text: "Only add a work you have the right to share. Everyone with Parallel Shelf can open it. You can stop sharing later, but copies people already downloaded stay with them."
         }
 
-        Text {
+        ShelfText {
             id: incomingHint
             objectName: "shelf.add.incomingHint"
             width: parent.width
@@ -437,7 +434,7 @@ Rectangle {
             }
         }
 
-        Text {
+        ShelfText {
             id: metaHint
             objectName: "shelf.add.metaHint"
             width: parent.width
@@ -464,7 +461,7 @@ Rectangle {
             }
         }
 
-        Text {
+        ShelfText {
             width: parent.width
             elide: Text.ElideMiddle
             textFormat: Text.PlainText
@@ -474,7 +471,7 @@ Rectangle {
                   : (pathField.text ? Catalog.fileNameOf(pathField.text) : "or drop a file here")
         }
 
-        Text {
+        ShelfText {
             id: moreWaysLink
             objectName: "shelf.add.moreWays"
             color: panel.pal.tealDeep
@@ -548,7 +545,7 @@ Rectangle {
             }
         }
 
-        Text {
+        ShelfText {
             id: chainSizeLine
             objectName: "shelf.add.size"
             width: parent.width
@@ -560,7 +557,7 @@ Rectangle {
             text: panel.chainSizeText
         }
 
-        Text {
+        ShelfText {
             color: panel.pal.mute
             font.pixelSize: 11
             text: "Books: pdf, epub, txt, md."
@@ -586,7 +583,7 @@ Rectangle {
             }
         }
 
-        Text {
+        ShelfText {
             id: noteText
             objectName: "shelf.add.note"
             width: parent.width

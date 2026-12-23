@@ -7,7 +7,6 @@
 #include <QByteArray>
 #include <QByteArrayView>
 #include <QCryptographicHash>
-#include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -31,7 +30,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -1405,69 +1403,15 @@ inline QString parallelShelfLezStagePath(const QString &rawFilename,
                                          const QString &contentType,
                                          bool isPdf)
 {
-    QString name = rawFilename.trimmed();
-    name.replace(QLatin1Char('\\'), QLatin1Char('/'));
-    const int slash = name.lastIndexOf(QLatin1Char('/'));
-    if (slash >= 0)
-        name = name.mid(slash + 1);
-    QString cleaned;
-    cleaned.reserve(name.size());
-    for (int i = 0; i < name.size() && cleaned.size() < 180; ++i) {
-        const QChar c = name.at(i);
-        if (c.unicode() < 32 || c.category() == QChar::Other_Control)
-            continue;
-        if (c == QLatin1Char('/') || c == QLatin1Char('\\') || c == QLatin1Char(':')
-                || c == QLatin1Char('*') || c == QLatin1Char('?') || c == QLatin1Char('"')
-                || c == QLatin1Char('<') || c == QLatin1Char('>') || c == QLatin1Char('|')) {
-            cleaned.append(QLatin1Char('_'));
-        } else {
-            cleaned.append(c);
-        }
-    }
-    while (cleaned.startsWith(QLatin1Char('.')))
-        cleaned.remove(0, 1);
-    cleaned = cleaned.trimmed();
-    if (cleaned.isEmpty() || cleaned == QLatin1String(".") || cleaned == QLatin1String("..")) {
+    QString cleaned = parallelShelfCleanFileName(rawFilename);
+    if (cleaned.isEmpty()) {
         const QString ext = !parallelShelfLezExtFromMime(contentType).isEmpty()
             ? parallelShelfLezExtFromMime(contentType)
             : (isPdf ? QStringLiteral("pdf") : QStringLiteral("bin"));
         cleaned = QStringLiteral("lez-fetch.") + ext;
     }
 
-    QString dir = parallelShelfWorkDir();
-    if (dir.isEmpty() || dir.at(0) != QLatin1Char('/') || parallelShelfIsGlobalTmp(dir)
-            || dir.contains(QLatin1String("/Downloads/"))
-            || parallelShelfIsInsideInstallDir(dir)
-            || !parallelShelfAllowMkdir(dir)) {
-        dir = parallelShelfCacheDir();
-    }
-    if (dir.isEmpty() || dir.at(0) != QLatin1Char('/') || parallelShelfIsGlobalTmp(dir)
-            || dir.contains(QLatin1String("/Downloads/"))
-            || parallelShelfIsInsideInstallDir(dir)
-            || !parallelShelfAllowMkdir(dir)) {
-        return QString();
-    }
-
-    static std::atomic<uint64_t> lezStageSeq{0};
-    const QString subDir = QDir(dir).filePath(
-        QStringLiteral("parallel-shelf-stage-%1-%2")
-            .arg(QString::number(QDateTime::currentMSecsSinceEpoch()),
-                 QString::number(++lezStageSeq)));
-    if (parallelShelfIsInsideInstallDir(subDir) || !parallelShelfAllowMkdir(subDir))
-        return QString();
-    QDir().mkpath(subDir);
-
-    const QString rawDest = QDir(subDir).filePath(cleaned);
-    if (rawDest.contains(QLatin1String("/Downloads/")) || parallelShelfIsGlobalTmp(rawDest)
-            || parallelShelfIsInsideInstallDir(rawDest) || !parallelShelfAllowDiskWrite(rawDest)) {
-        return QString();
-    }
-    const QString dest = parallelShelfResolvePath(rawDest);
-    if (dest.isEmpty() || dest.at(0) != QLatin1Char('/')
-            || parallelShelfIsInsideInstallDir(dest) || !parallelShelfAllowDiskWrite(dest)) {
-        return QString();
-    }
-    return dest;
+    return parallelShelfNewStagePath(cleaned);
 }
 
 // ── Bounded-parallel HTTP JSON-RPC fetcher on a dedicated QThread ───────────

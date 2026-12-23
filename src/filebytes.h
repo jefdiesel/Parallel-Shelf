@@ -37,6 +37,8 @@ public:
     Q_INVOKABLE QString renderPage(const QString &cid, int page, int width,
                                    const QString &dest = QString()) const;
     Q_INVOKABLE QString renderPageDataUrl(const QString &cid, int page, int width) const;
+    Q_INVOKABLE QString drawCover(const QString &cid, int width, const QString &dest) const;
+    Q_INVOKABLE QString pictureDataUrl(const QString &path) const;
     Q_INVOKABLE int pdfPageCount(const QString &cid, const QString &path = QString()) const;
     Q_INVOKABLE QString epubInfo(const QString &cid) const;
     Q_INVOKABLE QString epubChapter(const QString &cid, int index) const;
@@ -50,6 +52,8 @@ public:
     Q_INVOKABLE bool legacyViewWrite() const;
     Q_INVOKABLE QString sandboxSourceFor(const QString &dataUrl) const;
     Q_INVOKABLE bool sandboxRelease(const QString &url) const;
+    // Resident memory of this process in bytes (scale bench; tests only).
+    Q_INVOKABLE double processRssBytes() const;
 
     static QImage sandboxImageLookup(const QString &id);
 };

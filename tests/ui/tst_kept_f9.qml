@@ -43,6 +43,7 @@ Item {
             memory.setValue("overrides", "")
             memory.setValue("withdrawn", "")
             memory.setValue("kept", "")
+            memory.setValue("dests", "")
             memory.sync()
         }
 
@@ -110,6 +111,42 @@ Item {
             tryVerify(function () {
                 return ben.shelf.shownOthers.length === 1 && ben.shelf.shownOthers[0].cid === work.cid
             }, 5000, "the book shows on Parallel Shelf")
+        }
+
+        // Where the downloaded books are is kept in Settings and in a file. The
+        // file was never read back: it was refused for being under 200,000
+        // bytes, and then written again at every start.
+        function test_where_books_are_comes_back_from_its_file() {
+            var ben = install()
+            running(ben)
+            var lib = ben.shelf.library
+            // The core's own folder: on Linux the test HOME is in /tmp, where
+            // nothing is kept.
+            var folder = Catalog.folderOf(TestFileBytes.holdFile("zDvCoreFolder"))
+            lib.files.coreDataDir = folder
+            lib.rememberDest({ cid: "zDvDestFile", filename: "a.txt" }, lib.destFolder() + "/a.txt")
+            var where = lib.destById["zDvDestFile"]
+            verify(!!where, "the place is remembered")
+            tryVerify(function () {
+                lib.destsWritten = ""
+                lib.writeDestsFile()
+                return TestFileBytes.fileSize(lib.destsFilePath()) === lib.destsWritten.length
+            }, 3000, "and saved")
+            ben.destroy()
+            wait(20)
+
+            memory.setValue("dests", "")
+            memory.sync()
+            var ben2 = install()
+            running(ben2)
+            var lib2 = ben2.shelf.library
+            lib2.files.coreDataDir = folder
+            lib2.restoreDests()
+            tryVerify(function () { return lib2.destById["zDvDestFile"] === where }, 3000, "it comes back from the file")
+            wait(2300)    // longer than the pause before a write
+            compare(ben2.basecamp.calls.filter(function (c) {
+                return c.method === "writePiece" && String(c.args[0]).indexOf("parallel-shelf-dests.json") >= 0
+            }).length, 0, "and the file is not written again")
         }
 
         function test_open_other_book_keeps_it_survives_restart_offline_and_removes() {

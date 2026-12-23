@@ -27,9 +27,51 @@ Item {
     property bool ignoreStandardPaths: false
     property bool sandboxMode: false
     property bool _legacyViewWriteSent: false
-    property var wantedPages: ({})
-    property int putFileWrites: 0
     property var renderInFlight: ({})
+
+    // One timer for every render's time limit. Each render used to make
+    // (Qt.createQmlObject) and destroy a Timer of its own.
+    Timer {
+        id: renderDeadlines
+        interval: 200
+        repeat: true
+        onTriggered: files.expireRenders()
+    }
+
+    property var watchedRenders: []
+    function watchRender(entry, timeoutMs, onTimeout) {
+        entry.deadline = Date.now() + Math.max(1, Number(timeoutMs) || 1)
+        entry.onTimeout = onTimeout
+        files.watchedRenders.push(entry)
+        if (!renderDeadlines.running)
+            renderDeadlines.start()
+    }
+
+    function expireRenders() {
+        var now = Date.now()
+        var due = []
+        var still = []
+        var i
+        for (i = 0; i < files.watchedRenders.length; i++) {
+            var e = files.watchedRenders[i]
+            if (!e || e.done || !e.deadline) continue        // settled: forget it
+            if (e.deadline <= now) due.push(e)
+            else still.push(e)
+        }
+        files.watchedRenders = still
+        for (i = 0; i < due.length; i++) {
+            var cb = due[i].onTimeout
+            due[i].deadline = 0
+            due[i].onTimeout = null
+            if (typeof cb === "function") {
+                try { cb() } catch (err) {}
+            }
+        }
+        // A time-limit callback may have started another render.
+        if (!files.watchedRenders.length)
+            renderDeadlines.stop()
+    }
+
     property int renderTimeoutMs: 30000
     property string paintPdfCid: ""
     property int scanTimeoutMs: 5000
@@ -50,21 +92,9 @@ Item {
         return ""
     }
 
-    function installPluginDir() {
-        var v = files._rawViewDir()
-        if (!v) return ""
-        if (v.length > 4 && v.substring(v.length - 4) === "/qml")
-            return v.substring(0, v.length - 4)
-        return v
-    }
-
     // Single write guard shared by every QML write.
     function isForbiddenWritePath(path) {
         return Catalog.isForbiddenWritePath(path, files._rawViewDir())
-    }
-
-    function isInInstallDir(path) {
-        return files.isForbiddenWritePath(path)
     }
 
     function rememberCoreDataDir(path, isDir) {
@@ -74,43 +104,6 @@ Item {
                 || files.isForbiddenWritePath(dir))
             return
         files.coreDataDir = dir
-    }
-
-    function resolveDataRoot(done) {
-        if (typeof done !== "function") return
-        var root = files.tryLocation(StandardPaths.CacheLocation)
-        if (!root) root = files.holdRoot()
-        if (root && !files.isForbiddenWritePath(root)) {
-            done(root)
-            return
-        }
-        if (typeof files.caller !== "function") {
-            done("")
-            return
-        }
-        function fallbackViaHold() {
-            files.caller("parallel_shelf_core", "holdFile", ["data-root"], function (hr) {
-                var p = Catalog.pathOf(hr && hr.value)
-                var hdir = Catalog.folderOf(p).replace(/\/+$/, "")
-                if (hr && hr.ok && hdir && hdir.charAt(0) === "/" && !Catalog.isGlobalTmp(hdir)
-                        && !files.isForbiddenWritePath(hdir)) {
-                    files.coreDataDir = hdir
-                    done(hdir)
-                    return
-                }
-                done("")
-            }, 15000)
-        }
-        files.caller("parallel_shelf_core", "mkdir", [""], function (r) {
-            var dir = Catalog.pathOf(r && r.value).replace(/\/+$/, "")
-            if (r && r.ok && dir && dir.charAt(0) === "/" && !Catalog.isGlobalTmp(dir)
-                    && !files.isForbiddenWritePath(dir)) {
-                files.coreDataDir = dir
-                done(dir)
-                return
-            }
-            fallbackViaHold()
-        }, 15000)
     }
 
     function ensureLegacyViewWrite() {
@@ -321,41 +314,6 @@ Item {
         return Catalog.holdFile(cid, files.holdRoot())
     }
 
-    // QML-process file:// PUT. Used to paint a PDF in this view, and as a
-    // last-chance write into a user-chosen Downloads folder. Persist of a
-    // Share hold is core writeAll, not this.
-    function putFile(path, bytes, done) {
-        function fail() {
-            if (typeof done === "function") done(false)
-        }
-        path = Catalog.pathOf(path)
-        if (!path || path.charAt(0) !== "/" || Catalog.isGlobalTmp(path) || !bytes || !bytes.length) {
-            fail()
-            return
-        }
-        if (files.sandboxMode || files.isForbiddenWritePath(path)) {
-            fail()
-            return
-        }
-        files.putFileWrites++
-        var xhr = new XMLHttpRequest()
-        xhr.onreadystatechange = function () {
-            if (xhr.readyState !== XMLHttpRequest.DONE) return
-            var ok = xhr.status === 0 || (xhr.status >= 200 && xhr.status < 300)
-            if (ok) files.remember(path, bytes.length)
-            if (typeof done === "function") done(ok)
-        }
-        try {
-            var view = new Uint8Array(bytes.length)
-            var i
-            for (i = 0; i < bytes.length; i++) view[i] = bytes.charCodeAt(i) & 255
-            xhr.open("PUT", "file://" + path)
-            xhr.send(view.buffer)
-        } catch (e) {
-            fail()
-        }
-    }
-
     // Core fileSize only. A missing path must not FolderListModel-scan the
     // parent directory — that hang left Open on Opening… on the Mac.
     function probe(path, done) {
@@ -487,51 +445,6 @@ Item {
             }
             done("")
         }, 15000)
-    }
-
-    function writeBase64All(path, b64, done, onProgress) {
-        path = Catalog.pathOf(path)
-        if (typeof done !== "function") return
-        var clean = String(b64 || "").replace(/\s+/g, "")
-        if (!path || path.charAt(0) !== "/" || Catalog.isGlobalTmp(path)
-                || files.isForbiddenWritePath(path)
-                || !clean.length || typeof files.caller !== "function") {
-            done(false, 0)
-            return
-        }
-        var charAt = 0
-        var byteOffset = 0
-        var chunkChars = 2000000 // divisible by 4 -> 1.5 MB decoded per call; 45 KB pieces took ~2 min for a 26.6 MB PDF
-        function tick() {
-            if (typeof onProgress === "function")
-                onProgress(clean.length ? Math.min(1, charAt / clean.length) : 1)
-        }
-        function step() {
-            if (charAt >= clean.length) {
-                files.remember(path, byteOffset)
-                tick()
-                done(byteOffset > 0, byteOffset)
-                return
-            }
-            var piece = clean.substring(charAt, charAt + chunkChars)
-            files.caller("parallel_shelf_core", "writeBase64Piece", [path, byteOffset, piece], function (r) {
-                if (!r || !r.ok) {
-                    done(false, byteOffset)
-                    return
-                }
-                var endPos = Number(r.value)
-                if (!(endPos > byteOffset)) {
-                    done(false, byteOffset)
-                    return
-                }
-                byteOffset = endPos
-                charAt += piece.length
-                tick()
-                step()
-            }, 60000)
-        }
-        if (typeof onProgress === "function") onProgress(0.03)
-        step()
     }
 
     function sha256File(path, done) {
@@ -675,19 +588,6 @@ Item {
                 && p.indexOf(".qml") < 0)
             return p
         return ""
-    }
-
-    function pagesDir(item) {
-        if (files.hideViewDir || files.sandboxMode)
-            return ""
-        if (item && typeof item.pathFor === "function") {
-            var hit = item.pathFor("page-0-0.png")
-            if (hit) hit = Catalog.folderOf(hit)
-            if (hit && hit.charAt(0) === "/" && !Catalog.isGlobalTmp(hit)
-                    && hit.indexOf(".qml") < 0)
-                return hit
-        }
-        return files.viewDir()
     }
 
     function countRel(cid) {
@@ -874,24 +774,37 @@ Item {
     // pages stay on Rendering… when the sidecar is down.
     property string paintPdfPath: ""
 
-    function wantPage(cid, page, dest) {
-        var n = Math.max(0, Math.floor(Number(page) || 0))
-        var key = Catalog.holdName(cid)
-        if (!key) return
-        if (files.sandboxMode) {
-            var nextWanted = files.wantedPages || {}
-            nextWanted[key + ":" + n] = n + 1
-            files.wantedPages = nextWanted
+    // A book's cover from core at card size: done(cover, err) with cover
+    // { dataUrl, saved, kind, width }. With `dest`, core saves the picture
+    // there itself (no base64 back through this view to write it).
+    // Calls for the same book and width share one core call.
+    property var coverInFlight: ({})
+    function drawCover(cid, width, dest, done) {
+        cid = Catalog.cleanText(cid, 200)
+        var w = Math.max(120, Math.min(800, Math.floor(Number(width) || 276)))
+        if (!cid || typeof files.caller !== "function") {
+            if (typeof done === "function") done(null, "Could not draw this cover.")
             return
         }
-        var dir = Catalog.folderOf(dest)
-        if (!dir || dir.charAt(0) !== "/" || Catalog.isGlobalTmp(dir) || files.isForbiddenWritePath(dir))
+        var key = cid + ":" + w
+        var waiting = files.coverInFlight[key]
+        if (waiting) {
+            if (typeof done === "function") waiting.push(done)
             return
-        var path = dir + "/wanted-" + key + "-" + n + ".txt"
-        if (files.isForbiddenWritePath(path))
-            return
-        if (typeof files.putFile === "function")
-            files.putFile(path, String(n + 1), function () {})
+        }
+        var list = typeof done === "function" ? [done] : []
+        files.coverInFlight[key] = list
+        files.caller("parallel_shelf_core", "drawCover", [cid, w, String(dest || "")], function (r) {
+            var mine = files.coverInFlight[key] || list
+            files.coverInFlight = Catalog.without(files.coverInFlight, key)
+            var cover = (r && r.ok && r.value && typeof r.value === "object"
+                         && typeof r.value.dataUrl === "string") ? r.value : null
+            var err = cover ? "" : ((r && r.error) ? String(r.error) : "Could not draw this cover.")
+            var i
+            for (i = 0; i < mine.length; i++) {
+                try { mine[i](cover, err) } catch (e) {}
+            }
+        }, Math.max(400, files.renderTimeoutMs))
     }
 
     function epubInfo(cid, done) {
@@ -1002,6 +915,19 @@ Item {
         }, 15000)
     }
 
+    // Tells core which file this book's pages come from, then calls then().
+    function bindPaintPdf(cid, then) {
+        var pdf = (files.paintPdfCid && files.paintPdfCid !== cid)
+                  ? ""
+                  : Catalog.safeSource(files.paintPdfPath)
+        if (!pdf || pdf.charAt(0) !== "/" || Catalog.isGlobalTmp(pdf)
+                || pdf.indexOf("/Downloads/") >= 0) {
+            then()
+            return
+        }
+        files.rememberSource(cid, pdf, function () { then() })
+    }
+
     function renderPageDataUrl(cid, page, width, done) {
         function fail(err) {
             if (typeof done === "function") done("", err || "")
@@ -1028,20 +954,17 @@ Item {
             width: w,
             done: false,
             waiters: typeof done === "function" ? [done] : [],
-            watch: null
+            deadline: 0,
+            onTimeout: null
         }
         files.renderInFlight[key] = entry
 
         function settleEntry(dataUrl, err) {
             if (entry.done) return
             entry.done = true
-            if (entry.watch) {
-                entry.watch.stop()
-                entry.watch.destroy()
-                entry.watch = null
-            }
+            entry.deadline = 0
             if (files.renderInFlight[key] === entry)
-                delete files.renderInFlight[key]
+                files.renderInFlight = Catalog.without(files.renderInFlight, key)
             var waiters = entry.waiters.slice(0)
             entry.waiters = []
             var i
@@ -1072,32 +995,11 @@ Item {
             }
         }
 
-        function bindPdf(then) {
-            var pdf = (files.paintPdfCid && files.paintPdfCid !== cid)
-                      ? ""
-                      : Catalog.safeSource(files.paintPdfPath)
-            if (!pdf || pdf.charAt(0) !== "/" || Catalog.isGlobalTmp(pdf)
-                    || pdf.indexOf("/Downloads/") >= 0) {
-                if (typeof then === "function") then()
-                return
-            }
-            files.rememberSource(cid, pdf, function () {
-                if (typeof then === "function") then()
-            })
-        }
+        files.watchRender(entry, timeoutMs, function () {
+            settleEntry("", "Could not draw this page.")
+        })
 
-        try {
-            entry.watch = Qt.createQmlObject(
-                "import QtQuick 2.15; Timer { interval: " + timeoutMs + "; repeat: false; running: true }",
-                files)
-            entry.watch.triggered.connect(function () {
-                settleEntry("", "Could not draw this page.")
-            })
-        } catch (e) {
-            entry.watch = null
-        }
-
-        bindPdf(fireCore)
+        files.bindPaintPdf(cid, fireCore)
     }
 
     function renderPage(cid, page, width, done, pagesItem, onError) {
@@ -1160,7 +1062,8 @@ Item {
             done: false,
             waiters: [],
             errorListeners: [],
-            watch: null
+            deadline: 0,
+            onTimeout: null
         }
         if (typeof onError === "function")
             entry.errorListeners.push(onError)
@@ -1171,13 +1074,9 @@ Item {
         function settleEntry(url, err) {
             if (entry.done) return
             entry.done = true
-            if (entry.watch) {
-                entry.watch.stop()
-                entry.watch.destroy()
-                entry.watch = null
-            }
+            entry.deadline = 0
             if (files.renderInFlight[key] === entry)
-                delete files.renderInFlight[key]
+                files.renderInFlight = Catalog.without(files.renderInFlight, key)
             var waiters = entry.waiters.slice(0)
             entry.waiters = []
             var i
@@ -1243,32 +1142,11 @@ Item {
             }
         }
 
-        function bindPdf(then) {
-            var pdf = (files.paintPdfCid && files.paintPdfCid !== cid)
-                      ? ""
-                      : Catalog.safeSource(files.paintPdfPath)
-            if (!pdf || pdf.charAt(0) !== "/" || Catalog.isGlobalTmp(pdf)
-                    || pdf.indexOf("/Downloads/") >= 0) {
-                if (typeof then === "function") then()
-                return
-            }
-            files.rememberSource(cid, pdf, function () {
-                if (typeof then === "function") then()
-            })
-        }
+        files.watchRender(entry, timeoutMs, function () {
+            settleEntry("", entry.dest ? "timeout" : "Could not draw this page.")
+        })
 
-        try {
-            entry.watch = Qt.createQmlObject(
-                "import QtQuick 2.15; Timer { interval: " + timeoutMs + "; repeat: false; running: true }",
-                files)
-            entry.watch.triggered.connect(function () {
-                settleEntry("", entry.dest ? "timeout" : "Could not draw this page.")
-            })
-        } catch (e) {
-            entry.watch = null
-        }
-
-        bindPdf(fireCore)
+        files.bindPaintPdf(cid, fireCore)
         if (dest) {
             // Do not wait on hung QtRO. Return the relative name so Image
             // retries until the PNG exists or the 30 s budget expires.
@@ -1383,94 +1261,6 @@ Item {
         })
     }
 
-    // Qt PDF needs a URL. Write the fetched bytes in this QML
-    // process (the one that paints), not logoscore. Async PUT: a sync
-    // send of the 2.2 MB PDF writes a 0-byte file. Unique name so a
-    // previous PdfDocument is not reading the file we overwrite.
-    function paintPdf(bytes, done) {
-        function fail() {
-            if (typeof done === "function") done("")
-        }
-        if (files.sandboxMode || !Catalog.isPdf(bytes) || !String(bytes).length) {
-            fail()
-            return
-        }
-        files.resolveDataRoot(function (root) {
-            if (!root || files.isForbiddenWritePath(root)) {
-                fail()
-                return
-            }
-            files.paintGen = (files.paintGen || 0) + 1
-            var path = root + "/parallel-shelf-paint-" + files.paintGen + ".pdf"
-            if (files.isForbiddenWritePath(path)) {
-                fail()
-                return
-            }
-            var xhr = new XMLHttpRequest()
-            xhr.onreadystatechange = function () {
-                if (xhr.readyState !== XMLHttpRequest.DONE) return
-                var ok = xhr.status === 0 || (xhr.status >= 200 && xhr.status < 300)
-                if (typeof done === "function") done(ok ? ("file://" + path) : "")
-            }
-            try {
-                xhr.open("PUT", "file://" + path)
-                xhr.overrideMimeType("application/octet-stream")
-                var payload = bytes
-                try {
-                    if (typeof ArrayBuffer !== "undefined" && typeof Uint8Array !== "undefined") {
-                        var raw = String(bytes)
-                        var buf = new ArrayBuffer(raw.length)
-                        var u8 = new Uint8Array(buf)
-                        var i
-                        for (i = 0; i < raw.length; i++)
-                            u8[i] = raw.charCodeAt(i) & 0xff
-                        payload = buf
-                    }
-                } catch (e2) {
-                    payload = bytes
-                }
-                xhr.send(payload)
-            } catch (e) {
-                fail()
-            }
-        })
-    }
-
-    // Rasterize one PDF page to a PNG in CacheLocation / core module_data from
-    // this QML process. Never writes into the view or install folder.
-    function paintPage(item, page, done) {
-        function fail() {
-            if (typeof done === "function") done("")
-        }
-        if (files.sandboxMode || !item || typeof item.grabToImage !== "function") {
-            fail()
-            return
-        }
-        files.resolveDataRoot(function (root) {
-            if (!root || files.isForbiddenWritePath(root)) {
-                fail()
-                return
-            }
-            var n = Math.max(0, Math.floor(Number(page) || 0))
-            files.paintGen = (files.paintGen || 0) + 1
-            var path = root + "/parallel-shelf-page-" + n + "-" + files.paintGen + ".png"
-            if (files.isForbiddenWritePath(path)) {
-                fail()
-                return
-            }
-            var w = Math.max(400, Math.floor(Number(item.width) || 0) * 2)
-            var h = Math.max(500, Math.floor(Number(item.height) || 0) * 2)
-            try {
-                item.grabToImage(function (result) {
-                    var ok = result && result.saveToFile(path)
-                    if (typeof done === "function") done(ok ? ("file://" + path) : "")
-                }, Qt.size(w, h))
-            } catch (e) {
-                fail()
-            }
-        })
-    }
-
     function writeAll(path, bytes, done, onProgress) {
         var memory = String(path || "").indexOf("memory:") === 0
         path = Catalog.pathOf(path)
@@ -1562,6 +1352,28 @@ Item {
             else if (want > 0) go(want)
             else done("")
         })
+    }
+
+    // A saved cover picture as a data URL ("" when it cannot be read): one
+    // core call. An older core, or one that could not answer, is asked for
+    // the bytes instead.
+    function readPicture(path, done) {
+        path = Catalog.pathOf(path)
+        function fromBytes() {
+            files.readAll(path, 0, function () {}, function (bytes) {
+                var mime = Catalog.isPng(bytes) ? "image/png" : (Catalog.isJpeg(bytes) ? "image/jpeg" : "")
+                done(mime ? "data:" + mime + ";base64," + Catalog.b64encode(bytes) : "")
+            })
+        }
+        if (!path || typeof files.caller !== "function") {
+            fromBytes()
+            return
+        }
+        files.caller("parallel_shelf_core", "pictureDataUrl", [path], function (r) {
+            var url = r && r.ok && typeof r.value === "string" ? r.value : ""
+            if (url.indexOf("data:image/") === 0) done(url)
+            else fromBytes()
+        }, 60000)
     }
 
     function readPiece(path, offset, size, done) {

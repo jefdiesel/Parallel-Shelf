@@ -5,8 +5,6 @@
 #include "path_guard.h"
 
 #include <QByteArray>
-#include <QDateTime>
-#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
@@ -14,8 +12,6 @@
 #include <QList>
 #include <QMutex>
 #include <QMutexLocker>
-#include <QProcess>
-#include <QProcessEnvironment>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -376,74 +372,23 @@ inline QByteArray parallelShelfRunPdftotext(const QString &resolvedPdf, QString 
         return QByteArray();
     }
 
-    const QStringList cands = parallelShelfPdftotextCandidates();
-    QStringList present;
-    for (const QString &c : cands) {
-        if (parallelShelfPpmLooksPresent(c))
-            present << QFileInfo(c).absoluteFilePath();
-    }
+    const QStringList present = parallelShelfPresentTools(parallelShelfPdftotextCandidates());
     if (present.isEmpty()) {
         if (errorOut) *errorOut = QStringLiteral("pdftotext is missing from this install.");
         return QByteArray();
     }
 
-    for (const QString &rawBin : present) {
-        const QString bin = parallelShelfPreparePdftotext(rawBin);
-        if (bin.isEmpty())
-            continue;
-        QProcess proc;
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        const QString libdir = QFileInfo(bin).absolutePath();
-        env.insert(QStringLiteral("LD_LIBRARY_PATH"), libdir);
-        env.insert(QStringLiteral("DYLD_LIBRARY_PATH"), libdir);
-        env.insert(QStringLiteral("DYLD_FALLBACK_LIBRARY_PATH"), libdir);
-        proc.setProcessEnvironment(env);
-
-        QStringList args;
-        args << QStringLiteral("-enc") << QStringLiteral("UTF-8")
-             << resolvedPdf << QStringLiteral("-");
-        proc.start(bin, args, QIODevice::ReadOnly);
-        if (!proc.waitForStarted(2000)) {
-            parallelShelfKillProc(&proc);
-            continue;
-        }
-
+    const QStringList args{ QStringLiteral("-enc"), QStringLiteral("UTF-8"), resolvedPdf, QStringLiteral("-") };
+    for (const QString &raw : present) {
+        const QString bin = parallelShelfPreparePdftotext(raw);
         QByteArray out;
-        QElapsedTimer timer;
-        timer.start();
-        const qint64 kTimeoutMs = 15000;
-        bool failed = false;
-
-        while (proc.state() != QProcess::NotRunning) {
-            const qint64 remaining = kTimeoutMs - timer.elapsed();
-            if (remaining <= 0) {
-                parallelShelfKillProc(&proc);
-                failed = true;
-                break;
-            }
-            proc.waitForReadyRead(int(qMin<qint64>(200, remaining)));
-            const QByteArray chunk = proc.readAllStandardOutput();
-            if (!chunk.isEmpty()) {
-                if (out.size() + chunk.size() > kParallelShelfMaxPdfTextBytes) {
-                    parallelShelfKillProc(&proc);
-                    if (errorOut) *errorOut = QStringLiteral("PDF text exceeds size limit.");
-                    return QByteArray();
-                }
-                out.append(chunk);
-            }
-        }
-        if (failed)
-            continue;
-        const QByteArray tail = proc.readAllStandardOutput();
-        if (!tail.isEmpty()) {
-            if (out.size() + tail.size() > kParallelShelfMaxPdfTextBytes) {
-                if (errorOut) *errorOut = QStringLiteral("PDF text exceeds size limit.");
-                return QByteArray();
-            }
-            out.append(tail);
-        }
-        if (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0)
+        bool tooBig = false;
+        if (!bin.isEmpty() && parallelShelfReadTool(bin, args, 15000, kParallelShelfMaxPdfTextBytes, &out, &tooBig))
             return out;
+        if (tooBig) {
+            if (errorOut) *errorOut = QStringLiteral("PDF text exceeds size limit.");
+            return QByteArray();
+        }
     }
 
     if (errorOut) *errorOut = QStringLiteral("pdftotext could not be run.");

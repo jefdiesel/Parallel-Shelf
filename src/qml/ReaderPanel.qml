@@ -74,6 +74,9 @@ Rectangle {
     property bool chaptersOpen: false
     readonly property bool showingPdf: String(pdfBytes).indexOf("%PDF-") === 0
     readonly property bool inTextReader: panel.showingEpub || (panel.showingPdf && panel.textMode)
+    // TXT and MD books.
+    readonly property bool plainText: panel.pages.length > 0 && !panel.showingPdf && !panel.showingEpub
+    readonly property bool sizesText: panel.inTextReader || panel.plainText
     readonly property bool hasActiveContent: panel.inTextReader
             ? textReader.screenCount > 0
             : panel.pages.length > 0
@@ -162,7 +165,6 @@ Rectangle {
     property alias textScroll: scroll
     property alias prevButton: prevBtn
     property alias nextButton: nextBtn
-    property alias jumpField: jump
     property real wheelThreshold: 120
     property int wheelCooldownMs: 250
     property real wheelAccum: 0
@@ -439,13 +441,6 @@ Rectangle {
         paperPan.contentY = Math.max(0, (paperPan.contentHeight - paperPan.height) / 2)
     }
 
-    function panToCorner() {
-        paperPan.contentX = Math.max(0, paperPan.contentWidth - paperPan.width)
-        paperPan.contentY = Math.max(0, paperPan.contentHeight - paperPan.height)
-        console.log("parallel-shelf: pan " + paperPan.contentX + ","
-                    + paperPan.contentY + " zoom=" + panel.zoom)
-    }
-
     onZoomChanged: {
         panel.wheelAccum = 0
         Qt.callLater(panel.centerPan)
@@ -503,7 +498,7 @@ Rectangle {
         if (jump.editing)
             return
         var mods = event.modifiers
-        if (panel.inTextReader && (mods & (Qt.ControlModifier | Qt.MetaModifier))) {
+        if (panel.sizesText && (mods & (Qt.ControlModifier | Qt.MetaModifier))) {
             if (event.key === Qt.Key_Minus || event.key === Qt.Key_Underscore) {
                 panel.decreaseFontSize()
                 event.accepted = true
@@ -663,7 +658,7 @@ Rectangle {
         ShelfButton {
             objectName: "zoomOutButton"
             pal: panel.pal
-            visible: !panel.inTextReader
+            visible: !panel.sizesText
             text: "−"
             onClicked: {
                 panel.zoomOut()
@@ -673,7 +668,7 @@ Rectangle {
         ShelfButton {
             objectName: "fitButton"
             pal: panel.pal
-            visible: !panel.inTextReader
+            visible: !panel.sizesText
             text: "Fit"
             onClicked: {
                 panel.fitPage()
@@ -683,7 +678,7 @@ Rectangle {
         ShelfButton {
             objectName: "zoomInButton"
             pal: panel.pal
-            visible: !panel.inTextReader
+            visible: !panel.sizesText
             text: "+"
             onClicked: {
                 panel.zoomIn()
@@ -694,7 +689,7 @@ Rectangle {
             id: fontDecBtn
             objectName: "fontDecreaseButton"
             pal: panel.pal
-            visible: panel.inTextReader
+            visible: panel.sizesText
             enabled: panel.textFontSize > 12
             text: "A−"
             onClicked: {
@@ -706,7 +701,7 @@ Rectangle {
             id: fontIncBtn
             objectName: "fontIncreaseButton"
             pal: panel.pal
-            visible: panel.inTextReader
+            visible: panel.sizesText
             enabled: panel.textFontSize < 28
             text: "A+"
             onClicked: {
@@ -780,7 +775,7 @@ Rectangle {
             text: panel.work ? panel.work.title : ""
         }
 
-        Text {
+        ShelfText {
             objectName: "readerAuthor"
             width: parent.width
             elide: Text.ElideRight
@@ -822,7 +817,7 @@ Rectangle {
                         textFormat: Text.PlainText
                         color: panel.pal.tealDeep
                         font.pixelSize: 11
-                        font.family: "Avenir Next"
+                        font.family: "Public Sans"
                         font.bold: true
                     }
                 }
@@ -903,7 +898,7 @@ Rectangle {
                 anchors.margins: 10
                 spacing: 6
 
-                Text {
+                ShelfText {
                     objectName: "readerRemoveConfirmText"
                     width: parent.width
                     wrapMode: Text.WordWrap
@@ -957,7 +952,7 @@ Rectangle {
             textFormat: Text.PlainText
             color: panel.pal.mute
             font.pixelSize: 12
-            font.family: "Avenir Next"
+            font.family: "Public Sans"
             text: panel.saveNote
         }
     }
@@ -984,7 +979,7 @@ Rectangle {
         height: (panel.showingPdf && !panel.textMode) ? 28 : 0
         visible: panel.showingPdf && !panel.textMode
 
-        Text {
+        ShelfText {
             id: zoomLabel
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
@@ -1043,7 +1038,7 @@ Rectangle {
             }
         }
 
-        Text {
+        ShelfText {
             id: zoomPct
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
@@ -1091,7 +1086,7 @@ Rectangle {
         textFormat: Text.PlainText
         color: panel.pal.ink
         font.pixelSize: 11
-        font.family: "Avenir Next"
+        font.family: "Public Sans"
     }
 
     Item {
@@ -1105,40 +1100,10 @@ Rectangle {
         visible: panel.fetching
                  || (panel.showingPdf && !panel.textMode && !panel.pdfReady
                      && String(panel.note).indexOf("Could not draw") !== 0)
-        rotation: 0
 
-        NumberAnimation on rotation {
-            running: readerLoad.visible
-            from: 0
-            to: 360
-            duration: 900
-            loops: Animation.Infinite
-        }
-
-        Canvas {
-            width: 32
-            height: 32
+        Spinner {
             anchors.centerIn: parent
-            onPaint: {
-                var ctx = getContext("2d")
-                var w = width
-                var h = height
-                if (!ctx || w < 4 || h < 4)
-                    return
-                ctx.reset()
-                var cx = w / 2
-                var cy = h / 2
-                var r = Math.min(w, h) / 2 - 2
-                ctx.lineWidth = 2.5
-                ctx.strokeStyle = panel.pal.ink
-                ctx.lineCap = "round"
-                ctx.beginPath()
-                ctx.arc(cx, cy, r, -Math.PI / 2, Math.PI)
-                ctx.stroke()
-            }
-            Component.onCompleted: requestPaint()
-            onWidthChanged: requestPaint()
-            onHeightChanged: requestPaint()
+            ink: panel.pal.ink
         }
     }
 
@@ -1153,7 +1118,7 @@ Rectangle {
         anchors.bottomMargin: 14
         contentHeight: body.height
         clip: true
-        visible: panel.pages.length > 0 && !panel.showingPdf && !panel.showingEpub
+        visible: panel.plainText
 
         // Plain text on purpose. The book comes from a stranger, so it is
         // never treated as markup.
@@ -1163,7 +1128,7 @@ Rectangle {
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
             color: panel.pal.ink
-            font.pixelSize: 15
+            font.pixelSize: panel.textFontSize
             font.family: "Georgia"
             lineHeight: 1.35
             text: panel.pages.length ? panel.pages[panel.page] : ""
@@ -1455,7 +1420,7 @@ Rectangle {
                     border.width: index === panel.textChapter ? 1 : 0
                     border.color: panel.pal.teal
 
-                    Text {
+                    ShelfText {
                         anchors.fill: parent
                         anchors.leftMargin: 8
                         anchors.rightMargin: 8
@@ -1492,7 +1457,7 @@ Rectangle {
         spacing: 14
         visible: !panel.hasActiveContent
 
-        Text {
+        ShelfText {
             objectName: "readerNoteText"
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
@@ -1565,7 +1530,7 @@ Rectangle {
         height: wideMode ? 44 : (twoRowMode ? (row2Y + 44) : (row3Y + 44))
 
         // Unconstrained probe so elide in narrow mode can never shrink the measured width.
-        Text {
+        ShelfText {
             id: pageIndicatorMeasure
             visible: false
             font.pixelSize: 12
@@ -1586,7 +1551,7 @@ Rectangle {
             }
         }
 
-        Text {
+        ShelfText {
             id: goToLabel
             visible: turner.showGoTo
             x: turner.centerGroupX
@@ -1631,7 +1596,7 @@ Rectangle {
             }
         }
 
-        Text {
+        ShelfText {
             id: pageIndicator
             objectName: "pageIndicator"
             x: turner.wideMode ? (goBtn.x + goBtn.width + turner.gap) : 0

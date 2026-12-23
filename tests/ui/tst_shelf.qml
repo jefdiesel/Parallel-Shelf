@@ -326,8 +326,6 @@ Item {
 
             compare(ana.shelf.library.works.length, 0)
             compare(ana.shelf.shown.length, 0)
-            compare(ana.shelf.emptyTitle(), "Nothing on the shelf yet")
-            verify(ana.shelf.emptyBody().indexOf("Choose a file") === 0)
             var net = ana.shelf.networkLine()
             verify(net.indexOf("Logos Storage: running") === 0)
             verify(net.indexOf("Logos Delivery: running") >= 0)
@@ -379,8 +377,8 @@ Item {
             has(ben, 1)
 
             // Simulate a late joiner whose Storage does NOT have the catalog CID
-            var catCid = Catalog.readPointer(network.history[network.history.length - 1].body)
-            verify(catCid.length > 0, "0.2.0 message still parses with 0.1.x readPointer")
+            var catCid = Catalog.readAnnouncement(network.history[network.history.length - 1].body).cid
+            verify(catCid.length > 0, "the message names the list")
             tryVerify(function () { return ben.basecamp.pending.length === 0 }, 5000)
             compare(chunksFor(ben, catCid), 0, "live inline catalog causes zero downloadChunks calls")
             compare(ben.basecamp.downloads, 0)
@@ -420,7 +418,7 @@ Item {
             has(ana, 1)
             has(ben, 1)
 
-            var catCid = Catalog.readPointer(network.history[network.history.length - 1].body)
+            var catCid = Catalog.readAnnouncement(network.history[network.history.length - 1].body).cid
             verify(catCid.length > 0)
             tryVerify(function () { return ben.basecamp.pending.length === 0 }, 5000)
             compare(chunksFor(ben, catCid), 0, "inline catalog causes zero downloadChunks calls")
@@ -592,6 +590,343 @@ Item {
             compare(restarted.basecamp.advertised[cid], true)
         }
 
+        // Your own book's cover, once drawn and saved here, is read from disk
+        // at the next start, in one core call and with no new draw, also when
+        // the book has a published cover (that is only the small thumbnail
+        // made for sharing).
+        function test_own_book_cover_comes_from_disk_at_start() {
+            var ana = install({ sandboxImagesEnabled: true })
+            running(ana)
+            var lib = ana.shelf.library
+            // Covers are saved in the core's own folder (the test HOME is refused).
+            var hold = ""
+            lib.files.caller("parallel_shelf_core", "holdFile", ["zDvOwnCoverDir"], function (r) {
+                hold = (r && r.ok) ? String(r.value || "") : "-"
+            }, 5000)
+            tryVerify(function () { return hold !== "" }, 5000)
+            lib.files.coreDataDir = Catalog.folderOf(hold)
+            share(ana, "Farewell to Westphalia", "Jarrad Hope and Peter Ludlow",
+                  dir + "/farewell-to-westphalia-foss-edition.pdf")
+            var cid = ana.shelf.shownMine[0].cid
+            tryVerify(function () { return lib.hasDrawnCover(cid) }, 30000, "its cover is drawn and saved here")
+
+            // As at the next start: no picture in memory, and a published cover.
+            var work = {}
+            var k
+            for (k in ana.shelf.shownMine[0]) work[k] = ana.shelf.shownMine[0][k]
+            work.cover = "zDvPublishedSmallCover"
+            ana.shelf.sandboxImageRegistry = null
+            wait(300)
+            var from = ana.basecamp.calls.length
+            var url = ""
+            ana.shelf.findNamed(ana.shelf, "leftCase").requestCoverUrl(work, function (u) { url = String(u || "") })
+            tryVerify(function () { return url.length > 0 }, 15000, "the cover shows")
+            var used = { drawCover: 0, readPiece: 0, pictureDataUrl: 0 }
+            for (var i = from; i < ana.basecamp.calls.length; i++) {
+                var call = ana.basecamp.calls[i]
+                if (call.method === "drawCover"
+                        || (used[call.method] !== undefined && String(call.args[0]).indexOf("parallel-shelf-drawn-") >= 0))
+                    used[call.method]++
+            }
+            compare(JSON.stringify(used), JSON.stringify({ drawCover: 0, readPiece: 0, pictureDataUrl: 1 }),
+                    "one read of the saved cover, no draw")
+        }
+
+        // The Parallel Shelf heard last session is saved, and the next start
+        // shows it before Delivery (books hidden since stay hidden). A book
+        // opened or downloaded before Storage is up says it is being fetched,
+        // and opens or saves once Storage is up.
+        function test_last_parallel_shelf_shows_at_start_and_says_fetching() {
+            var ana = install()
+            var ben = install()
+            running(ana)
+            running(ben)
+            share(ana, "Last Time Book", "Ana", file("last-time.txt", "from last time"))
+            share(ana, "Hidden Since", "Ana", file("hidden-since.txt", "hidden since"))
+            tryVerify(function () { return ben.shelf.shownOthers.length === 2 }, 12000, "Ben hears both")
+            // Files go in the core's own folder (the test HOME is refused).
+            var hold = ""
+            ben.shelf.library.files.caller("parallel_shelf_core", "holdFile", ["zDvLastShelfDir"], function (r) {
+                hold = (r && r.ok) ? String(r.value || "") : "-"
+            }, 5000)
+            tryVerify(function () { return hold !== "" }, 5000)
+            var coreDir = Catalog.folderOf(hold)
+            ben.shelf.library.files.coreDataDir = coreDir
+            tryVerify(function () { return ben.shelf.library.historyAnswered }, 10000, "the Store answered")
+            ben.shelf.library.saveLastParallelShelf()
+            tryVerify(function () { return ben.shelf.library.lastShelfWritten.indexOf("Last Time Book") >= 0 }, 8000,
+                      "Ben saved the Parallel Shelf he heard")
+            var hidden = ben.shelf.shownOthers.filter(function (w) { return w.title === "Hidden Since" })[0]
+
+            // Next start (on Ben's machine): no Delivery at all. Installs in one
+            // test share their settings, so forget Ana's own shelf first.
+            forget()
+            var later = install({ deliveryInstalled: false })
+            var lib = later.shelf.library
+            lib.files.coreDataDir = coreDir
+            lib.rememberWithdrawn(hidden.cid)
+            lib.lastShelfLoaded = false
+            lib.loadLastParallelShelf()
+            tryVerify(function () {
+                return later.shelf.shownOthers.some(function (w) { return w.title === "Last Time Book" })
+            }, 8000, "last session's Parallel Shelf shows without Delivery")
+            verify(lib.deliveryState !== "running", "Delivery is not running")
+
+            // The shelf says these are last time's books and what it waits for.
+            var bay = later.shelf.findNamed(later.shelf, "rightCase")
+            var pill = later.shelf.findNamed(bay, "shelfNote")
+            tryVerify(function () { return lib.deliveryState === "down" && pill.visible }, 8000, "the note shows")
+            verify(bay.note.indexOf("not running") > 0 && bay.note.indexOf("last time") > 0, bay.note)
+            lib.deliveryState = "starting"
+            verify(bay.note.indexOf("Waiting for Delivery") === 0, bay.note)
+            lib.deliveryState = "running"
+            lib.reconnectNeeded = true
+            verify(bay.note.indexOf("Could not get new books") === 0 && bay.canRetry, bay.note)
+            lib.reconnectNeeded = false
+            lib.deliveryConnected = true
+            verify(bay.note.indexOf("Getting new books") > 0, bay.note)
+            lib.historyAnswered = true
+            verify(!pill.visible, "gone once the Store has answered")
+            lib.historyAnswered = false
+            lib.deliveryConnected = false
+            lib.deliveryState = "down"
+            compare(ben.shelf.findNamed(ben.shelf.findNamed(ben.shelf, "rightCase"), "shelfNote").visible, false,
+                    "no note where the Store has answered")
+            verify(!later.shelf.shownOthers.some(function (w) { return w.title === "Hidden Since" }),
+                   "a book hidden since stays hidden")
+
+            // Storage still starting: open and Download say so, then finish.
+            var book = later.shelf.shownOthers.filter(function (w) { return w.title === "Last Time Book" })[0]
+            lib.storageState = "starting"
+            later.shelf.open(book)
+            tryVerify(function () { return later.shelf.readingNote === lib.storageWaitNote() }, 3000,
+                      "opening says the book is being fetched (note: " + later.shelf.readingNote + ")")
+            later.shelf.download(book)
+            tryVerify(function () { return later.shelf.notice === lib.storageWaitNote() }, 3000,
+                      "Download says the book is being fetched")
+            lib.storageReady()
+            tryVerify(function () {
+                return later.shelf.readingPages.length > 0 && later.shelf.readingPages[0].indexOf("from last time") >= 0
+            }, 15000, "the book opens once Storage is up")
+            tryVerify(function () { return String(later.shelf.notice).indexOf("Saved to") === 0 }, 15000,
+                      "the download finishes once Storage is up (notice: " + later.shelf.notice + ")")
+            // The download kept a copy, saved in the settings the next test
+            // file starts from: remove it the way the app does, then forget.
+            var removed = null
+            lib.removeKept(book, function (ok) { removed = ok })
+            tryVerify(function () { return removed !== null }, 5000, "the kept copy is removed")
+            forget()
+        }
+
+        // A cover that comes in on its retry is announced for its own cover
+        // CID (catalogCoverReady), so the right cards look again. The retry
+        // callback used to read the loop variable after the loop, and every
+        // cover that came in was announced as the last one.
+        function test_cover_retries_report_their_own_cover() {
+            var ana = install()
+            running(ana)
+            var lib = ana.shelf.library
+            // Covers live in the core's own folder: point the view there (the
+            // test HOME is refused as a data folder, see tst_ui_review).
+            var hold = ""
+            lib.files.caller("parallel_shelf_core", "holdFile", ["zDvRetryCoverAaaa"], function (r) {
+                hold = (r && r.ok) ? String(r.value || "") : "-"
+            }, 5000)
+            tryVerify(function () { return hold !== "" }, 5000, "the core names its folder")
+            verify(hold.charAt(0) === "/", "core folder: " + hold)
+            lib.files.coreDataDir = Catalog.folderOf(hold)
+            // Three covers already on disk (written through the core, as a
+            // download leaves them), each waiting out its retry.
+            var covers = ["zDvRetryCoverAaaa", "zDvRetryCoverBbbb", "zDvRetryCoverCccc"]
+            var i
+            for (i = 0; i < covers.length; i++) {
+                var dest = lib.coverDestPath(covers[i])
+                verify(dest.length > 0, "a cover path for " + covers[i])
+                var written = false
+                lib.files.writeAll(dest, "\x89PNG\r\n\x1a\n" + Array(64).join(String.fromCharCode(65 + i)),
+                                   function (ok) { written = !!ok })
+                tryVerify(function () { return written }, 5000, "cover " + i + " written")
+            }
+            // The view does not know their sizes: it asks the core, and the
+            // answers come back after the retry loop has moved on.
+            lib.files.sizes = ({})
+            var heard = {}
+            var total = 0
+            function onReady(cid) {
+                cid = String(cid)
+                heard[cid] = (heard[cid] || 0) + 1
+                total++
+            }
+            lib.catalogCoverReady.connect(onReady)
+            var due = {}
+            for (i = 0; i < covers.length; i++) due[covers[i]] = 1    // due long ago
+            lib.coverRetryDue = due
+            lib.runCoverRetries()
+            tryVerify(function () { return total >= covers.length }, 15000, "the retried covers are announced")
+            wait(300)
+            lib.catalogCoverReady.disconnect(onReady)
+            // Each cover is announced under its own CID, as often as the
+            // others (none extra for the last CID of the loop).
+            compare(Object.keys(heard).sort(), covers.slice(0).sort(), "the CIDs announced")
+            for (i = 0; i < covers.length; i++)
+                compare(heard[covers[i]], total / covers.length, "times cover " + i + " was announced")
+        }
+
+        // The core's own folder. The test HOME is refused as a data folder.
+        function coreFolder(lib) {
+            var hold = ""
+            lib.files.caller("parallel_shelf_core", "holdFile", ["zDvCoreFolder"], function (r) {
+                hold = (r && r.ok) ? String(r.value || "") : "-"
+            }, 5000)
+            tryVerify(function () { return hold !== "" }, 5000, "the core names its folder")
+            return Catalog.folderOf(hold)
+        }
+
+        // Storage once wrote a cover without its two middle blocks, and the
+        // view took any file of 24 bytes or more: half a scrambled picture,
+        // for good. Only a file of the size Storage gives is a cover.
+        function test_a_cover_is_used_only_when_it_is_whole() {
+            var ana = install()
+            running(ana)
+            var lib = ana.shelf.library
+            lib.files.coreDataDir = coreFolder(lib)
+            lib.coverRetryBackoffMs = [100]
+            lib.coverTimeoutMs = 1500
+            var picture = "\x89PNG\r\n\x1a\n" + Array(3000).join("cover")
+            function add(cid) {
+                var files = Object.assign({}, network.files)
+                files[cid] = picture
+                network.files = files
+            }
+            function fetch(cid) {
+                var got = { path: null, bytes: null }
+                lib.fetchCatalogCover(cid, function (path) {
+                    got.path = path
+                    if (path) lib.files.readAll(path, 0, function () {}, function (b) { got.bytes = b })
+                })
+                return got
+            }
+            function downloads(cid) {
+                return ana.basecamp.calls.filter(function (c) {
+                    return c.method === "downloadToUrl" && c.args[0] === cid
+                }).length
+            }
+
+            // Pieces lost on the way: not a cover, and fetched again.
+            var lossy = "zDvWholeCoverLossy" + Date.now()
+            add(lossy)
+            ana.basecamp.downloadsLosingPieces = 1
+            var first = fetch(lossy)
+            tryVerify(function () { return first.path !== null }, 8000, "the damaged download is answered")
+            compare(first.path, "", "a damaged file is not a cover")
+            tryVerify(function () { return downloads(lossy) === 2 }, 8000, "it is fetched again")
+            var again = null
+            tryVerify(function () {
+                if (!again || again.path === "") again = fetch(lossy)
+                return again.bytes === picture
+            }, 8000, "the second download is whole")
+
+            // Still being written: waited for, never read half.
+            var slow = "zDvWholeCoverSlow" + Date.now()
+            add(slow)
+            ana.basecamp.downloadInParts = true
+            var later = fetch(slow)
+            tryVerify(function () { return later.bytes !== null }, 8000, "the slow download arrives")
+            compare(later.bytes.length, picture.length, "it was read whole")
+            compare(downloads(slow), 1)
+            ana.basecamp.downloadInParts = false
+
+            // Damaged on disk by an older version: fetched again once Storage
+            // tells the size.
+            var old = "zDvWholeCoverOld" + Date.now()
+            add(old)
+            var written = false
+            lib.files.writeAll(lib.coverDestPath(old), picture.slice(0, 5000), function () { written = true })
+            tryVerify(function () { return written }, 5000, "the damaged file is there")
+            lib.storedSizes = ({})
+            compare(fetch(old).path, lib.coverDestPath(old), "nobody knows better yet")
+            lib.works = lib.works.concat([{ id: "old-cover", title: "Old cover", author: "", kind: "book",
+                                            filename: "old.pdf", cid: "zDvOldCoverBook", cover: old, size: 9, addedAt: 1 }])
+            lib.readvertiseLocalCids()
+            tryVerify(function () { return lib.files.fileSize(lib.coverDestPath(old)) === picture.length }, 8000,
+                      "the damaged cover is replaced")
+            compare(fetch(old).path, lib.coverDestPath(old))
+        }
+
+        // The same for a book: a download that lost pieces is not "saved".
+        function test_a_book_that_lost_pieces_is_not_saved() {
+            var ana = install()
+            running(ana)
+            var lib = ana.shelf.library
+            var body = "%PDF-1.4 " + Array(2000).join("page ")
+            var run = String(Date.now())
+            var work = { id: "lossy" + run, title: "Lossy", author: "", kind: "book", filename: "lossy.pdf",
+                         cid: "zDvLossyBook" + run, size: body.length, addedAt: 1 }
+            var files = Object.assign({}, network.files)
+            files[work.cid] = body
+            network.files = files
+            lib.works = lib.works.concat([work])
+            var saved = ""
+            var failed = ""
+            lib.saveReady.connect(function (w, path) { saved = path })
+            lib.saveFailed.connect(function (w, why) { failed = why })
+            ana.basecamp.downloadsLosingPieces = 1
+            lib.saveCopy(work)
+            tryVerify(function () { return saved || failed }, 15000, "the download is answered")
+            compare(saved, "", "a damaged book is not reported as saved")
+            verify(failed.indexOf("incomplete") >= 0, "says why: " + failed)
+            failed = ""
+            lib.saveCopy(work)
+            tryVerify(function () { return saved || failed }, 15000, "the next download is answered")
+            compare(failed, "", "the next download is whole")
+            compare(Bytes.readFile(saved).length, body.length, saved)
+
+            // Storage knows the size; the one a sharer announced may be wrong.
+            var boasted = Object.assign({}, work, { id: "boasted" + run, cid: "zDvBoastedBook" + run, size: body.length + 500 })
+            files = Object.assign({}, network.files)
+            files[boasted.cid] = body
+            network.files = files
+            saved = ""
+            lib.saveCopy(boasted)
+            tryVerify(function () { return saved || failed }, 15000, "the wrongly announced book is answered")
+            compare(failed, "", "a whole book is saved whatever size was announced")
+        }
+
+        // A message may bring a damaged small cover of your own book. The one
+        // made here replaces it, so it is not passed on.
+        function test_your_own_small_cover_replaces_one_from_a_message() {
+            var ana = install()
+            running(ana)
+            var lib = ana.shelf.library
+            var good = "\x89PNG\r\n\x1a\n" + Array(30).join("good")
+            var work = { cid: "zDvSmallCoverBook", title: "Small", author: "", filename: "small.pdf", mine: true,
+                         coverPng: Bytes.base64("\x89PNG\r\n\x1a\n" + Array(30).join("half")) }
+            lib.files.coreDataDir = coreFolder(lib)
+            var written = false
+            lib.files.writeAll(lib.smallCoverPath(work.cid), good, function () { written = true })
+            tryVerify(function () { return written }, 5000, "the small cover made here is on disk")
+            var done = false
+            lib.attachInlineCovers([work], function () { done = true })
+            tryVerify(function () { return done }, 13000)
+            compare(work.coverPng, Bytes.base64(good))
+            var before = ana.basecamp.calls.length
+            done = false
+            lib.attachInlineCovers([work], function () { done = true })
+            tryVerify(function () { return done }, 1000)
+            compare(ana.basecamp.calls.length, before, "made once, then left alone")
+
+            // Three at a time left a damaged one going out for hours.
+            var many = []
+            for (var i = 0; i < 8; i++) many.push(Object.assign({}, work, { cid: "zDvSmallCoverBook" + i }))
+            var saved = 0
+            many.forEach(function (w) { lib.files.writeAll(lib.smallCoverPath(w.cid), good, function () { saved++ }) })
+            tryVerify(function () { return saved === 8 }, 5000)
+            done = false
+            lib.attachInlineCovers(many, function () { done = true })
+            tryVerify(function () { return done }, 13000)
+            compare(many.filter(function (w) { return w.coverPng === Bytes.base64(good) }).length, 8)
+        }
+
         // 0.3.14 counted every opened book's memory copy (memory:<cid>)
         // against an 8-key cap, so from the 9th book on the copy was refused,
         // silently; and nothing read those copies back. Copies are now never
@@ -646,6 +981,53 @@ Item {
             for (c = 0; c < ana.basecamp.calls.length; c++)
                 if (ana.basecamp.calls[c].method === "downloadToUrl") storageAfter++
             compare(storageAfter, storageBefore, "no Storage download for a book held in memory")
+        }
+
+        // Opening and closing the PDF reader quickly, also while a page is
+        // still being drawn, must leave the reader working. CI (Qt 6.8.3)
+        // once crashed when the 9-book test opened and closed the reader
+        // nine times in a row, so PR #40 had to avoid that.
+        function test_pdf_reader_survives_rapid_open_and_close() {
+            var pdf = dir + "/farewell-to-westphalia-foss-edition.pdf"
+            var ana = install()
+            running(ana)
+            share(ana, "Farewell to Westphalia", "Jarrad Hope and Peter Ludlow", pdf)
+            share(ana, "Rapid Small Book", "Ana", file("rapid-small.pdf", "%PDF-1.4 rapid small book"))
+            var lib = ana.shelf.library
+            var big = lib.works.filter(function (w) { return w.title === "Farewell to Westphalia" })[0]
+            var small = lib.works.filter(function (w) { return w.title === "Rapid Small Book" })[0]
+            waitPersist(ana, big.cid, 2276462)
+
+            // Close at different moments: at once, while the file is still
+            // being fetched, while page 1 is being drawn, after it shows.
+            var waits = [0, 0, 20, 60, 150, 400, 0, 900]
+            for (var round = 0; round < waits.length; round++) {
+                var work = (round % 3 === 2) ? small : big
+                ana.shelf.open(work)
+                if (waits[round] > 0)
+                    wait(waits[round])
+                if (round === waits.length - 1)
+                    tryVerify(function () { return openedPdf(ana) }, 60000, "round " + round + " opens")
+                if (round % 2 === 1)
+                    ana.shelf.readerPanel.page = 1     // a page turn in flight too
+                ana.shelf.closeReader()
+                compare(ana.shelf.reading, null, "round " + round + " closed")
+                compare(ana.shelf.readingPdf, "", "round " + round + " left no book in the reader")
+            }
+            // Let every late answer from those rounds arrive.
+            wait(1500)
+            compare(ana.shelf.reading, null, "a late answer did not reopen a closed book")
+            compare(ana.shelf.readingPdfUrl, "", "a late page did not paint into the closed reader")
+
+            // The reader still opens and paints a page afterwards.
+            ana.shelf.open(big)
+            tryVerify(function () { return openedPdf(ana) }, 60000, "Farewell opens after the rapid rounds")
+            compare(ana.shelf.readingPages.length, 381)
+            tryVerify(function () {
+                var item = ana.shelf.readerPanel.pdfEngine.item
+                return !!item && item.status === Image.Ready
+            }, 30000, "page 1 is drawn after the rapid rounds")
+            ana.shelf.closeReader()
         }
 
         // The view kept a whole copy of every book shared in this session
@@ -1417,7 +1799,6 @@ Item {
                 waitPersist(ana, work.cid, work.size)
             }
             wipeRam(ana)
-            var destDir = ana.shelf.library.downloadsDir()
             for (i = 0; i < ana.shelf.library.works.length; i++) {
                 work = ana.shelf.library.works[i]
                 ana.shelf.closeReader()
@@ -1950,6 +2331,8 @@ Item {
             compare(mine.canRetry, false)
             var add = late.shelf.findNamed(mine, "shelfActionButton")
             verify(add && add.visible, "Your Shelf still offers Add a book")
+            // The button has only just appeared: click it once it is in place.
+            waitForItemPolished(pill.parent)
             mouseClick(pill)
             tryVerify(function () {
                 return (network.storeQueryPeers || []).length > 6
@@ -2123,7 +2506,7 @@ Item {
             compare(ana.shelf.shown[0].title, "Night Reading")
             ana.shelf.query = "nothing like this"
             ana.shelf.refreshNow()
-            compare(ana.shelf.emptyTitle(), "Nothing matches that search")
+            compare(ana.shelf.shown.length, 0, "nothing matches that search")
         }
 
         function test_without_storage_nothing_is_added() {
@@ -2136,7 +2519,6 @@ Item {
             ana.shelf.library.shareFailed.connect(function (why) { said = why })
             ana.shelf.library.share("Title", "Ana", file("nostorage.txt", "x"))
             compare(said, "Logos Storage is not running, so nothing can be added.")
-            verify(ana.shelf.emptyBody().indexOf("Logos Storage is not running") === 0)
         }
 
         function test_a_two_megabyte_pdf_is_shared() {
@@ -2319,7 +2701,6 @@ Item {
         function test_outside_basecamp_the_shelf_says_it_cannot_connect() {
             var alone = createTemporaryObject(bareShelf, bench)
             tryVerify(function () { return alone.library.storageState === "down" }, 8000)
-            compare(alone.emptyTitle(), "The shelf cannot be reached")
             compare(alone.shown.length, 0)
         }
 
@@ -2622,7 +3003,6 @@ Item {
             running(ana)
             compare(ana.shelf.library.works.length, 0, "empty shelf before any shares")
             compare(ana.shelf.library.deliveryState, "running")
-            compare(ana.shelf.emptyTitle(), "Nothing on the shelf yet")
             var destEmpty = dir + "/0.48.0-empty-shelf.png"
             var emptySaved = false
             ana.shelf.grabToImage(function (result) {
@@ -2783,7 +3163,8 @@ Item {
                         && img && img.status === Image.Ready && img.paintedWidth > 100
             }, 20000, "reader page 1 renders via SandboxImages URL")
             var page1Url = String(ana.shelf.readingPdfUrl)
-            compare(ana.basecamp.sandboxImages.activeCount(), 2)
+            tryVerify(function () { return ana.basecamp.sandboxImages.activeCount() === 3 }, 20000,
+                      "held: the cover, this page and the one after it")
 
             // Turn to page 2: releases page 1 on page change.
             var relBeforePage2 = ana.basecamp.sandboxImages.releaseCount
@@ -2823,16 +3204,17 @@ Item {
                         && u !== coverUrl
                         && item && item.status === Image.Ready
             }, 20000, "reader page 1 ready before close")
+            tryVerify(function () { return !ana.shelf.pageDrawing && ana.shelf.pageAheadUrl !== "" }, 20000)
             var page1BeforeClose = String(ana.shelf.readingPdfUrl)
             var relBeforeClose = ana.basecamp.sandboxImages.releaseCount
             ana.shelf.closeReader()
             compare(ana.shelf.readingPdfUrl, "")
-            compare(ana.basecamp.sandboxImages.releaseCount, relBeforeClose + 1,
-                    "closing the reader releases the active page sandbox URL")
+            compare(ana.basecamp.sandboxImages.releaseCount, relBeforeClose + 2,
+                    "closing the reader releases this page and the one drawn ahead")
             verify(ana.basecamp.sandboxImages.releasedUrls.indexOf(page1BeforeClose) >= 0)
             compare(cover.status, Image.Ready, "cover remains Ready after closing reader")
 
-            // Verify zero view-dir renderPage / legacy / putFile writes occurred.
+            // Verify zero view-dir renderPage / legacy writes occurred.
             var i
             var legacyRenderCalls = 0
             var legacyToggleCalls = 0
@@ -2845,16 +3227,10 @@ Item {
             }
             compare(legacyRenderCalls, 0, "no legacy renderPage call when SandboxImages exists")
             compare(legacyToggleCalls, 0, "legacy view-dir write is never enabled when SandboxImages exists")
-            compare(ana.shelf.library.files.putFileWrites, 0, "zero putFile writes when SandboxImages exists")
 
-            // Direct putFile / wantPage / view-dir renderPage must all be refused.
+            // view-dir renderPage must be refused.
             var viewDest = ana.shelf.pathFor("page-blocked-0.png")
             verify(viewDest.length > 0)
-            var putOk = true
-            ana.shelf.library.files.putFile(viewDest, "nope", function (ok) { putOk = ok })
-            compare(putOk, false, "putFile refuses writes in sandbox mode")
-            ana.shelf.library.files.wantPage(work.cid, 0, viewDest)
-            compare(ana.shelf.library.files.putFileWrites, 0, "wantPage writes nothing to disk in sandbox mode")
             var coreViewOk = true
             var coreViewDone = false
             ana.shelf.library.call("parallel_shelf_core", "renderPage", [work.cid, 0, 640, viewDest], function (r) {
@@ -2908,7 +3284,60 @@ Item {
             }
             verify(countCalls >= 1, "disk open counts pages through parallel_shelf_core.pdfPageCount")
             compare(legacyRenderCalls, 0, "no view-dir renderPage call during disk open")
-            compare(ana.shelf.library.files.putFileWrites, 0)
+            ana.shelf.closeReader()
+        }
+
+        // The next page is drawn ahead, so Next shows it at once. Pressed many
+        // times in a row, the pages passed on the way are not drawn at all.
+        function test_next_page_is_ready_and_skipped_ones_are_not_drawn() {
+            var ana = install({ sandboxImagesEnabled: true })
+            running(ana)
+            share(ana, "Farewell to Westphalia", "Jarrad Hope and Peter Ludlow",
+                  dir + "/farewell-to-westphalia-foss-edition.pdf")
+            var work = ana.shelf.shown[0]
+            waitPersist(ana, work.cid, 2276462)
+            function shows() {
+                var item = ana.shelf.readerPanel.pdfEngine.item
+                return String(ana.shelf.readingPdfUrl).indexOf("image://sandbox-media/") === 0
+                        && item && item.status === Image.Ready
+            }
+            ana.shelf.open(work)
+            tryVerify(function () { return openedPdf(ana) && shows() }, 20000, "page 1 is there")
+            function aheadReady() { return !ana.shelf.pageDrawing && ana.shelf.pageAheadUrl !== "" }
+            tryVerify(aheadReady, 20000, "page 2 is drawn ahead")
+
+            ana.basecamp.holdRenderPage = true
+            var before = ana.basecamp.calls.length
+            verify(ana.shelf.readerPanel.nextPage(""))
+            tryVerify(shows, 1000, "Next shows page 2 while nothing can be drawn")
+            for (var i = 1; i < 12; i++) {
+                verify(ana.shelf.readerPanel.nextPage(""))
+                wait(20)
+            }
+            compare(ana.shelf.readerPanel.page, 12)
+            ana.basecamp.holdRenderPage = false
+            ana.basecamp.flushRenderPage()
+            tryVerify(function () { return shows() && aheadReady() }, 20000, "the page stopped on is drawn")
+            function drawn() {
+                return ana.basecamp.calls.slice(before).filter(function (c) {
+                    return c.method === "renderPageDataUrl" && c.args[0] === work.cid
+                }).map(function (c) { return c.args[1] }).join(" ")
+            }
+            compare(drawn(), "2 12 13", "the page being drawn, the one stopped on and the one after it")
+
+            // Next while the page is still being drawn ahead: drawn once.
+            ana.basecamp.holdRenderPage = true
+            verify(ana.shelf.readerPanel.nextPage(""))
+            verify(ana.shelf.readerPanel.nextPage(""))
+            ana.basecamp.holdRenderPage = false
+            ana.basecamp.flushRenderPage()
+            tryVerify(function () { return shows() && aheadReady() }, 20000)
+            compare(drawn(), "2 12 13 14 15")
+
+            // Nothing is held after the last page, and nothing after closing.
+            ana.shelf.readerPanel.lastPage()
+            tryVerify(function () { return shows() && !ana.shelf.pageDrawing }, 20000)
+            compare(ana.shelf.pageAheadUrl, "", "no page after the last one")
             ana.shelf.closeReader()
         }
 

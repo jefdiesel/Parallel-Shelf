@@ -69,6 +69,10 @@ Item {
             compare(mine.actionText, "Add a book")
             var btn = a.shelf.findNamed(mine, "shelfActionButton")
             verify(btn && btn.visible)
+            // The empty shelf re-lays out as it settles; a click sent before
+            // the button is drawn in its place misses it.
+            waitForItemPolished(btn)
+            waitForRendering(btn)
             mouseClick(btn)
             verify(a.shelf.adding, "the action opens Add to the shelf")
         }

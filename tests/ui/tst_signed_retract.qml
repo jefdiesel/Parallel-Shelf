@@ -122,9 +122,12 @@ Item {
             tryVerify(function () { return ben.shelf.shownOthers.length === 1 }, 5000,
                       "Ben sees Ana's book on Parallel Shelf")
             compare(ben.shelf.shownOthers[0].cid, anaCid)
-            tryVerify(function () { return Catalog.publisherOf(ben.shelf.library.publishersJson, anaCid) !== "" }, 8000, "Ben records Ana as the publisher once her signed claim is verified")
-            compare(Catalog.publisherOf(ben.shelf.library.publishersJson, anaCid),
-                    ana.shelf.library.publisher.pub)
+            // Ben keeps Ana's signed claim unchecked: a signature is checked
+            // only when a retract needs to know who published the book.
+            tryVerify(function () { return !!ben.shelf.library.claimsByCid.get(anaCid) }, 8000,
+                      "Ben keeps Ana's signed claim")
+            compare(Catalog.publisherOf(ben.shelf.library.publishersJson, anaCid), "",
+                    "no signature checked before a retract needs it")
 
             var signedAnn = null
             var i
@@ -167,6 +170,8 @@ Item {
 
             tryVerify(function () { return ben.shelf.shownOthers.length === 0 }, 5000,
                       "Ben hides the listing after verified retract")
+            compare(Catalog.publisherOf(ben.shelf.library.publishersJson, anaCid),
+                    ana.shelf.library.publisher.pub, "the retract settled Ana as the publisher")
             compare(ana.shelf.shownMine.length, 0)
 
             var other = Catalog.identityFromSeed("Zm9yZ2VyLXNlZWQtZm9yLXRlc3RzLW9ubHktMzJieXQ=")

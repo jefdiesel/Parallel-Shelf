@@ -6,12 +6,9 @@
 
 #include <QByteArray>
 #include <QDir>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
-#include <QProcess>
-#include <QProcessEnvironment>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -183,31 +180,6 @@ inline QString parallelShelfFilenameTitle(const QString &rawPath)
 
 // ---- EPUB (file and Apple Books folder) -----------------------------------
 
-inline QString parallelShelfEpubFindOpfPath(const QByteArray &containerBytes)
-{
-    QString opfPath;
-    QString firstRoot;
-    QXmlStreamReader xml(containerBytes);
-    while (!xml.atEnd()) {
-        if (xml.readNext() == QXmlStreamReader::StartElement
-                && xml.name().toString().compare(QLatin1String("rootfile"), Qt::CaseInsensitive) == 0) {
-            const QString fullPath = xml.attributes().value(QLatin1String("full-path")).toString().trimmed();
-            const QString mediaType = xml.attributes().value(QLatin1String("media-type")).toString().trimmed();
-            if (!fullPath.isEmpty()) {
-                if (firstRoot.isEmpty())
-                    firstRoot = fullPath;
-                if (mediaType.compare(QLatin1String("application/oebps-package+xml"), Qt::CaseInsensitive) == 0) {
-                    opfPath = fullPath;
-                    break;
-                }
-            }
-        }
-    }
-    if (opfPath.isEmpty())
-        opfPath = firstRoot;
-    return parallelShelfEpubResolvePath(QString(), opfPath);
-}
-
 inline void parallelShelfEpubExtractOpfMeta(const QByteArray &opfBytes,
                                             QString *titleOut,
                                             QString *authorOut)
@@ -377,65 +349,12 @@ inline QString parallelShelfRunPdfinfo(const QString &resolvedPdf)
     if (resolvedPdf.isEmpty() || !parallelShelfAllowDiskRead(resolvedPdf))
         return QString();
 
-    const QStringList cands = parallelShelfPdfinfoCandidates();
-    QStringList present;
-    for (const QString &c : cands) {
-        if (parallelShelfPpmLooksPresent(c))
-            present << QFileInfo(c).absoluteFilePath();
-    }
-    if (present.isEmpty())
-        return QString();
-
-    for (const QString &rawBin : present) {
-        const QString bin = parallelShelfPreparePdfinfo(rawBin);
-        if (bin.isEmpty())
-            continue;
-        QProcess proc;
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        const QString libdir = QFileInfo(bin).absolutePath();
-        env.insert(QStringLiteral("LD_LIBRARY_PATH"), libdir);
-        env.insert(QStringLiteral("DYLD_LIBRARY_PATH"), libdir);
-        env.insert(QStringLiteral("DYLD_FALLBACK_LIBRARY_PATH"), libdir);
-        proc.setProcessEnvironment(env);
-
-        QStringList args;
-        args << QStringLiteral("-enc") << QStringLiteral("UTF-8") << resolvedPdf;
-        proc.start(bin, args, QIODevice::ReadOnly);
-        if (!proc.waitForStarted(2000)) {
-            parallelShelfKillProc(&proc);
-            continue;
-        }
-
+    const QStringList args{ QStringLiteral("-enc"), QStringLiteral("UTF-8"), resolvedPdf };
+    for (const QString &raw : parallelShelfPresentTools(parallelShelfPdfinfoCandidates())) {
+        const QString bin = parallelShelfPreparePdfinfo(raw);
         QByteArray out;
-        QElapsedTimer timer;
-        timer.start();
-        const qint64 kTimeoutMs = 5000;
-        bool failed = false;
-
-        while (proc.state() != QProcess::NotRunning) {
-            const qint64 remaining = kTimeoutMs - timer.elapsed();
-            if (remaining <= 0) {
-                parallelShelfKillProc(&proc);
-                failed = true;
-                break;
-            }
-            proc.waitForReadyRead(int(qMin<qint64>(150, remaining)));
-            const QByteArray chunk = proc.readAllStandardOutput();
-            if (!chunk.isEmpty()) {
-                if (out.size() + chunk.size() > kParallelShelfMetaMaxPdfinfoBytes) {
-                    parallelShelfKillProc(&proc);
-                    failed = true;
-                    break;
-                }
-                out.append(chunk);
-            }
-        }
-        if (failed)
-            continue;
-        const QByteArray tail = proc.readAllStandardOutput();
-        if (!tail.isEmpty() && out.size() + tail.size() <= kParallelShelfMetaMaxPdfinfoBytes)
-            out.append(tail);
-        if (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0)
+        bool tooBig = false;
+        if (!bin.isEmpty() && parallelShelfReadTool(bin, args, 5000, kParallelShelfMetaMaxPdfinfoBytes, &out, &tooBig))
             return QString::fromUtf8(out);
     }
     return QString();

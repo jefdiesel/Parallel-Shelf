@@ -16,7 +16,9 @@ function topicFor(override) {
 }
 var TITLE_MAX = 80
 var AUTHOR_MAX = 80
-var WORKS_MAX = 2000
+// Books on one shelf (yours and everyone else's together). The shelf merges,
+// reuses and indexes books instead of rebuilding them (0.3.16), so 20,000 is cheap.
+var WORKS_MAX = 20000
 var DAY_MS = 86400000
 var CATALOG_BYTES_MAX = 2000000
 var TEXT_BYTES_MAX = 4000000
@@ -57,7 +59,6 @@ var CHAIN_MODULES_MISSING = "Looking up a name needs the Names Wallet app in Bas
 var NAMES_NOT_OPEN = "Looking up a name goes through Names Wallet. Open Names Wallet once in Basecamp, then press Fetch again."
 var LEZ_SLOW = "LEZ did not answer in time. Try again."
 var INCOMING_POLL_MS = 5000
-var INCOMING_TITLE_MAX = 200
 var INCOMING_STATUS = "Sent from LNS Browser"
 
 /// A call to an app module that is installed but not started never answers: Basecamp starts a module
@@ -67,9 +68,15 @@ function isNoAnswerError(error) {
     return s.indexOf("timeout") >= 0 || s.indexOf("timed out") >= 0 || s.indexOf("no answer") >= 0
 }
 
+// Already clean text (no control characters, no whitespace other than
+// single inner spaces) is returned as it is, without the per-character
+// rebuild below: cids and titles are cleaned again and again on a big shelf.
+var _notClean = /[\x00-\x1f]|[^\S ]|  |^ | $/
 function cleanText(raw, max) {
     if (raw === null || raw === undefined) return ""
-    var s = String(raw).replace(/^\s+|\s+$/g, "").replace(/\s+/g, " ")
+    var t = typeof raw === "string" ? raw : String(raw)
+    if (t.length <= max && !_notClean.test(t)) return t
+    var s = t.replace(/^\s+|\s+$/g, "").replace(/\s+/g, " ")
     var out = ""
     var i
     for (i = 0; i < s.length && out.length < max; i++) {
@@ -259,11 +266,6 @@ function pdfPages(bytes) {
     var i
     for (i = 0; i < count; i++) pages.push("")
     return pages
-}
-
-function pdfDataUrl(bytes) {
-    if (!isPdf(bytes)) return ""
-    return "data:application/pdf;base64," + b64encode(bytes)
 }
 
 function safeSource(raw) {
@@ -638,12 +640,6 @@ function verifyRetract(event) {
     return cryptoVerify(ev.pub, retractSignText(ev.pub, ev.cid, ev.seq, ev.ts), ev.sig)
 }
 
-function retractMatchesPublisher(event, publisherPub) {
-    var ev = readRetract(event)
-    if (!ev || !verifyRetract(ev)) return false
-    return ev.pub === cleanText(publisherPub, 88)
-}
-
 function readAuthored(raw) {
     if (!Array.isArray(raw)) return []
     var out = []
@@ -664,15 +660,6 @@ function readAuthored(raw) {
         out.push(row)
     }
     return out
-}
-
-function verifyWorkAuthored(pub, work, authored) {
-    pub = cleanText(pub, 88)
-    if (!pub || !work || !authored) return false
-    var cid = cleanText(work.cid, 200)
-    var id = safeId(work.id)
-    if (!cid || !id) return false
-    return cryptoVerify(pub, workSignText(pub, cid, id, work.addedAt, authored.seq), authored.sig)
 }
 
 // Unverified "pub authored cid" claims in an announcement, as
@@ -709,18 +696,6 @@ function authoredClaims(ann, knownRaw) {
     return out
 }
 
-function verifiedPublishers(ann, knownRaw) {
-    var map = {}
-    var claims = authoredClaims(ann, knownRaw)
-    var i
-    for (i = 0; i < claims.length; i++) {
-        var c = claims[i]
-        if (!map[c.cid] && cryptoVerify(c.pub, c.text, c.sig))
-            map[c.cid] = c.pub
-    }
-    return map
-}
-
 function readPublishers(raw) {
     var obj = typeof raw === "string" ? readJson(raw) : raw
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) return {}
@@ -735,6 +710,24 @@ function readPublishers(raw) {
     return out
 }
 
+// A copy of `table` without `key`. A table that is kept never uses `delete`:
+// Qt 6.8 and 6.9 (Basecamp ships 6.9.2) crash in QV4::Object::insertMember
+// when about nine or more keys keep going and coming back. Small tables are
+// copied with this; in big ones the entry is set to "nothing" (null, 0, "").
+function without(table, key) {
+    var next = {}
+    for (var k in table) if (k !== key) next[k] = table[k]
+    return next
+}
+
+// The table with only the last `max` of `keys`.
+function lastKeys(table, keys, max) {
+    if (keys.length <= max) return table
+    var next = {}
+    keys.slice(-max).forEach(function (k) { next[k] = table[k] })
+    return next
+}
+
 function rememberPublisher(raw, cid, pub) {
     cid = cleanText(cid, 200)
     pub = cleanText(pub, 88)
@@ -742,13 +735,7 @@ function rememberPublisher(raw, cid, pub) {
     if (!cid || !pub) return JSON.stringify(map)
     if (map[cid]) return JSON.stringify(map)
     map[cid] = pub
-    var keys = Object.keys(map)
-    if (keys.length > PUBLISHERS_MAX) {
-        var drop = keys.length - PUBLISHERS_MAX
-        var i
-        for (i = 0; i < drop; i++) delete map[keys[i]]
-    }
-    return JSON.stringify(map)
+    return JSON.stringify(lastKeys(map, Object.keys(map), PUBLISHERS_MAX))
 }
 
 function publisherOf(raw, cid) {
@@ -997,7 +984,20 @@ function inlineCoverDataUrl(raw) {
 // first bytes of a PNG or JPEG are only its header and size, so every PDF page
 // rendered at the same width looked like one picture and showed one cover.
 // FNV-1a over all of it, plus its length.
+// Remembered per picture text: the hash walks every character, and it runs
+// for every card on a shelf rebuild (cover pins, cached cover lookups).
 function inlineCoverKey(raw) {
+    if (!raw) return ""
+    var text = typeof raw === "string" ? raw : String(raw)
+    var hit = _coverKeyMemo.get(text)
+    if (hit !== undefined) return hit
+    var out = inlineCoverKeyUncached(text)
+    if (_coverKeyMemo.size >= MEMO_MAX) _coverKeyMemo.clear()
+    _coverKeyMemo.set(text, out)
+    return out
+}
+
+function inlineCoverKeyUncached(raw) {
     var b64 = cleanInlineCover(raw)
     if (!b64)
         return ""
@@ -1037,7 +1037,7 @@ function inlineCoverLooksBlank(raw) {
     var hit = _blankMemo[key]
     if (hit !== undefined) return hit
     var out = !!inlineCoverLooksBlankUncached(key)
-    _memoRoom()
+    _memoRoom("blank")
     _blankMemo[key] = out
     return out
 }
@@ -1088,20 +1088,6 @@ function isStaleHistoryCatalog(cid, current) {
     // 0.2.x keepers only. An empty launch catalog must not freeze later
     // 0.3.0 Share announcements out of Delivery history.
     return cid === CLEAN_CATALOG_CID
-}
-
-// AppData of THIS install, from a QML file URL. Only returns the Basecamp
-// root when the URL is explicitly under "/plugins/" + "parallel_shelf";
-// never falls back to the QML file's own folder (which IS the install dir).
-function installRootFromQml(qmlPath) {
-    var s = pathOf(qmlPath)
-    if (!s || s.charAt(0) !== "/" || isGlobalTmp(s))
-        return ""
-    var needle = "/plugins/" + "parallel_shelf"
-    var at = s.indexOf(needle)
-    if (at > 0)
-        return s.substring(0, at)
-    return ""
 }
 
 function normalizeWritePath(raw) {
@@ -1215,10 +1201,6 @@ function saveName(work) {
     return name
 }
 
-function localName(work) {
-    return destFileName(work)
-}
-
 function localPath(work) {
     return destPath(work, "")
 }
@@ -1227,27 +1209,34 @@ function newId() {
     return Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e9).toString(36)
 }
 
-function workNameKey(work) {
-    var title = cleanText(work && work.title, TITLE_MAX).toLowerCase()
-    var author = cleanText(work && work.author, AUTHOR_MAX).toLowerCase()
-    var kind = kindOf(work && work.filename)
-    if (!title || !kind) return ""
-    return "name:" + title + "|" + author + "|" + kind
-}
-
 // Catalog addedAt, or a Delivery announce time. Waku timestamps may be ns/us.
 // Never Date.now() here — that would be when this install first saw the book.
-function stampAddedAt(value) {
+// `now` (optional): the caller's Date.now(), for loops and sorts.
+function stampAddedAt(value, now) {
     if (value === null || value === undefined || value === "") return 0
     var n = typeof value === "number" ? value : Number(value)
     if (n !== n || n < 0) return 0
     if (n > 1e16) n = Math.floor(n / 1e6)
     else if (n > 1e14) n = Math.floor(n / 1e3)
-    if (n >= Date.now() + DAY_MS) return 0
+    if (n >= (now === undefined ? Date.now() : now) + DAY_MS) return 0
     return n
 }
 
-function takeWork(map, order, work, keepSource) {
+// `item` (just cleaned) equals `work` field for field, with no other fields.
+function sameCleanWork(item, work) {
+    var k
+    var n = 0
+    for (k in item) {
+        n++
+        if (item[k] !== work[k]) return false
+    }
+    for (k in work) {
+        if (Object.prototype.hasOwnProperty.call(work, k)) n--
+    }
+    return n === 0
+}
+
+function takeWork(map, order, work, keepSource, shared) {
     if (!work || typeof work !== "object") return
     var title = cleanText(work.title, TITLE_MAX)
     var filename = cleanText(work.filename, 180)
@@ -1264,22 +1253,34 @@ function takeWork(map, order, work, keepSource) {
         id = safeId(id.substring(0, 34) + "-" + cidTag(cid))
     if (!existing && map[id]) existing = map[id]
     if (existing) {
+        // Before the first change to an object reused from an input list,
+        // swap in a copy of it.
+        var mine = function () {
+            if (shared && shared.has(existing)) {
+                var copy = Object.assign({}, existing)
+                shared.delete(existing)
+                map[existing.id] = copy
+                map["cid:" + existing.cid] = copy
+                existing = copy
+            }
+            return existing
+        }
         if (addedAt > 0 && (!existing.addedAt || addedAt < existing.addedAt))
-            existing.addedAt = addedAt
+            mine().addedAt = addedAt
         if (keepSource) {
             var exSource = safeSource(work.source)
-            if (exSource && !existing.source) existing.source = exSource
+            if (exSource && !existing.source) mine().source = exSource
             var exHold = safeSource(work.holdPath)
-            if (exHold && !existing.holdPath) existing.holdPath = exHold
-            if (work.mine || exSource || exHold) {
-                existing.mine = true
+            if (exHold && !existing.holdPath) mine().holdPath = exHold
+            if ((work.mine || exSource || exHold) && (!existing.mine || existing.kept)) {
+                mine().mine = true
                 delete existing.kept
             }
         }
         var inCover = cleanText(work.cover, 200)
-        if (inCover && !existing.cover) existing.cover = inCover
+        if (inCover && !existing.cover) mine().cover = inCover
         var inPng = cleanInlineCover(work.coverPng)
-        if (inPng && !existing.coverPng) existing.coverPng = inPng
+        if (inPng && !existing.coverPng) mine().coverPng = inPng
         return
     }
     if (order.length >= WORKS_MAX) return
@@ -1309,9 +1310,135 @@ function takeWork(map, order, work, keepSource) {
     if (cover) item.cover = cover
     var png = cleanInlineCover(work.coverPng)
     if (png) item.coverPng = png
+    if (shared && sameCleanWork(item, work)) {
+        item = work
+        shared.add(item)
+    }
     map[id] = item
     map["cid:" + cid] = item
     order.push(id)
+}
+
+// cid -> book and id -> book for one shelf list (Library keeps one, for
+// the list currently in `works`).
+function shelfIndex(list) {
+    var byCid = new Map()
+    var byId = new Map()
+    var i
+    for (i = 0; i < (list || []).length; i++) {
+        var w = list[i]
+        if (!w) continue
+        var cid = cleanText(w.cid, 200)
+        var id = safeId(w.id)
+        if (cid && !byCid.has(cid)) byCid.set(cid, w)
+        if (id && !byId.has(id)) byId.set(id, w)
+    }
+    return { list: list, byCid: byCid, byId: byId }
+}
+
+// The shelf book a catalog entry would merge into (merge's rules), or null.
+function indexedBook(index, cid, id) {
+    var existing = index.byCid.get(cid) || null
+    if (!existing && index.byId.has(id) && index.byId.get(id).cid !== cid)
+        id = safeId(id.substring(0, 34) + "-" + cidTag(cid))
+    if (!existing && index.byId.has(id)) existing = index.byId.get(id)
+    return existing
+}
+
+// What merging `w` into `existing` would change (merge with keepSource
+// false): an older add time, a cover CID or cover picture it lacks.
+function catalogUpdate(existing, w, now, deliveredAt) {
+    var up = null
+    // A book with no add time of its own gets the message's (applyCatalogList).
+    var addedAt = stampAddedAt(w.addedAt, now) || deliveredAt || 0
+    if (addedAt > 0 && (!existing.addedAt || addedAt < existing.addedAt))
+        (up = up || {}).addedAt = addedAt
+    var inCover = cleanText(w.cover, 200)
+    if (inCover && !existing.cover) (up = up || {}).cover = inCover
+    if (w.coverPng && !existing.coverPng) {
+        var inPng = cleanInlineCover(w.coverPng)
+        if (inPng) (up = up || {}).coverPng = inPng
+    }
+    return up
+}
+
+// True when merging catalog `listed` onto the indexed shelf would change
+// nothing: every book is already there and brings no older add time and no
+// cover it lacks. Store history repeats the same catalogs again and again.
+function catalogChangesNothing(index, listed, deliveredAt) {
+    var now = Date.now()
+    var i
+    for (i = 0; i < (listed || []).length; i++) {
+        var w = listed[i]
+        if (!w || typeof w !== "object") continue
+        var title = cleanText(w.title, TITLE_MAX)
+        var filename = cleanText(w.filename, 180)
+        var cid = cleanText(w.cid, 200)
+        var id = safeId(w.id)
+        if (!title || !cid || !kindOf(filename) || !id) continue   // merge drops it too
+        var existing = indexedBook(index, cid, id)
+        if (!existing || catalogUpdate(existing, w, now, deliveredAt)) return false
+    }
+    return true
+}
+
+// merge(shelf, listed) for one incoming catalog, keeping the shelf's own
+// objects: a book the catalog does not change is the same object, one it
+// changes is a copy, new books are appended; then the add-time order.
+// `index` is shelfIndex(shelf) and is kept up to date. Returns
+// { list, changed, added } (added: the new books).
+function mergeCatalogOnto(shelf, listed, index) {
+    var now = Date.now()
+    var replaced = new Map()    // shelf object -> its updated copy
+    var copyOf = new Map()      // updated copy -> shelf object
+    var added = []
+    var count = (shelf || []).length
+    var i
+    for (i = 0; i < (listed || []).length; i++) {
+        var w = listed[i]
+        if (!w || typeof w !== "object") continue
+        var title = cleanText(w.title, TITLE_MAX)
+        var filename = cleanText(w.filename, 180)
+        var cid = cleanText(w.cid, 200)
+        var kind = kindOf(filename)
+        var id = safeId(w.id)
+        if (!title || !cid || !kind || !id) continue
+        var existing = indexedBook(index, cid, id)
+        if (existing) {
+            var up = catalogUpdate(existing, w, now)
+            if (!up) continue
+            var copy = Object.assign({}, existing, up)
+            // A second update to the same book replaces the first copy.
+            var original = copyOf.has(existing) ? copyOf.get(existing) : existing
+            copyOf.set(copy, original)
+            replaced.set(original, copy)
+            index.byCid.set(cleanText(copy.cid, 200), copy)
+            if (safeId(copy.id)) index.byId.set(safeId(copy.id), copy)
+            continue
+        }
+        if (count + added.length >= WORKS_MAX) continue
+        if (index.byId.has(id) && index.byId.get(id).cid !== cid)
+            id = safeId(id.substring(0, 34) + "-" + cidTag(cid))
+        var made = {}
+        takeWork(made, [], { id: id, title: title, author: w.author, filename: filename, cid: cid,
+                             size: w.size, addedAt: w.addedAt, chain: w.chain, name: w.name,
+                             cover: w.cover, coverPng: w.coverPng }, false)
+        var item = made["cid:" + cid]
+        if (!item) continue
+        added.push(item)
+        index.byCid.set(cid, item)
+        index.byId.set(item.id, item)
+    }
+    if (!added.length && !replaced.size)
+        return { list: shelf, changed: false, added: [] }
+    var next = []
+    for (i = 0; i < (shelf || []).length; i++) {
+        var s = shelf[i]
+        next.push(replaced.has(s) ? replaced.get(s) : s)
+    }
+    next = byAddTime(next.concat(added))
+    index.list = next
+    return { list: next, changed: true, added: added }
 }
 
 // Union of two shelves. A work that is already listed keeps its first entry,
@@ -1325,14 +1452,17 @@ function merge(works, extra, keepSource) {
     var i
     var hasExtra = extra !== null && extra !== undefined
     var keepFirst = (keepSource === undefined || hasExtra) ? true : !!keepSource
+    // A book that cleaning leaves as it was keeps its object (cards then see
+    // no change); it is copied before merge changes anything in it.
+    var shared = new Set()
     if (works) {
-        for (i = 0; i < works.length; i++) takeWork(map, order, works[i], keepFirst)
+        for (i = 0; i < works.length; i++) takeWork(map, order, works[i], keepFirst, shared)
     }
     if (hasExtra) {
         if (extra.length !== undefined) {
-            for (i = 0; i < extra.length; i++) takeWork(map, order, extra[i], !!keepSource)
+            for (i = 0; i < extra.length; i++) takeWork(map, order, extra[i], !!keepSource, shared)
         } else {
-            takeWork(map, order, extra, keepSource === undefined ? true : !!keepSource)
+            takeWork(map, order, extra, keepSource === undefined ? true : !!keepSource, shared)
         }
     }
     var next = []
@@ -1384,38 +1514,6 @@ function uniqueCid(list) {
     }
     var next = []
     for (i = 0; i < order.length; i++) next.push(best[order[i]])
-    return next
-}
-
-// One card per title (case/space folded), but only where an own (shared)
-// card is involved: your shared card hides a stranger's card with the same
-// title, never the other way round. Kept is not own here. Two strangers'
-// cards with the same title and different CIDs both stay.
-function uniqueTitle(list) {
-    var own = {}
-    var i
-    var all = list || []
-    for (i = 0; i < all.length; i++) {
-        var w = all[i]
-        if (!w || !isOwnCard(w)) continue
-        var key = titleKey(w.title)
-        if (key && !own[key]) own[key] = w
-    }
-    var next = []
-    var seenOwn = {}
-    for (i = 0; i < all.length; i++) {
-        var x = all[i]
-        if (!x) continue
-        var k = titleKey(x.title)
-        if (!k) continue
-        if (own[k]) {
-            if (seenOwn[k]) continue
-            seenOwn[k] = true
-            next.push(own[k])
-            continue
-        }
-        next.push(x)
-    }
     return next
 }
 
@@ -1493,13 +1591,16 @@ function uniqueCards(list, isHeld) {
 // not the order this install first fetched them.
 function byAddTime(list) {
     var rows = []
+    var now = Date.now()
     var i
+    // Each add time is read once, before the sort (the comparator runs
+    // n log n times and used to call Date.now() in every call).
     for (i = 0; i < (list || []).length; i++) {
-        if (list[i]) rows.push({ w: list[i], i: i })
+        if (list[i]) rows.push({ w: list[i], i: i, at: stampAddedAt(list[i].addedAt, now) })
     }
     rows.sort(function (a, b) {
-        var aa = stampAddedAt(a.w.addedAt)
-        var bb = stampAddedAt(b.w.addedAt)
+        var aa = a.at
+        var bb = b.at
         if (aa && bb && aa !== bb) return aa - bb
         if (aa && !bb) return -1
         if (!aa && bb) return 1
@@ -1541,10 +1642,38 @@ function freezeCidOrder(have, want) {
     return out
 }
 
+// Two cards show the same thing (every field a card or its book view reads).
+function sameCard(a, b) {
+    if (a === b) return true
+    if (!a || !b) return false
+    return String(a.id || "") === String(b.id || "")
+        && String(a.cid || "") === String(b.cid || "")
+        && String(a.title || "") === String(b.title || "")
+        && String(a.author || "") === String(b.author || "")
+        && String(a.origTitle || "") === String(b.origTitle || "")
+        && String(a.origAuthor || "") === String(b.origAuthor || "")
+        && String(a.filename || "") === String(b.filename || "")
+        && String(a.kind || "") === String(b.kind || "")
+        && Number(a.size || 0) === Number(b.size || 0)
+        && Number(a.addedAt || 0) === Number(b.addedAt || 0)
+        && String(a.chain || "") === String(b.chain || "")
+        && String(a.name || "") === String(b.name || "")
+        && !!a.mine === !!b.mine
+        && !!a.kept === !!b.kept
+        && !!a.edited === !!b.edited
+        && String(a.source || "") === String(b.source || "")
+        && String(a.holdPath || "") === String(b.holdPath || "")
+        && String(a.cover || "") === String(b.cover || "")
+        && String(a.coverPng || "") === String(b.coverPng || "")
+}
+
+// `next` in the frozen slot order of `prev`. A book that did not change
+// keeps its old object, so its card's bindings see no change at all.
 function freezeWorkList(prev, next) {
     var have = []
     var want = []
     var byCid = {}
+    var prevByCid = {}
     var i
     for (i = 0; i < (next || []).length; i++) {
         var w = next[i]
@@ -1556,12 +1685,17 @@ function freezeWorkList(prev, next) {
     for (i = 0; i < (prev || []).length; i++) {
         var p = prev[i]
         var pcid = p && p.cid ? String(p.cid) : ""
-        if (pcid) have.push(pcid)
+        if (!pcid) continue
+        have.push(pcid)
+        if (!prevByCid[pcid]) prevByCid[pcid] = p
     }
     var order = freezeCidOrder(have, want)
     var out = []
     for (i = 0; i < order.length; i++) {
-        if (byCid[order[i]]) out.push(byCid[order[i]])
+        var fresh = byCid[order[i]]
+        if (!fresh) continue
+        var old = prevByCid[order[i]]
+        out.push(old && sameCard(old, fresh) ? old : fresh)
     }
     return out
 }
@@ -1672,32 +1806,6 @@ function keepShare(works, shared) {
     return uniqueCards(merge(next, null, true))
 }
 
-// If the card CID is not in local manifests, use the stored CID with the
-// same dataset size (the one Share actually wrote).
-function adoptStoredCid(work, found) {
-    if (!work || !found || !found.length) return work
-    var cid = cleanText(work.cid, 200)
-    var i
-    for (i = 0; i < found.length; i++) {
-        if (found[i].cid === cid) return work
-    }
-    var want = typeof work.size === "number" ? work.size : 0
-    if (want <= 0) return work
-    var picked = ""
-    for (i = 0; i < found.length; i++) {
-        if (found[i].size === want) {
-            picked = found[i].cid
-            break
-        }
-    }
-    if (!picked || picked === cid) return work
-    var next = {}
-    var key
-    for (key in work) next[key] = work[key]
-    next.cid = picked
-    return next
-}
-
 function shareHit(bytes, want, filename) {
     var s = String(bytes || "")
     if (!s.length) return false
@@ -1724,21 +1832,30 @@ function matches(work, query) {
     return blob.indexOf(q) >= 0
 }
 
-// The catalog is written as plain ASCII, so one character is one byte and it
-// can be cut into upload pieces anywhere.
+// The list everyone gets. It never carries dest, source, holdPath or mine.
 function catalogDocument(works) {
+    return bookListText(works, false)
+}
+
+// The list saved here: with mine, and the file name as it is.
+function shelfDocument(works) {
+    return bookListText(works, true)
+}
+
+// Plain ASCII, so one character is one byte and it can be cut into upload
+// pieces anywhere.
+function bookListText(works, own) {
     var list = []
     var i
     for (i = 0; i < (works || []).length; i++) {
         var w = works[i]
         if (!w) continue
-        // Delivery never carries dest, source, holdPath, or mine.
         var item = {
             id: w.id,
             title: w.title,
             author: w.author,
             kind: w.kind,
-            filename: fileNameOf(w.filename) || w.filename,
+            filename: own ? w.filename : (fileNameOf(w.filename) || w.filename),
             cid: w.cid,
             size: w.size,
             addedAt: w.addedAt
@@ -1749,6 +1866,7 @@ function catalogDocument(works) {
         if (name) item.name = name
         var cover = cleanText(w.cover, 200)
         if (cover) item.cover = cover
+        if (own && w.mine) item.mine = true
         list.push(item)
     }
     var text = JSON.stringify({ kind: "parallel-shelf", version: 1, works: list })
@@ -1757,35 +1875,22 @@ function catalogDocument(works) {
     })
 }
 
-function shelfDocument(works) {
-    var list = []
-    var i
-    for (i = 0; i < (works || []).length; i++) {
-        var w = works[i]
-        if (!w) continue
-        var item = {
-            id: w.id,
-            title: w.title,
-            author: w.author,
-            kind: w.kind,
-            filename: w.filename,
-            cid: w.cid,
-            size: w.size,
-            addedAt: w.addedAt
-        }
-        var chain = validChainCid(w.chain)
-        if (chain) item.chain = chain
-        var name = isValidLnsName(w.name) ? w.name : ""
-        if (name) item.name = name
-        var cover = cleanText(w.cover, 200)
-        if (cover) item.cover = cover
-        if (w.mine) item.mine = true
-        list.push(item)
+// The path of a PNG next to the view's files; "" for any other name.
+// `url` is what Qt.resolvedUrl(name) gave.
+function viewPngPath(name, url) {
+    name = String(name || "")
+    if (!name || name.indexOf("/") >= 0 || name.indexOf(":") >= 0
+            || name.indexOf("..") >= 0 || name.indexOf("file") === 0
+            || name.indexOf("data") === 0)
+        return ""
+    var u = String(url || "")
+    if (u.indexOf("file:") === 0) {
+        u = u.replace(/^file:\/\//i, "")
+        if (u.indexOf("localhost/") === 0)
+            u = u.substring("localhost".length)
+        try { u = decodeURIComponent(u) } catch (e) {}
     }
-    var text = JSON.stringify({ kind: "parallel-shelf", version: 1, works: list })
-    return text.replace(/[\u007f-\uffff]/g, function (ch) {
-        return "\\u" + ("0000" + ch.charCodeAt(0).toString(16)).slice(-4)
-    })
+    return u.charAt(0) === "/" && u.indexOf(".png") > 0 && u.indexOf(":") < 0 ? u : ""
 }
 
 function split(text, size) {
@@ -1799,28 +1904,7 @@ function split(text, size) {
 // Codex block size (uploadInit). Backpack uses 512 KiB over 128 KiB on HTTP;
 // QML IPC cannot carry that as one string, so pieces stay IPC_PIECE.
 var BLOCK = 65536
-var BIG_BLOCK = 524288
 var IPC_PIECE = 8192
-
-function blockSizeFor(n) {
-    return n > 131072 ? BIG_BLOCK : BLOCK
-}
-
-// Basecamp does not set QML_XHR_ALLOW_FILE_READ. An async file:// GET then
-// never reaches readyState 4, which left Share stuck on the first bar.
-function fileXhrAllowed() {
-    try {
-        var req = new XMLHttpRequest()
-        req.open("GET", "file:///tmp/parallel-shelf-xhr-probe", false)
-        req.send()
-        // send() itself does not throw when file:// GET is disabled. Reading
-        // the body does (Invalid state). Async GET then never reaches
-        // readyState 4, which is the Share hang at the first bar.
-        return req.readyState === 4 && req.responseText !== undefined
-    } catch (e) {
-        return false
-    }
-}
 
 // One IPC piece of a Uint8Array (or a one-character-per-byte string), as the
 // raw string uploadChunk takes.
@@ -1837,44 +1921,6 @@ function chunkOf(view, start, size) {
         parts.push(String.fromCharCode(b & 255))
     }
     return parts.join("")
-}
-
-// Tests can read the file this way when QML_XHR_ALLOW_FILE_READ is set.
-// Basecamp does not set it, so loadFile never reaches readyState 4 there.
-function loadFile(path, done) {
-    var req = new XMLHttpRequest()
-    req.onreadystatechange = function () {
-        if (req.readyState !== 4) return
-        var view = null
-        try {
-            if (req.response && req.response.byteLength !== undefined)
-                view = new Uint8Array(req.response)
-        } catch (e) {
-        }
-        if (!view) {
-            var text = req.responseText
-            if (text) {
-                view = new Uint8Array(text.length)
-                var i
-                for (i = 0; i < text.length; i++) view[i] = text.charCodeAt(i) & 255
-            }
-        }
-        // A missing file:// often answers 0 with no bytes. A real empty file
-        // is not something we can add, so both are "not found".
-        if ((req.status !== 200 && req.status !== 0) || !view || view.length === 0) {
-            done(null)
-            return
-        }
-        done(view)
-    }
-    try {
-        req.open("GET", "file://" + path, true)
-        try { req.responseType = "arraybuffer" } catch (e2) {}
-        try { if (req.overrideMimeType) req.overrideMimeType("text/plain; charset=x-user-defined") } catch (e3) {}
-        req.send()
-    } catch (e) {
-        done(null)
-    }
 }
 
 // Cuts a book into screens of text, at a line break where there is one.
@@ -1934,15 +1980,20 @@ function publicWork(w) {
 // Thumbnail checks run per book on every shelf rebuild; with thousands of
 // books, re-checking the same text each time cost ~0.7 s per rebuild.
 // Answers are pure, so they are remembered per thumbnail text.
+// Each memo holds up to MEMO_MAX answers (3x WORKS_MAX covers), then
+// starts over. One shared 20,000 count used to empty both at 10,000 covers.
+var MEMO_MAX = 60000
 var _inlineMemo = {}
 var _blankMemo = {}
-var _memoCount = 0
-function _memoRoom() {
-    if (++_memoCount > 20000) {
-        _inlineMemo = {}
-        _blankMemo = {}
-        _memoCount = 0
+var _inlineCount = 0
+var _blankCount = 0
+var _coverKeyMemo = new Map()
+function _memoRoom(which) {
+    if (which === "blank") {
+        if (++_blankCount > MEMO_MAX) { _blankMemo = {}; _blankCount = 0 }
+        return
     }
+    if (++_inlineCount > MEMO_MAX) { _inlineMemo = {}; _inlineCount = 0 }
 }
 
 function cleanInlineCover(raw) {
@@ -1951,7 +2002,7 @@ function cleanInlineCover(raw) {
     var hit = _inlineMemo[key]
     if (hit !== undefined) return hit
     var out = cleanInlineCoverUncached(key)
-    _memoRoom()
+    _memoRoom("inline")
     _inlineMemo[key] = out
     return out
 }
@@ -2309,13 +2360,6 @@ function readAnnouncement(body) {
         sig: cleanText(obj.sig, 128),
         authored: readAuthored(obj.authored)
     }
-}
-
-// The address in a "the catalog is here" message, or "" if it is not one.
-// Delivery hands the body over as text or as base64, depending on the path.
-function readPointer(body) {
-    var ann = readAnnouncement(body)
-    return ann ? ann.cid : ""
 }
 
 // The works in a catalog document, cleaned, or null if it is not one.
@@ -2899,19 +2943,13 @@ function savePosition(raw, cid, chapter, block, nowMs, part, screen, width) {
         keys.sort(function (a, b) {
             return (map[a].updatedAt || 0) - (map[b].updatedAt || 0)
         })
-        var drop = keys.length - POSITIONS_MAX
-        var i
-        for (i = 0; i < drop; i++) delete map[keys[i]]
     }
-    return JSON.stringify(map)
+    return JSON.stringify(lastKeys(map, keys, POSITIONS_MAX))
 }
 
 function removePosition(raw, cid) {
     var key = cleanText(cid, 200)
-    var map = readPositions(raw)
-    if (key && Object.prototype.hasOwnProperty.call(map, key))
-        delete map[key]
-    return JSON.stringify(map)
+    return JSON.stringify(without(readPositions(raw), key))
 }
 
 // Filename fallback for the Add form: drop extension, turn _ / - runs into
@@ -2972,12 +3010,7 @@ function readOverrides(raw) {
         if (hasAuthor) entry.author = author
         out[cid] = entry
     }
-    var outKeys = Object.keys(out)
-    if (outKeys.length > OVERRIDES_MAX) {
-        var drop = outKeys.length - OVERRIDES_MAX
-        for (i = 0; i < drop; i++) delete out[outKeys[i]]
-    }
-    return out
+    return lastKeys(out, Object.keys(out), OVERRIDES_MAX)
 }
 
 function setOverride(raw, cid, title, author) {
@@ -2986,26 +3019,16 @@ function setOverride(raw, cid, title, author) {
     if (!key) return JSON.stringify(map)
     var t = cleanText(title, TITLE_MAX)
     var a = cleanText(author, AUTHOR_MAX)
-    if (Object.prototype.hasOwnProperty.call(map, key))
-        delete map[key]
+    map = without(map, key)
     if (!t && !a)
         return JSON.stringify(map)
     map[key] = { title: t, author: a }
-    var keys = Object.keys(map)
-    if (keys.length > OVERRIDES_MAX) {
-        var drop = keys.length - OVERRIDES_MAX
-        var i
-        for (i = 0; i < drop; i++) delete map[keys[i]]
-    }
-    return JSON.stringify(map)
+    return JSON.stringify(lastKeys(map, Object.keys(map), OVERRIDES_MAX))
 }
 
 function removeOverride(raw, cid) {
     var key = cleanText(cid, 200)
-    var map = readOverrides(raw)
-    if (key && Object.prototype.hasOwnProperty.call(map, key))
-        delete map[key]
-    return JSON.stringify(map)
+    return JSON.stringify(without(readOverrides(raw), key))
 }
 
 function _applyOverrideMap(work, map) {
@@ -3014,9 +3037,7 @@ function _applyOverrideMap(work, map) {
     if (!key || !Object.prototype.hasOwnProperty.call(map, key)) return work
     var ov = map[key]
     if (!ov || (!ov.title && !ov.author)) return work
-    var copy = {}
-    var k
-    for (k in work) copy[k] = work[k]
+    var copy = Object.assign({}, work)
     copy.originalTitle = work.originalTitle || work.title
     copy.originalAuthor = work.originalAuthor || work.author
     if (ov.title) copy.title = ov.title
@@ -3025,15 +3046,14 @@ function _applyOverrideMap(work, map) {
     return copy
 }
 
-function applyOverride(work, rawOrMap) {
-    if (!work || typeof work !== "object" || !work.cid) return work
-    return _applyOverrideMap(work, readOverrides(rawOrMap))
+// With a map already read by readOverrides (no parse per book).
+function applyOverrideParsed(work, map) {
+    return _applyOverrideMap(work, map || {})
 }
 
-function applyOverrides(works, rawOrMap) {
+function applyOverridesParsed(works, map) {
     var list = works || []
-    var map = readOverrides(rawOrMap)
-    if (!Object.keys(map).length) return list.slice(0)
+    if (!map || !Object.keys(map).length) return list
     var out = []
     var i
     for (i = 0; i < list.length; i++)

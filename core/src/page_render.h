@@ -8,11 +8,14 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDevice>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QStandardPaths>
 #include <QStringList>
+
+#include <zlib.h>
 
 #include <atomic>
 #include <cstring>
@@ -67,16 +70,6 @@ inline QStringList parallelShelfPopplerRelatives(const QString &toolName)
 inline QStringList parallelShelfPdftoppmRelatives()
 {
     return parallelShelfPopplerRelatives(QStringLiteral("pdftoppm"));
-}
-
-inline QStringList parallelShelfPdftotextRelatives()
-{
-    return parallelShelfPopplerRelatives(QStringLiteral("pdftotext"));
-}
-
-inline QStringList parallelShelfPdfinfoRelatives()
-{
-    return parallelShelfPopplerRelatives(QStringLiteral("pdfinfo"));
 }
 
 inline bool parallelShelfSkipPaintPath(const QString &path)
@@ -204,11 +197,6 @@ inline void parallelShelfCollectPoppler(QStringList *bins, const QDir &start, co
         if (!dir.cdUp())
             break;
     }
-}
-
-inline void parallelShelfCollectPdftoppm(QStringList *bins, const QDir &start)
-{
-    parallelShelfCollectPoppler(bins, start, QStringLiteral("pdftoppm"));
 }
 
 inline void parallelShelfCollectPopplerFromPluginFile(QStringList *bins,
@@ -456,12 +444,176 @@ inline void parallelShelfKillProc(QProcess *proc)
     proc->waitForFinished(1000);
 }
 
+// The candidates that are really there, as full paths.
+inline QStringList parallelShelfPresentTools(const QStringList &candidates)
+{
+    QStringList present;
+    for (const QString &c : candidates) {
+        if (parallelShelfPpmLooksPresent(c))
+            present << QFileInfo(c).absoluteFilePath();
+    }
+    return present;
+}
+
+// A poppler tool finds its libraries only in its own bin/ folder. Not in the
+// plugin folder: that re-exposes poppler on logoscore's load path.
+inline void parallelShelfUseToolFolder(QProcess *proc, const QString &bin)
+{
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    const QString libdir = QFileInfo(bin).absolutePath();
+    for (const char *name : { "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH" })
+        env.insert(QString::fromLatin1(name), libdir);
+    proc->setProcessEnvironment(env);
+}
+
+// Starts pdftoppm once without waiting for it. macOS checks a newly installed
+// program and its libraries when it first runs: about 10 seconds, which the
+// core spent stuck on the first page opened after an install.
+inline bool parallelShelfWakePdftoppm()
+{
+    const QString bin = parallelShelfPreparePdftoppm(parallelShelfPdftoppmBin());
+    if (bin.isEmpty())
+        return false;
+    QProcess proc;
+    parallelShelfUseToolFolder(&proc, bin);
+    proc.setProgram(bin);
+    proc.setArguments({ QStringLiteral("-v") });
+    proc.setStandardOutputFile(QProcess::nullDevice());
+    proc.setStandardErrorFile(QProcess::nullDevice());
+    return proc.startDetached();
+}
+
+// Runs a tool to the end; true when it said it went well.
+inline bool parallelShelfRunTool(const QString &bin, const QStringList &args)
+{
+    QProcess proc;
+    parallelShelfUseToolFolder(&proc, bin);
+    proc.start(bin, args);
+    if (!proc.waitForStarted(2000) || !proc.waitForFinished(8000)) {
+        parallelShelfKillProc(&proc);
+        return false;
+    }
+    return proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
+}
+
+// The biggest picture the view shows.
+inline constexpr qint64 kParallelShelfMaxSandboxImageBytes = qint64(6) * 1024 * 1024;
+
+// pdftoppm's plain picture (P6: size, then three bytes per pixel) as a PNG,
+// packed lightly.
+inline bool parallelShelfPpmToPng(const QString &ppm, const QString &png)
+{
+    QFile in(ppm);
+    QFile out(png);
+    if (!in.open(QIODevice::ReadOnly) || in.readLine(8) != "P6\n")
+        return false;
+    const QList<QByteArray> size = in.readLine(32).trimmed().split(' ');
+    const quint32 width = size.value(0).toUInt();
+    const quint32 height = size.value(1).toUInt();
+    const qint64 rowBytes = qint64(width) * 3;
+    if (!width || !height || in.readLine(8) != "255\n"
+            || in.size() - in.pos() != rowBytes * height
+            || !out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    const auto number = [](quint32 n) {
+        return QByteArray(1, char(n >> 24)) + char(n >> 16) + char(n >> 8) + char(n);
+    };
+    const auto chunk = [&](const QByteArray &named) {
+        const uLong crc = crc32(0L, reinterpret_cast<const Bytef *>(named.constData()), uInt(named.size()));
+        return out.write(number(quint32(named.size() - 4)) + named + number(quint32(crc))) == named.size() + 8;
+    };
+    z_stream z = {};
+    if (deflateInit(&z, Z_BEST_SPEED) != Z_OK)
+        return false;
+    bool ok = out.write("\x89PNG\r\n\x1a\n", 8) == 8
+        && chunk("IHDR" + number(width) + number(height) + QByteArray("\x08\x02\0\0\0", 5));
+    QByteArray above(rowBytes, '\0');
+    QByteArray packed(65536, '\0');
+    for (quint32 y = 0; ok && y < height; ++y) {
+        const QByteArray row = in.read(rowBytes);
+        ok = row.size() == rowBytes;
+        // Each row as its difference from the one above ("Up"): photos pack
+        // a quarter smaller that way.
+        QByteArray line(1 + rowBytes, '\x02');
+        char *to = line.data() + 1;
+        for (qint64 x = 0; ok && x < rowBytes; ++x)
+            to[x] = char(row.at(x) - above.at(x));
+        above = row;
+        z.next_in = reinterpret_cast<Bytef *>(line.data());
+        z.avail_in = uInt(line.size());
+        do {
+            z.next_out = reinterpret_cast<Bytef *>(packed.data());
+            z.avail_out = uInt(packed.size());
+            deflate(&z, y + 1 == height ? Z_FINISH : Z_NO_FLUSH);
+            const qsizetype got = packed.size() - z.avail_out;
+            ok = ok && (got == 0 || chunk("IDAT" + packed.left(got)));
+        } while (ok && z.avail_out == 0);
+    }
+    deflateEnd(&z);
+    return ok && chunk("IEND") && out.flush();
+}
+
+// Draws one page into `prefix`.png. pdftoppm can write the PNG itself, but it
+// packs it as tightly as it can: that took ten times as long as the drawing,
+// over 5 seconds for some pages. It still does so for a picture that would
+// otherwise be too big for the view.
+inline bool parallelShelfDrawPng(const QString &bin, const QStringList &args, const QString &prefix)
+{
+    const QString ppm = prefix + QStringLiteral(".ppm");
+    const QString png = prefix + QStringLiteral(".png");
+    const QStringList all = QStringList(QStringLiteral("-singlefile")) + args + QStringList(prefix);
+    const bool ran = parallelShelfRunTool(bin, all);
+    const bool light = ran && parallelShelfPpmToPng(ppm, png)
+        && QFileInfo(png).size() <= kParallelShelfMaxSandboxImageBytes;
+    QFile::remove(ppm);
+    return light || (ran && parallelShelfRunTool(bin, QStringList(QStringLiteral("-png")) + all));
+}
+
+// Runs a tool and takes what it writes, at most maxBytes (*tooBig when it
+// writes more) and for at most timeoutMs.
+inline bool parallelShelfReadTool(const QString &bin, const QStringList &args, qint64 timeoutMs,
+                                  qint64 maxBytes, QByteArray *out, bool *tooBig)
+{
+    QProcess proc;
+    parallelShelfUseToolFolder(&proc, bin);
+    proc.start(bin, args, QIODevice::ReadOnly);
+    if (!proc.waitForStarted(2000)) {
+        parallelShelfKillProc(&proc);
+        return false;
+    }
+    out->clear();
+    QElapsedTimer timer;
+    timer.start();
+    bool running = true;
+    while (running) {
+        running = proc.state() != QProcess::NotRunning;
+        const qint64 remaining = timeoutMs - timer.elapsed();
+        if (running && remaining > 0)
+            proc.waitForReadyRead(int(qMin<qint64>(150, remaining)));
+        out->append(proc.readAllStandardOutput());
+        *tooBig = out->size() > maxBytes;
+        if (*tooBig || (running && remaining <= 0)) {
+            parallelShelfKillProc(&proc);
+            return false;
+        }
+    }
+    return proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
+}
+
+// `dest` already is a ready PNG of `src`'s size (the same render).
+inline bool parallelShelfSamePngThere(const QString &src, const QString &dest)
+{
+    return parallelShelfPngReady(dest) && QFileInfo(dest).size() == QFileInfo(src).size();
+}
+
 inline bool parallelShelfKeepPngCopy(const QString &src, const QString &dest)
 {
     if (src.isEmpty() || dest.isEmpty() || src == dest)
         return parallelShelfPngReady(dest);
     if (!parallelShelfAllowDiskWrite(dest) || !parallelShelfPngReady(src))
         return false;
+    if (parallelShelfSamePngThere(src, dest))
+        return true;                     // nothing to copy
     QFile::remove(dest);
     if (!QFile::copy(src, dest))
         return false;
@@ -507,12 +659,7 @@ inline QString parallelShelfRasterPng(const QString &cid, const QString &pdf, in
     }
     dest = sized;
 
-    const QStringList cands = parallelShelfPdftoppmCandidates();
-    QStringList present;
-    for (const QString &c : cands) {
-        if (parallelShelfPpmLooksPresent(c))
-            present << QFileInfo(c).absoluteFilePath();
-    }
+    const QStringList present = parallelShelfPresentTools(parallelShelfPdftoppmCandidates());
     if (present.isEmpty())
         return QString();
 
@@ -547,36 +694,15 @@ inline QString parallelShelfRasterPng(const QString &cid, const QString &pdf, in
         const QString bin = parallelShelfPreparePdftoppm(rawBin);
         if (bin.isEmpty())
             return false;
-        QProcess proc;
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        // Only the bin/ dir (pdftoppm + its dylibs). Do not add the plugin
-        // directory — that re-exposes poppler on logoscore's load path.
-        const QString libdir = QFileInfo(bin).absolutePath();
-        env.insert(QStringLiteral("LD_LIBRARY_PATH"), libdir);
-        env.insert(QStringLiteral("DYLD_LIBRARY_PATH"), libdir);
-        env.insert(QStringLiteral("DYLD_FALLBACK_LIBRARY_PATH"), libdir);
-        proc.setProcessEnvironment(env);
         QStringList args;
-        args << QStringLiteral("-png");
-        if (single)
-            args << QStringLiteral("-singlefile");
         args << QStringLiteral("-f") << QString::number(page + 1)
              << QStringLiteral("-l") << QString::number(page + 1)
              << QStringLiteral("-r") << QString::number(dpi);
         if (dpi > 150)
             args << QStringLiteral("-scale-to-x") << QString::number(wantWidth);
-        args << resolvedPdf
-             << prefix;
-        proc.start(bin, args);
-        if (!proc.waitForStarted(2000)) {
-            parallelShelfKillProc(&proc);
-            return false;
-        }
-        if (!proc.waitForFinished(8000)) {
-            parallelShelfKillProc(&proc);
-            return false;
-        }
-        return proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
+        args << resolvedPdf;
+        return single ? parallelShelfDrawPng(bin, args, prefix)
+                      : parallelShelfRunTool(bin, QStringList(QStringLiteral("-png")) + args + QStringList(prefix));
     };
     bool ran = false;
     for (const QString &raw : present) {
@@ -624,8 +750,6 @@ inline QString parallelShelfRasterPng(const QString &cid, const QString &pdf, in
     parallelShelfKeepPngCopy(dest, live);
     return parallelShelfPngReady(sized) ? sized : dest;
 }
-
-inline constexpr qint64 kParallelShelfMaxSandboxImageBytes = qint64(6) * 1024 * 1024;
 
 inline QString parallelShelfRenderPage(const QString &rawCid, int page, int width,
                                       const QString &destHint = QString())
@@ -678,6 +802,9 @@ inline QString parallelShelfRenderPage(const QString &rawCid, int page, int widt
 
     if (targetDest.isEmpty() || targetDest == readyCache)
         return readyCache;
+    // The page is already there (asked for again): no copy.
+    if (!targetIsView && parallelShelfSamePngThere(readyCache, targetDest))
+        return targetDest;
 
     if (targetIsView) {
         if (!parallelShelfCopyNewFile(readyCache, targetDest))

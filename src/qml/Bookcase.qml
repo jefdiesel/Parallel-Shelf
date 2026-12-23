@@ -11,6 +11,10 @@ Item {
     property string emptyLine: ""
     property bool syncing: false
     property bool canRetry: false
+    // What a shelf that already shows books is still waiting for (emptyLine
+    // is for an empty one). It lies over the foot of the shelf, so no card
+    // moves when it comes and goes. With canRetry, a tap retries.
+    property string note: ""
     signal retryRequested()
     // Retry shows it was heard: "Retrying…" (disabled) until the shelf is
     // reachable again or retryWaitMs passes, then a line says how it went.
@@ -105,6 +109,33 @@ Item {
     // cover is Ready, so its own Image comes from the warm cache.
     ListModel { id: warmModel }
 
+    // A card's loading circle; a card builds one only while it loads.
+    Component { id: cardSpinner; Spinner {} }
+
+    // cid -> card delegate, kept by the cards themselves (added when built,
+    // removed when destroyed). A cover refresh for one book reaches only its
+    // card, instead of a Connections in every card hearing every refresh.
+    // A Map: this table adds and deletes keys all the time (see sandbox_images.js).
+    property var cardByCid: new Map()
+    function registerCard(cid, card) {
+        if (cid) bay.cardByCid.set(cid, card)
+    }
+    function unregisterCard(cid, card) {
+        if (cid && bay.cardByCid.get(cid) === card) bay.cardByCid.delete(cid)
+    }
+    function refreshCover(cid) {
+        var card = bay.cardByCid.get(String(cid || ""))
+        if (card) card.refreshCover()
+    }
+    Connections {
+        target: bay.library
+        ignoreUnknownSignals: true
+        function onCidProgressTouched(cid) {
+            var card = bay.cardByCid.get(String(cid || ""))
+            if (card) card.progressRev++
+        }
+    }
+
     property var revealed: ({})
     property var warmReady: ({})
     property var warmUrls: ({})
@@ -155,9 +186,9 @@ Item {
             var cid = String(workModel.get(i).cid || "")
             if (!live[cid]) {
                 workModel.remove(i)
-                delete bay.revealed[cid]
-                delete bay.cardReady[cid]
-                delete bay.warmReady[cid]
+                bay.revealed[cid] = false
+                bay.cardReady[cid] = false
+                bay.warmReady[cid] = false
             }
         }
         var keepQueue = []
@@ -165,11 +196,11 @@ Item {
             if (live[bay.staggerQueue[i]])
                 keepQueue.push(bay.staggerQueue[i])
             else
-                delete bay.revealed[bay.staggerQueue[i]]
+                bay.revealed[bay.staggerQueue[i]] = false
         }
         bay.staggerQueue = keepQueue
         for (var k in bay.warmReady) {
-            if (!live[k]) delete bay.warmReady[k]
+            if (!live[k]) bay.warmReady[k] = false
         }
         bay.pumpWarm()
         Qt.callLater(bay.revealNow)
@@ -256,7 +287,7 @@ Item {
 
     function forgetWarmUrl(cid, url) {
         cid = String(cid || "")
-        if (cid && bay.warmUrls[cid] === url) delete bay.warmUrls[cid]
+        if (cid && bay.warmUrls[cid] === url) bay.warmUrls[cid] = ""
     }
 
     function noteWarmFailed(cid) {
@@ -287,6 +318,19 @@ Item {
                     + " small=" + (work.coverPng ? String(work.coverPng).length : 0) + ": " + why)
     }
 
+    // A cover saved here (drawn at card size by the core) is read first,
+    // before any core render: for a book with no published cover, and for
+    // your own books, whose published cover is only the small thumbnail
+    // made for sharing. Both shelves then show from disk at start.
+    function drawnCoverFirst(work) {
+        var lib = bay.library
+        if (!work || work.kind === "audiobook" || !lib || typeof lib.hasDrawnCover !== "function"
+                || !lib.hasDrawnCover(work.cid))
+            return false
+        return !Catalog.cleanText(work.cover, 200)
+            || (typeof lib.isMine === "function" && lib.isMine(work))
+    }
+
     // Dest raster only when the dest file is already on disk. Parallel cards
     // without a dest fetch work.cover from Storage; inline coverPng is last.
     function requestCoverUrl(work, done) {
@@ -308,17 +352,12 @@ Item {
             }
             done("")
         }
-        if (isBook && library && typeof library.hasDrawnCover === "function"
-                && !Catalog.cleanText(work.cover, 200)
-
-                && library.hasDrawnCover(work.cid) && typeof app.requestDrawnCover === "function"
+        if (isBook && bay.drawnCoverFirst(work) && typeof app.requestDrawnCover === "function"
                 && !work._skipDrawn) {
             app.requestDrawnCover(work, function (res) {
                 var url = res && res.ok && res.source ? String(res.source) : ""
                 if (url) { done(url); return }
-                var again = {}
-                var k
-                for (k in work) again[k] = work[k]
+                var again = Object.assign({}, work)
                 again._skipDrawn = true
                 requestCoverUrl(again, done)
             })
@@ -588,6 +627,54 @@ Item {
         color: "#7a100806"
     }
 
+    Rectangle {
+        id: notePill
+        objectName: "shelfNote"
+        visible: bay.note.length > 0 && bay.works.length > 0 && bay.fadedCount > 0
+        anchors.bottom: foot.top
+        anchors.bottomMargin: 8
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: noteText.width + 24 + (noteSpin.active ? noteSpin.width + 8 : 0)
+        height: noteText.height + 14
+        radius: 8
+        color: "#ee071018"
+        border.width: 1
+        border.color: "#66f5fbff"
+        z: 7
+
+        Loader {
+            id: noteSpin
+            anchors.left: parent.left
+            anchors.leftMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            width: 14
+            height: 14
+            active: notePill.visible && (bay.syncing || !bay.canRetry)
+            sourceComponent: cardSpinner
+        }
+
+        Text {
+            id: noteText
+            objectName: "shelfNoteText"
+            anchors.right: parent.right
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(implicitWidth, bay.width - 2 * bay.post - 62)
+            wrapMode: Text.WordWrap
+            color: "#f5fbff"
+            font.pixelSize: 12
+            font.family: "Public Sans"
+            text: bay.note
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            enabled: bay.canRetry && !bay.retrying
+            cursorShape: Qt.PointingHandCursor
+            onClicked: bay.startRetry()
+        }
+    }
+
     Text {
         id: cap
         anchors.top: crown.bottom
@@ -595,7 +682,7 @@ Item {
         anchors.topMargin: 6
         color: "#f5fbff"
         font.pixelSize: 16
-        font.family: "Avenir Next"
+        font.family: "Georgia"
         font.letterSpacing: 1.4
         width: Math.min(implicitWidth, bay.width - 24)
         elide: Text.ElideRight
@@ -664,9 +751,11 @@ Item {
             interactive: true
             flickableDirection: Flickable.VerticalFlick
             boundsBehavior: Flickable.StopAtBounds
-            // Revealed cards scrolled out of view stay built so they never
-            // reload. Do not toggle this: assigning cacheBuffer rebuilds the pool.
-            cacheBuffer: 100000
+            // About 2-3 screens of cards above and below stay built; cards
+            // further away are recycled and look up their cover again (from
+            // the image cache) when they scroll back in. Do not toggle this:
+            // assigning cacheBuffer rebuilds the pool.
+            cacheBuffer: 2000
             highlight: Item {}
             highlightFollowsCurrentItem: false
 
@@ -701,9 +790,31 @@ Item {
                     })
                 }
                 onCoverShownChanged: if (card.built) card.fadeInLater()
+                property string registeredCid: ""
+                function register() {
+                    if (card.registeredCid === card.cardCid) return
+                    bay.unregisterCard(card.registeredCid, card)
+                    card.registeredCid = card.cardCid
+                    bay.registerCard(card.registeredCid, card)
+                }
+                onCardCidChanged: if (card.built) card.register()
+                // A cover for this book may be ready now (Main.paintCover).
+                function refreshCover() {
+                    if (bay.app && bay.app.benchStats) bay.app.benchStats.coverHandlerCalls++
+                    if (coverArt.coverDestroyed || !coverArt.useSandboxImages) return
+                    if (coverArt.holdReadyCover()) return
+                    if (!card.modelData) return
+                    coverArt.armCover()
+                }
                 Component.onCompleted: {
                     card.built = true
+                    card.register()
                     card.fadeInLater()
+                    if (bay.app && bay.app.benchStats) bay.app.benchStats.liveCards++
+                }
+                Component.onDestruction: {
+                    bay.unregisterCard(card.registeredCid, card)
+                    if (bay.app && bay.app.benchStats) bay.app.benchStats.liveCards--
                 }
                 // Do not stay at opacity 0 forever when no cover paints.
                 Timer {
@@ -714,7 +825,9 @@ Item {
                 Behavior on opacity {
                     NumberAnimation { duration: 600; easing.type: Easing.OutCubic }
                 }
+                onModelDataChanged: if (card.built && bay.app && bay.app.benchStats) bay.app.benchStats.cardDataChanges++
                 readonly property bool openReady: {
+                    if (bay.app && bay.app.benchStats) bay.app.benchStats.openReadyEvals++
                     if (!bay.library || !card.modelData)
                         return false
                     var _d = bay.library.downloadedRev
@@ -744,29 +857,13 @@ Item {
                         return true
                     return false
                 }
-                readonly property bool rasterPending: {
-                    var app = bay.app
-                    var cid = card.cardCid
-                    if (!app || !cid)
-                        return false
-                    var reading = app.reading
-                    if (!reading || String(reading.cid || "") !== cid)
-                        return false
-                    if (app.paintFailed || app.readingFailed)
-                        return false
-                    var panel = app.readerPanel
-                    if (!panel || !panel.visible)
-                        return false
-                    if (panel.fetching)
-                        return true
-                    if (panel.showingPdf && !panel.textMode && !panel.pdfReady)
-                        return true
-                    return false
-                }
                 readonly property bool cardLoading: card.fetchPending && !card.openReady
+                // Bumped by Bookcase when this book's progress changes, so
+                // a progress tick re-evaluates only this card's loadPct.
+                property int progressRev: 0
                 readonly property real loadPct: {
                     var lib = bay.library
-                    var _rev = lib ? lib.cidProgressRev : 0
+                    var _rev = card.progressRev
                     if (!lib || typeof lib.cidPct !== "function" || !card.fetchPending)
                         return 0
                     var book = lib.cidPct(card.cardCid)
@@ -806,45 +903,14 @@ Item {
                     anchors.bottomMargin: hover.containsMouse ? 38 : 32
 
                     Rectangle {
-                        z: -1
-                        anchors.right: parent.right
-                        anchors.rightMargin: -6
-                        width: 7
-                        height: parent.height
-                        color: "#120c08"
-                    }
-
-                    Rectangle {
                         id: spine
                         width: 14
                         height: parent.height
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: Qt.darker(spine.cloth, 1.7) }
-                            GradientStop { position: 0.4; color: spine.cloth }
-                            GradientStop { position: 0.85; color: Qt.lighter(spine.cloth, 1.08) }
-                            GradientStop { position: 1.0; color: Qt.darker(spine.cloth, 1.35) }
-                        }
+                        color: spine.cloth
                         property color cloth: {
                             var list = bay.pal && bay.pal.cloth
                             if (!list || !list.length || !(card.index >= 0)) return "#6b4f3a"
                             return list[card.index % list.length]
-                        }
-
-                        Rectangle {
-                            y: 16
-                            width: parent.width
-                            height: 4
-                            color: "#c9a227"
-                            opacity: 0.9
-                        }
-
-                        Rectangle {
-                            y: parent.height - 24
-                            width: parent.width
-                            height: 4
-                            color: "#c9a227"
-                            opacity: 0.75
                         }
                     }
 
@@ -1071,13 +1137,12 @@ Item {
                                     // Last resort only: reading it back is many core calls.
                                     // EPUBs use it first: the saved picture is small, parsing
                                     // the EPUB in core is not.
-                                    // A saved cover comes first unless the book has its own
-                                    // published cover picture: reading a small file beats a
-                                    // page render or EPUB parse in core.
-                                    if (!catalogCover
+                                    // A saved cover comes first (bay.drawnCoverFirst):
+                                    // reading a small file beats a page render or EPUB
+                                    // parse in core.
+                                    if (bay.drawnCoverFirst(card.modelData)
                                             && bay.app && typeof bay.app.requestDrawnCover === "function"
-                                            && library && typeof library.hasDrawnCover === "function"
-                                            && library.hasDrawnCover(scid) && coverArt.triedDrawnCid !== scid) {
+                                            && coverArt.triedDrawnCid !== scid) {
                                         coverWait = true
                                         bay.app.requestDrawnCover(card.modelData, function (res) {
                                             coverArt.triedDrawnCid = scid
@@ -1179,17 +1244,6 @@ Item {
                             }
                         }
 
-                        Connections {
-                            target: bay.app
-                            ignoreUnknownSignals: true
-                            function onCoverRefreshRequested(cid) {
-                                if (coverArt.coverDestroyed || !coverArt.useSandboxImages) return
-                                if (coverArt.holdReadyCover()) return
-                                if (!card.modelData || String(card.modelData.cid) !== String(cid)) return
-                                coverArt.armCover()
-                            }
-                        }
-
                         // Look again later for a cover that is not here yet:
                         // 20 s, then twice as long each time, at most 5 min.
                         Timer {
@@ -1272,7 +1326,7 @@ Item {
                                 textFormat: Text.PlainText
                                 color: "#e0e8ee"
                                 font.pixelSize: 11
-                                font.family: "Avenir Next"
+                                font.family: "Public Sans"
                                 text: card.modelData ? (card.modelData.author || "") : ""
                             }
 
@@ -1284,55 +1338,25 @@ Item {
                                 visible: !!(card.modelData && card.modelData.kind === "audiobook")
                                 color: "#ffe7b3"
                                 font.pixelSize: 10
-                                font.family: "Avenir Next"
+                                font.family: "Public Sans"
                                 text: "Audio playback is not available in this Basecamp. Open it and use Download."
                             }
                         }
                     }
 
-                    Rectangle {
-                        anchors.fill: cover
+                    // Over the cover picture (its shading), under the marks.
+                    Image {
+                        objectName: "cardStatic"
+                        x: 0
+                        y: 0
                         z: 1
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: "#44000000" }
-                            GradientStop { position: 0.18; color: "#00000000" }
-                            GradientStop { position: 0.72; color: "#00000000" }
-                            GradientStop { position: 1.0; color: "#33000000" }
-                        }
-                    }
-
-                    Rectangle {
-                        id: pages
-                        anchors.left: cover.right
-                        width: 10
-                        height: parent.height
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: "#e8dcc0" }
-                            GradientStop { position: 0.35; color: "#f6eedc" }
-                            GradientStop { position: 1.0; color: "#cbb992" }
-                        }
-
-                        Repeater {
-                            model: 11
-                            Rectangle {
-                                x: 1
-                                y: 4 + index * ((pages.height - 8) / 11)
-                                width: pages.width - 2
-                                height: 1
-                                color: "#bba67a"
-                                opacity: 0.7
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: pages.right
-                        anchors.bottom: parent.bottom
-                        height: 5
-                        color: "#1a1008"
+                        width: 170
+                        height: 196
+                        source: "card-static.png"
+                        sourceSize: Qt.size(340, 392)
+                        asynchronous: false
+                        cache: true
+                        smooth: true
                     }
 
                     Rectangle {
@@ -1360,7 +1384,7 @@ Item {
                             textFormat: Text.PlainText
                             color: "#f5fbff"
                             font.pixelSize: 9
-                            font.family: "Avenir Next"
+                            font.family: "Public Sans"
                         }
                     }
 
@@ -1385,7 +1409,7 @@ Item {
                             textFormat: Text.PlainText
                             color: "#f5fbff"
                             font.pixelSize: 9
-                            font.family: "Avenir Next"
+                            font.family: "Public Sans"
                         }
                     }
 
@@ -1413,11 +1437,11 @@ Item {
                             textFormat: Text.PlainText
                             color: "#f5fbff"
                             font.pixelSize: 9
-                            font.family: "Avenir Next"
+                            font.family: "Public Sans"
                         }
                     }
 
-                    Item {
+                    Loader {
                         id: cardLoad
                         objectName: "cardLoadCircle"
                         width: 28
@@ -1425,40 +1449,9 @@ Item {
                         anchors.horizontalCenter: cover.horizontalCenter
                         anchors.verticalCenter: cover.verticalCenter
                         z: 5
-                        visible: card.cardLoading && card.loadPct < 0.04
-                        rotation: 0
-
-                        NumberAnimation on rotation {
-                            running: cardLoad.visible
-                            from: 0
-                            to: 360
-                            duration: 900
-                            loops: Animation.Infinite
-                        }
-
-                        Canvas {
-                            anchors.fill: parent
-                            onPaint: {
-                                var ctx = getContext("2d")
-                                var w = width
-                                var h = height
-                                if (!ctx || w < 4 || h < 4)
-                                    return
-                                ctx.reset()
-                                var cx = w / 2
-                                var cy = h / 2
-                                var r = Math.min(w, h) / 2 - 2
-                                ctx.lineWidth = 2.5
-                                ctx.strokeStyle = "#f5fbff"
-                                ctx.lineCap = "round"
-                                ctx.beginPath()
-                                ctx.arc(cx, cy, r, -Math.PI / 2, Math.PI)
-                                ctx.stroke()
-                            }
-                            Component.onCompleted: requestPaint()
-                            onWidthChanged: requestPaint()
-                            onHeightChanged: requestPaint()
-                        }
+                        active: card.cardLoading && card.loadPct < 0.04
+                        visible: active
+                        sourceComponent: cardSpinner
                     }
 
                     Rectangle {
@@ -1499,7 +1492,7 @@ Item {
                             style: Text.Outline
                             styleColor: "#000000"
                             font.pixelSize: 11
-                            font.family: "Avenir Next"
+                            font.family: "Public Sans"
                             font.weight: Font.DemiBold
                         }
                     }
@@ -1568,7 +1561,7 @@ Item {
                             style: Text.Outline
                             styleColor: "#000000"
                             font.pixelSize: 14
-                            font.family: "Avenir Next"
+                            font.family: "Public Sans"
                             font.weight: Font.DemiBold
                             text: card.modelData ? (card.modelData.title || "") : ""
                         }
@@ -1585,7 +1578,7 @@ Item {
                             style: Text.Outline
                             styleColor: "#000000"
                             font.pixelSize: 14
-                            font.family: "Avenir Next"
+                            font.family: "Public Sans"
                             text: card.modelData ? (card.modelData.author || "") : ""
                         }
                     }
@@ -1603,7 +1596,7 @@ Item {
                     }
                 }
 
-                Text {
+                ShelfText {
                     objectName: "cardSize"
                     visible: false
                     text: card.modelData ? Catalog.sizeLabel(card.modelData.size) : ""
@@ -1623,45 +1616,10 @@ Item {
                                                     || bay.actionText.length > 0))
             z: 2
 
-            Item {
+            Spinner {
                 objectName: "shelfLoadCircle"
-                width: 32
-                height: 32
                 anchors.horizontalCenter: parent.horizontalCenter
                 visible: bay.syncing || parent.holding
-                rotation: 0
-
-                NumberAnimation on rotation {
-                    running: visible
-                    from: 0
-                    to: 360
-                    duration: 900
-                    loops: Animation.Infinite
-                }
-
-                Canvas {
-                    anchors.fill: parent
-                    onPaint: {
-                        var ctx = getContext("2d")
-                        var w = width
-                        var h = height
-                        if (!ctx || w < 4 || h < 4)
-                            return
-                        ctx.reset()
-                        var cx = w / 2
-                        var cy = h / 2
-                        var r = Math.min(w, h) / 2 - 2
-                        ctx.lineWidth = 2.5
-                        ctx.strokeStyle = "#f5fbff"
-                        ctx.lineCap = "round"
-                        ctx.beginPath()
-                        ctx.arc(cx, cy, r, -Math.PI / 2, Math.PI)
-                        ctx.stroke()
-                    }
-                    Component.onCompleted: requestPaint()
-                    onWidthChanged: requestPaint()
-                    onHeightChanged: requestPaint()
-                }
             }
 
             Text {
@@ -1674,7 +1632,7 @@ Item {
                 style: Text.Outline
                 styleColor: "#071018"
                 font.pixelSize: 14
-                font.family: "Avenir Next"
+                font.family: "Public Sans"
                 text: parent.holding ? bay.loadingLine : bay.emptyLine
             }
 
@@ -1704,7 +1662,7 @@ Item {
                     text: bay.retrying ? "Retrying…" : "Retry"
                     color: "#1c120c"
                     font.pixelSize: 13
-                    font.family: "Avenir Next"
+                    font.family: "Public Sans"
                 }
 
                 MouseArea {
@@ -1724,7 +1682,7 @@ Item {
                 wrapMode: Text.WordWrap
                 color: "#f5fbff"
                 font.pixelSize: 12
-                font.family: "Avenir Next"
+                font.family: "Public Sans"
             }
         }
     }

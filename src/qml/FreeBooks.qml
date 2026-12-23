@@ -31,12 +31,10 @@ Item {
     readonly property bool busy: updatingCatalog || searchingBooks || findingDoi
                                  || downloading || !!(library && library.fetchingChain)
 
-    property alias booksTabButton: booksTabBtn
     property alias doiTabButton: doiTabBtn
     property alias bookSearchInput: bookSearchField
     property alias bookSearchButton: bookSearchBtn
     property alias bookStatusLabel: bookStatusText
-    property alias bookListView: bookList
     property alias doiInput: doiField
     property alias doiFindButton: doiFindBtn
     property alias doiStatusLabel: doiStatusText
@@ -372,7 +370,7 @@ Item {
                 anchors.right: parent.right
                 height: box.bookStatus.length > 0 ? bookStatusText.implicitHeight : 0
 
-                Text {
+                ShelfText {
                     id: bookStatusText
                     objectName: "shelf.free.bookStatus"
                     anchors.left: parent.left
@@ -423,7 +421,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 2
 
-                        Text {
+                        ShelfText {
                             width: parent.width
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
@@ -447,7 +445,7 @@ Item {
                                 border.width: 1
                                 border.color: box.pal ? box.pal.line : "#d5cec0"
 
-                                Text {
+                                ShelfText {
                                     id: langBadgeText
                                     anchors.centerIn: parent
                                     textFormat: Text.PlainText
@@ -457,7 +455,7 @@ Item {
                                 }
                             }
 
-                            Text {
+                            ShelfText {
                                 width: Math.max(0, parent.width - (bookRowItem.langTag.length > 0 ? (langBadgeText.implicitWidth + 14) : 0))
                                 anchors.verticalCenter: parent.verticalCenter
                                 elide: Text.ElideRight
@@ -484,7 +482,7 @@ Item {
                 }
             }
 
-            Text {
+            ShelfText {
                 id: bookCreditText
                 objectName: "shelf.free.bookCredit"
                 anchors.bottom: parent.bottom
@@ -547,7 +545,7 @@ Item {
                 anchors.right: parent.right
                 height: box.doiStatus.length > 0 ? doiStatusText.implicitHeight : 0
 
-                Text {
+                ShelfText {
                     id: doiStatusText
                     objectName: "shelf.free.doiStatus"
                     anchors.left: parent.left
@@ -595,7 +593,7 @@ Item {
                             width: parent.width - 24
                             spacing: 6
 
-                            Text {
+                            ShelfText {
                                 objectName: "shelf.free.doiTitle"
                                 width: parent.width
                                 wrapMode: Text.WordWrap
@@ -606,7 +604,7 @@ Item {
                                 text: box.doiPaper ? (box.doiPaper.title || "Untitled paper") : ""
                             }
 
-                            Text {
+                            ShelfText {
                                 objectName: "shelf.free.doiAuthors"
                                 visible: text.length > 0
                                 width: parent.width
@@ -617,7 +615,7 @@ Item {
                                 text: box.doiPaper ? (box.doiPaper.authors || "") : ""
                             }
 
-                            Text {
+                            ShelfText {
                                 objectName: "shelf.free.doiYear"
                                 visible: !!(box.doiPaper && box.doiPaper.year > 0)
                                 width: parent.width
@@ -638,7 +636,7 @@ Item {
                                 onClicked: box.getDoiPdf()
                             }
 
-                            Text {
+                            ShelfText {
                                 objectName: "shelf.free.noFreeCopy"
                                 visible: !!(box.doiPaper && (!box.doiPaper.pdfUrls || box.doiPaper.pdfUrls.length === 0))
                                 width: parent.width
@@ -656,7 +654,7 @@ Item {
                         width: parent.width
                         spacing: 4
 
-                        Text {
+                        ShelfText {
                             width: parent.width
                             wrapMode: Text.WordWrap
                             textFormat: Text.PlainText
@@ -686,6 +684,7 @@ Item {
                                 color: box.pal ? box.pal.ink : "#1c2321"
                                 selectionColor: box.pal ? box.pal.teal : "#6a838b"
                                 font.pixelSize: 12
+                                font.family: "Public Sans"
                                 text: box.failedLandingUrl
                             }
                         }
@@ -693,7 +692,7 @@ Item {
                 }
             }
 
-            Text {
+            ShelfText {
                 id: doiCreditText
                 objectName: "shelf.free.doiCredit"
                 anchors.bottom: parent.bottom

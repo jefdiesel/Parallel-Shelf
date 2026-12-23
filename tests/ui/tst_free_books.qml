@@ -175,6 +175,14 @@ Item {
                       "empty search shows plain message")
         }
 
+        // The panel re-lays out when a paper loads (its status line
+        // changes); a click sent before that lands where the button was.
+        function clickWhenDrawn(item) {
+            waitForItemPolished(item)
+            waitForRendering(item)
+            mouseClick(item)
+        }
+
         function test_doi_no_free_copy_and_fallback_pdf_and_all_fail() {
             var dois = {}
             dois["10.1038/closed123"] = {
@@ -252,7 +260,7 @@ Item {
                 return !fb.busy && fb.doiPaper !== null && fb.doiPaper.doi === "10.1038/allfail789"
             }, 3000, "allfail paper loaded")
             verify(fb.getPdfButton.visible, "Get PDF shown when pdfUrls non-empty")
-            mouseClick(fb.getPdfButton)
+            clickWhenDrawn(fb.getPdfButton)
             tryVerify(function () {
                 return !fb.busy && fb.failedLandingUrl.length > 0
             }, 5000, "failed PDF download shows landing URL")
@@ -271,7 +279,7 @@ Item {
             tryVerify(function () {
                 return !fb.busy && fb.doiPaper !== null && fb.doiPaper.doi === "10.1038/open456"
             }, 3000, "open456 paper loaded")
-            mouseClick(fb.getPdfButton)
+            clickWhenDrawn(fb.getPdfButton)
             tryVerify(function () {
                 return !up.picking && !up.fetchingChain && up.pathInput.text.length > 0
             }, 10000, "second PDF URL succeeds and fills Add form")

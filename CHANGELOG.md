@@ -2,6 +2,27 @@
 
 What changed in each version of Parallel Shelf, newest first.
 
+## 0.3.16
+
+- **Both shelves show right away at start.** Parallel Shelf used to stay empty until Delivery had connected and the Store had answered. The books you heard from others are now saved, and the next start shows them at once; new ones are added when the Store answers. Books that were taken back or hidden in the meantime do not show. Until the new list arrives, a note at the foot of Parallel Shelf says it is showing last time's books and waiting for Delivery; if Delivery is not running, tap the note to try again.
+- **A book you ask for too early says so.** Opening or downloading a book before Logos Storage is up says it is being fetched, and it goes ahead by itself once Storage is ready. Before, opening waited without a word and a download failed.
+- **Covers are quicker and smaller.** The core draws a cover at the size a card shows it, not as a full page, and saves it itself. Saved covers are read in one go, and your own books use the cover saved here instead of being drawn again at every start.
+- **PDF pages and covers are drawn much faster.** Most of the time went into packing the finished picture as tightly as possible: up to 5 seconds for a page that is drawn in a tenth of a second. It is packed lightly now, so a page takes about 0.1 to 0.2 seconds.
+- **The next PDF page is ready before you turn to it.** It is drawn while you read the one before.
+- **The first page after an install no longer waits so long.** macOS checks a new program the first time it runs, about 10 seconds for the one that draws pages. That now starts when the app opens, not when you open a book.
+- **Turning many PDF pages quickly no longer gets stuck.** Every page you passed was drawn before the one you stopped on. Now they are skipped.
+- **Room for many more books.** A shelf holds up to 20,000 books instead of 2,000. Cards far off screen are let go and come back when you scroll to them, a list that brings nothing new is skipped at once, and only what changed is updated.
+- **No more freezes from signature checks.** Every signed book in every announcement used to be checked, about a quarter of a second each. A signature is now checked only when someone takes a book back, which is the only time it matters.
+- **Covers that arrive late reach the right book.** When several covers came in on a second try, only the last one was announced, so the other cards kept waiting.
+- **No more half or scrambled covers and books.** Logos Storage can hand over a file with pieces missing, and the app took it as it was. Now the size has to match what Storage says; a damaged cover is fetched again by itself, also one that is already on your disk, and a damaged book says so instead of being reported as saved.
+- **A rare crash is gone.** In Basecamp, the app could crash, or a cover or page could never arrive, when nine or more of them were being drawn at the same time. The cause is a fault in the version of Qt that Basecamp comes with; Parallel Shelf no longer does what sets it off.
+- **No more near-empty pages in EPUB books.** A long paragraph that did not fit under a chapter title moved to the next page as a whole and left the title alone. Now it starts on the same page and goes on on the next one, and a heading always stays with its text. Books have fewer pages.
+- **Text size in TXT and MD books.** **A−** and **A+** change it, as in an EPUB. The zoom buttons that were there did nothing.
+- **Logos fonts and buttons.** Text is in Public Sans and the logs in Fira Code, the fonts Logos uses; both come with the app. Headings stay in Georgia. Buttons have the shape and orange of the Logos design system.
+- Less work on disk: files that did not change are not written again.
+- The file that remembers where downloaded books are is read back at start. It never was, so it could not help when settings were lost, and it was written again at every start.
+- Unused code was removed.
+
 ## 0.3.15
 
 - **Every opened book can stay in memory.** 0.3.14 held at most 8 books in memory and quietly refused the 9th and every one after it. Now books opened here are always kept, up to 600 MB in all; when that fills up, the book you used longest ago is let go first (it is still on disk). A book whose file has gone opens from its memory copy instead of downloading it again. Downloads still in progress have their own small limit. The Dashboard log says when a copy is let go or refused.

@@ -1201,16 +1201,6 @@ function textToU8(text) {
     return u
 }
 
-function hexToU8(hex) {
-    var h = String(hex || "").replace(/[^0-9a-fA-F]/g, "")
-    if (h.length % 2) return new Uint8Array(0)
-    var u = new Uint8Array(h.length / 2)
-    var i
-    for (i = 0; i < u.length; i++)
-        u[i] = parseInt(h.substring(i * 2, i * 2 + 2), 16)
-    return u
-}
-
 // This runs on the GUI thread. In Qt's V4 a key derivation costs ~130 ms and a
 // sign or verify ~270 ms, so a few dozen in a row freeze the app. All three
 // are deterministic: compute each once and remember it.
@@ -1338,11 +1328,5 @@ function takeSignedDirty() {
     var was = _signedDirty
     _signedDirty = false
     return was
-}
-
-function seedFromHex(hex) {
-    var u = hexToU8(hex)
-    if (u.length !== 32) return ""
-    return u8ToB64(u)
 }
 

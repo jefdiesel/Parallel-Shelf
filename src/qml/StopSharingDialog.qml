@@ -15,7 +15,6 @@ Rectangle {
     property alias confirmButton: confirmBtn
     property alias cancelButton: cancelBtn
     property alias closeButton: closeBtn
-    property alias resultLabel: resultMsg
 
     signal confirmRequested(var work)
     signal cancelRequested()
@@ -46,7 +45,7 @@ Rectangle {
             font.family: "Georgia"
         }
 
-        Text {
+        ShelfText {
             objectName: "shelf.stop.body"
             width: parent.width
             wrapMode: Text.WordWrap
@@ -60,7 +59,7 @@ Rectangle {
                      : "")
         }
 
-        Text {
+        ShelfText {
             id: resultMsg
             objectName: "shelf.stop.result"
             width: parent.width

@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import "catalog.js" as Catalog
 
 // Core already rasterized the page. This is only Image of page-<cid>-N.png
 // in this QML document's dir (relative filename, never file://, never data:).
@@ -14,7 +15,6 @@ Item {
     property string failText: ""
     property int page: 0
     property int pageCount: 0
-    property string pngUrl: source
     property alias status: pageImage.status
     property int documentStatus: pageImage.status === Image.Ready ? 2
                                  : (pageImage.status === Image.Error ? 4 : 1)
@@ -31,28 +31,14 @@ Item {
     signal pageReady()
 
     function pathFor(name) {
-        name = String(name || "")
-        if (!name || name.indexOf("/") >= 0 || name.indexOf(":") >= 0
-                || name.indexOf("..") >= 0 || name.indexOf("file") === 0
-                || name.indexOf("data") === 0)
-            return ""
-        var u = String(Qt.resolvedUrl(name) || "")
-        if (u.indexOf("file:") === 0) {
-            u = u.replace(/^file:\/\//i, "")
-            if (u.indexOf("localhost/") === 0)
-                u = u.substring("localhost".length)
-            try { u = decodeURIComponent(u) } catch (e) {}
-        }
-        if (u.charAt(0) === "/" && u.indexOf(".png") > 0 && u.indexOf(":") < 0)
-            return u
-        return ""
+        return Catalog.viewPngPath(name, Qt.resolvedUrl(String(name || "")))
     }
 
     Rectangle {
         anchors.fill: parent
         color: "#f4f1ea"
         visible: pageCount > 0 && pageImage.status !== Image.Ready
-        Text {
+        ShelfText {
             objectName: "pdfFallbackText"
             anchors.centerIn: parent
             anchors.verticalCenterOffset: view.pageRastering ? 28 : 0
@@ -65,48 +51,12 @@ Item {
                      : ("Rendering page " + (view.page + 1) + "…"))
         }
 
-        Item {
-            id: pageLoad
+        Spinner {
             objectName: "pageLoadCircle"
-            width: 32
-            height: 32
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.verticalCenter: parent.verticalCenter
+            anchors.centerIn: parent
             anchors.verticalCenterOffset: -18
             visible: view.pageRastering
-            rotation: 0
-
-            NumberAnimation on rotation {
-                running: pageLoad.visible
-                from: 0
-                to: 360
-                duration: 900
-                loops: Animation.Infinite
-            }
-
-            Canvas {
-                anchors.fill: parent
-                onPaint: {
-                    var ctx = getContext("2d")
-                    var w = width
-                    var h = height
-                    if (!ctx || w < 4 || h < 4)
-                        return
-                    ctx.reset()
-                    var cx = w / 2
-                    var cy = h / 2
-                    var r = Math.min(w, h) / 2 - 2
-                    ctx.lineWidth = 2.5
-                    ctx.strokeStyle = "#5c5346"
-                    ctx.lineCap = "round"
-                    ctx.beginPath()
-                    ctx.arc(cx, cy, r, -Math.PI / 2, Math.PI)
-                    ctx.stroke()
-                }
-                Component.onCompleted: requestPaint()
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
-            }
+            ink: "#5c5346"
         }
     }
 

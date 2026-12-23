@@ -2,8 +2,6 @@
 // Plain QML JS (no ESM export, no .pragma library) so both QML and Node vm tests load it.
 
 var SANDBOX_IMAGE_MAX_BYTES = 6 * 1024 * 1024
-var SANDBOX_IMAGE_MAX_DIM = 4096
-var SANDBOX_IMAGE_MAX_PIXELS = 16 * 1024 * 1024
 
 // Lookup tables are Maps, not plain objects. Basecamp 0.4.2 ships Qt 6.9.2, whose QML
 // engine crashed (EXC_BAD_ACCESS in QV4::Object::insertMember) after many `delete obj[key]`
@@ -75,19 +73,19 @@ function estimateDataUrlBytes(dataUrl) {
     return n > 0 ? n : 0
 }
 
-function isPngDataUrl(dataUrl) {
-    var s = String(dataUrl || "")
-    if (s.indexOf("data:image/png;base64,") !== 0) return false
-    var bytes = estimateDataUrlBytes(s)
-    return bytes > 0 && bytes <= SANDBOX_IMAGE_MAX_BYTES
-}
-
 function pageCacheKey(cid, page, width) {
     var cleanCid = String(cid || "").replace(/^\s+|\s+$/g, "")
     if (!cleanCid) return ""
     var n = Math.max(0, Math.floor(Number(page) || 0))
     var w = Math.max(400, Math.min(2400, Math.floor(Number(width) || 640)))
     return cleanCid + ":" + n + ":" + w
+}
+
+// A PDF's cover drawn at card size (not a reader page: those use pageCacheKey).
+function pdfCoverCacheKey(cid) {
+    var cleanCid = String(cid || "").replace(/^\s+|\s+$/g, "")
+    if (!cleanCid) return ""
+    return "pdf-cover:" + cleanCid
 }
 
 function epubCoverCacheKey(cid) {
@@ -122,49 +120,6 @@ function resolveSandboxDataUrl(dataUrl, sourceForFn) {
         return { ok: false, source: "", code: "limit_or_budget", reason: "image exceeds display limit" }
     }
     return { ok: true, source: sandboxUrl, code: "ok", reason: "" }
-}
-
-function resolveSandboxImageReply(moduleReply, sourceForFn) {
-    if (!moduleReply || typeof moduleReply !== "object") {
-        return { ok: false, source: "", code: "error", reason: "image unavailable" }
-    }
-    if (typeof moduleReply.ok === "boolean" && typeof moduleReply.value === "string") {
-        if (!moduleReply.ok) {
-            var err = String(moduleReply.error || "")
-            if (err.toLowerCase().indexOf("6 mb") >= 0 || err.toLowerCase().indexOf("too large") >= 0) {
-                return { ok: false, source: "", code: "too_large", reason: "image too large" }
-            }
-            return { ok: false, source: "", code: "error", reason: err || "image unavailable" }
-        }
-        return resolveSandboxDataUrl(moduleReply.value, sourceForFn)
-    }
-    var status = String(moduleReply.status || "").replace(/^\s+|\s+$/g, "").toLowerCase()
-    if (status === "unsupported") {
-        return { ok: false, source: "", code: "unsupported", reason: "unsupported format" }
-    }
-    if (status === "too_large" || status === "too large") {
-        return { ok: false, source: "", code: "too_large", reason: "image too large" }
-    }
-    if (status === "corrupt") {
-        return { ok: false, source: "", code: "corrupt", reason: "image failed verification" }
-    }
-    if (status === "not_found") {
-        return { ok: false, source: "", code: "not_found", reason: "image not in cache" }
-    }
-    if (status !== "ok") {
-        return { ok: false, source: "", code: "error", reason: "image unavailable" }
-    }
-    var byteLen = Number(moduleReply.bytes || 0)
-    if (byteLen > SANDBOX_IMAGE_MAX_BYTES) {
-        return { ok: false, source: "", code: "too_large", reason: "image too large" }
-    }
-    var w = Number(moduleReply.width || 0)
-    var h = Number(moduleReply.height || 0)
-    if (w > SANDBOX_IMAGE_MAX_DIM || h > SANDBOX_IMAGE_MAX_DIM
-            || (w > 0 && h > 0 && w * h > SANDBOX_IMAGE_MAX_PIXELS)) {
-        return { ok: false, source: "", code: "too_large", reason: "image too large" }
-    }
-    return resolveSandboxDataUrl(moduleReply.data_url, sourceForFn)
 }
 
 // Refcounted tracker + active (cid,page,width) cache for image://sandbox-media/... URLs.

@@ -12,6 +12,13 @@ Item {
     clip: true
     focus: true
 
+    // The Logos fonts, for every text in the app. Headings use Georgia: the
+    // Logos heading font (Rhymes) needs a paid license to ship.
+    FontLoader { source: "fonts/PublicSans-Regular.ttf" }
+    FontLoader { source: "fonts/PublicSans-Medium.ttf" }
+    FontLoader { source: "fonts/PublicSans-Bold.ttf" }
+    FontLoader { source: "fonts/FiraCode.ttf" }
+
     property var pal: Palette.tokens()
     readonly property var roomPal: ({
         paper: "#2a1c14",
@@ -97,7 +104,6 @@ Item {
     property alias addButton: add
     property alias gutenbergButton: gutenberg
     property alias uploadPanel: upload
-    property alias savePicker: saveBrowse
     property alias readerPanel: reader
     property alias fetchBar: reader.fetchBar
     property alias editDialog: editDialog
@@ -116,10 +122,6 @@ Item {
                 return hit
         }
         return null
-    }
-
-    function cardBar() {
-        return findNamed(room, "cardSaveBar")
     }
 
     function downloadButton() {
@@ -162,7 +164,19 @@ Item {
         onTriggered: root.releaseRefreshPins()
     }
 
-    signal coverRefreshRequested(string cid)
+    // A cover for `cid` may be ready: only that book's card looks again.
+    function refreshCardCover(cid) {
+        root.benchStats.coverEmits++
+        leftCase.refreshCover(cid)
+        rightCase.refreshCover(cid)
+    }
+
+    // Counters for the scale bench (tests/bench). Plain fields on one object:
+    // bumping them notifies nothing, so they cost nothing to keep.
+    property var benchStats: ({ refreshes: 0, lastRefreshMs: 0, maxRefreshMs: 0,
+                                coverEmits: 0, coverHandlerCalls: 0, liveCards: 0,
+                                cardDataChanges: 0, openReadyEvals: 0, destSets: 0,
+                                coverDataUrlBytes: 0 })
 
     function sandboxImagesApi() {
         var api = root.sandboxImagesHost
@@ -219,6 +233,7 @@ Item {
         refreshPinRelease.stop()
         root._refreshPinnedCovers = []
         root.activeReaderSandboxUrl = ""
+        root.pageAheadUrl = ""
         root.sandboxImageInFlight = SandboxImg.createSafeMap()
         if (!root.sandboxImageRegistry) return 0
         return SandboxImg.releaseAllSandboxImages(root.sandboxImageRegistry, function (urlToFree) {
@@ -237,176 +252,127 @@ Item {
             root.releaseSandboxImageUrl(prev)
     }
 
+    function noImage(reason) {
+        return { ok: false, source: "", code: "error", reason: reason }
+    }
+
+    // One request for the picture `key`, shared by everyone who asks while it
+    // runs. Null when there is nothing to do: the picture is here already
+    // (onDone has it), or a request is on its way. Every onDone that gets a
+    // picture holds one use of it. The caller must end the request with
+    // deliver(), or with take(), which hands back who asked.
+    function imageRequest(key, onDone) {
+        var reg = root.ensureSandboxRegistry()
+        var asked = typeof onDone === "function" ? [onDone] : []
+        function cached() {
+            var url = SandboxImg.lookupCachedSandboxImage(reg, key)
+            return url ? { ok: true, source: url, code: "ok", reason: "" } : null
+        }
+        function waiting() {
+            return SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || asked
+        }
+        function take() {
+            var list = waiting()
+            SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
+            return list
+        }
+        function deliver(result) {
+            var list = take()
+            var url = result && result.ok ? result.source : ""
+            var i
+            for (i = 0; url && i < list.length; i++)
+                root.retainSandboxImageUrl(url)
+            for (i = 0; i < list.length; i++) {
+                try {
+                    list[i](result)
+                } catch (e) {
+                    if (url) root.releaseSandboxImageUrl(url)
+                }
+            }
+        }
+        // The result for these picture bytes; `why` is the reason without them.
+        function resolve(dataUrl, why) {
+            var api = root.sandboxImagesApi()
+            var hit = api ? cached() : null
+            if (hit) return hit
+            if (!api || !dataUrl || !waiting().length)
+                return root.noImage(String(why || "cover unavailable"))
+            var result = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) { return api.sourceFor(u) })
+            if (result.ok && result.source)
+                SandboxImg.registerSandboxImage(reg, key, result.source)
+            return result
+        }
+        var here = cached()
+        if (here) {
+            if (asked.length) {
+                root.retainSandboxImageUrl(here.source)
+                onDone(here)
+            }
+            return null
+        }
+        var flight = SandboxImg.safeMapGet(root.sandboxImageInFlight, key)
+        if (flight) {
+            if (asked.length) flight.push(onDone)
+            return null
+        }
+        SandboxImg.safeMapSet(root.sandboxImageInFlight, key, asked)
+        return { take: take, deliver: deliver, resolve: resolve }
+    }
+
+    // A cover core drew is kept on disk, so its card still has it once the
+    // book leaves Your Shelf. Core may have saved it already.
+    function keepDrawnCover(cid, dataUrl, saved) {
+        if (!library) return
+        if (saved && typeof library.noteDrawnCoverSaved === "function")
+            library.noteDrawnCoverSaved(cid)
+        else if (typeof library.rememberDrawnCover === "function")
+            library.rememberDrawnCover(cid, dataUrl)
+    }
+
     function requestSandboxPage(cid, page, width, onDone) {
         cid = Catalog.cleanText(cid, 200)
         var n = Math.max(0, Math.floor(Number(page) || 0))
         var w = Math.max(400, Math.min(2400, Math.floor(Number(width) || 640)))
-        var api = root.sandboxImagesApi()
-        if (!cid || !api) {
-            if (typeof onDone === "function")
-                onDone({ ok: false, source: "", code: "error", reason: "Could not draw this page." })
+        if (!cid || !root.sandboxImagesApi()) {
+            if (typeof onDone === "function") onDone(root.noImage("Could not draw this page."))
             return
         }
-        var reg = root.ensureSandboxRegistry()
-        var key = SandboxImg.pageCacheKey(cid, n, w)
-        var cached = SandboxImg.lookupCachedSandboxImage(reg, key)
-        if (cached) {
-            root.retainSandboxImageUrl(cached)
-            if (typeof onDone === "function")
-                onDone({ ok: true, source: cached, code: "ok", reason: "" })
-            return
-        }
-        var existing = SandboxImg.safeMapGet(root.sandboxImageInFlight, key)
-        if (existing) {
-            if (typeof onDone === "function")
-                existing.push(onDone)
-            return
-        }
-        var waiters = typeof onDone === "function" ? [onDone] : []
-        SandboxImg.safeMapSet(root.sandboxImageInFlight, key, waiters)
-
-        function deliver(resolved) {
-            var list = SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || waiters
-            SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
-            if (!list.length) return
-            if (resolved && resolved.ok && resolved.source) {
-                var r
-                for (r = 0; r < list.length; r++)
-                    root.retainSandboxImageUrl(resolved.source)
-            }
-            var i
-            for (i = 0; i < list.length; i++) {
-                try {
-                    list[i](resolved)
-                } catch (e) {
-                    if (resolved && resolved.ok && resolved.source)
-                        root.releaseSandboxImageUrl(resolved.source)
-                }
-            }
-        }
-
+        var request = root.imageRequest(SandboxImg.pageCacheKey(cid, n, w), onDone)
+        if (!request) return
         disk.renderPageDataUrl(cid, n, w, function (dataUrl, err) {
+            if (dataUrl) root.benchStats.coverDataUrlBytes += dataUrl.length
             // Page 1 at card size is this book's cover: keep it on disk so the
             // card never needs this render again (restart, Remove, no Storage).
-            if (dataUrl && n === 0 && w <= 800 && dataUrl.length <= 2000000 && library
-                    && typeof library.rememberDrawnCover === "function")
-                library.rememberDrawnCover(cid, dataUrl)
-            var liveApi = root.sandboxImagesApi()
-            if (!liveApi) {
-                deliver({ ok: false, source: "", code: "error", reason: "Could not draw this page." })
-                return
-            }
-            var hit = SandboxImg.lookupCachedSandboxImage(reg, key)
-            if (hit) {
-                deliver({ ok: true, source: hit, code: "ok", reason: "" })
-                return
-            }
-            if (!dataUrl) {
-                deliver({ ok: false, source: "", code: "error", reason: String(err || "") })
-                return
-            }
-            var curList = SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || waiters
-            if (!curList.length) {
-                SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
-                return
-            }
-            var res = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) {
-                return liveApi.sourceFor(u)
-            })
-            if (res.ok && res.source)
-                SandboxImg.registerSandboxImage(reg, key, res.source)
-            deliver(res)
+            if (dataUrl && n === 0 && w <= 800 && dataUrl.length <= 2000000)
+                root.keepDrawnCover(cid, dataUrl, false)
+            request.deliver(request.resolve(dataUrl, err || "Could not draw this page."))
         })
     }
 
     // A cover saved by library.rememberDrawnCover, read straight from disk.
     function requestDrawnCover(work, onDone) {
         var cid = Catalog.cleanText(work && work.cid, 200)
-        var api = root.sandboxImagesApi()
-        function fail() {
-            if (typeof onDone === "function")
-                onDone({ ok: false, source: "", code: "error", reason: "no drawn cover" })
-        }
-        if (!cid || !api || !library || typeof library.hasDrawnCover !== "function"
-                || !library.hasDrawnCover(cid) || !disk || typeof disk.readAll !== "function") {
-            fail()
+        var path = cid && library && typeof library.hasDrawnCover === "function" && library.hasDrawnCover(cid)
+            ? library.drawnCoverPath(cid) : ""
+        if (!path || !root.sandboxImagesApi() || !disk || typeof disk.readPicture !== "function") {
+            if (typeof onDone === "function") onDone(root.noImage("no drawn cover"))
             return
         }
-        var reg = root.ensureSandboxRegistry()
-        var key = "drawn:" + cid
-        var cached = SandboxImg.lookupCachedSandboxImage(reg, key)
-        if (cached) {
-            root.retainSandboxImageUrl(cached)
-            if (typeof onDone === "function")
-                onDone({ ok: true, source: cached, code: "ok", reason: "" })
-            return
-        }
-        var path = library.drawnCoverPath(cid)
-        if (!path) {
-            fail()
-            return
-        }
-        // One read per file however many cards ask: each read is many core calls.
-        var flight = SandboxImg.safeMapGet(root.sandboxImageInFlight, key)
-        if (flight) {
-            flight.push(onDone)
-            return
-        }
-        var askers = [onDone]
-        SandboxImg.safeMapSet(root.sandboxImageInFlight, key, askers)
-        onDone = function (res) {
-            SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
-            for (var q = 0; q < askers.length; q++) {
-                var cb = askers[q]
-                if (typeof cb !== "function") continue
-                if (q > 0 && res && res.ok && res.source) root.retainSandboxImageUrl(res.source)
-                try { cb(res) } catch (e) {}
+        // One read per file however many cards ask.
+        var request = root.imageRequest("drawn:" + cid, onDone)
+        if (!request) return
+        disk.readPicture(path, function (dataUrl) {
+            // A failed read is often core still starting, not a missing file:
+            // keep the record and let the card use its other routes.
+            // Old saves were full-size page renders; past 1.5 MB drawing the
+            // cover again is cheaper than reading it at every start.
+            if (dataUrl && dataUrl.length > 2048 * 1024) {
+                if (typeof library.forgetDrawnCover === "function")
+                    library.forgetDrawnCover(cid)
+                dataUrl = ""
             }
-        }
-        function readIt(n) {
-        disk.readAll(path, n, function () {}, function (bytes) {
-            var liveApi = root.sandboxImagesApi()
-            if (!liveApi || !(Catalog.isPng(bytes) || Catalog.isJpeg(bytes))) {
-                // A failed read is often core still starting, not a missing
-                // file: keep the record and let the card use its other routes.
-                fail()
-                return
-            }
-            var hit = SandboxImg.lookupCachedSandboxImage(reg, key)
-            if (hit) {
-                root.retainSandboxImageUrl(hit)
-                if (typeof onDone === "function")
-                    onDone({ ok: true, source: hit, code: "ok", reason: "" })
-                return
-            }
-            var mime = Catalog.isJpeg(bytes) ? "image/jpeg" : "image/png"
-            var res = SandboxImg.resolveSandboxDataUrl("data:" + mime + ";base64," + Catalog.b64encode(bytes),
-                function (u) { return liveApi.sourceFor(u) })
-            if (res.ok && res.source) {
-                SandboxImg.registerSandboxImage(reg, key, res.source)
-                root.retainSandboxImageUrl(res.source)
-                if (typeof onDone === "function")
-                    onDone({ ok: true, source: res.source, code: "ok", reason: "" })
-                return
-            }
-            fail()
+            request.deliver(request.resolve(dataUrl, "no drawn cover"))
         })
-        }
-        // Old saves were full-size page renders; past 1.5 MB a page render
-        // is cheaper than reading the file through core.
-        if (typeof disk.probe === "function") {
-            disk.probe(path, function (n) {
-                if (!(n > 0) || n > 1500 * 1024) {
-                    if (n > 1500 * 1024 && typeof library.forgetDrawnCover === "function")
-                        library.forgetDrawnCover(cid)
-                    onDone({ ok: false, source: "", code: "error", reason: "drawn cover too large" })
-                    return
-                }
-                readIt(n)
-            })
-        } else {
-            readIt(0)
-        }
     }
 
     // A cover the book file could not give (file not here, no picture in
@@ -418,8 +384,8 @@ Item {
     function forgetShelfCoverMiss(cid) {
         cid = Catalog.cleanText(cid, 200)
         if (!cid) return
-        delete root.shelfCoverMissUntil["pdf:" + cid]
-        delete root.shelfCoverMissUntil["epub:" + cid]
+        root.shelfCoverMissUntil["pdf:" + cid] = 0
+        root.shelfCoverMissUntil["epub:" + cid] = 0
     }
 
     function requestShelfCover(work, kind, onDone) {
@@ -427,7 +393,7 @@ Item {
         var api = root.sandboxImagesApi()
         if (!cid || !api || (kind !== "pdf" && kind !== "epub")) {
             if (typeof onDone === "function")
-                onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+                onDone(root.noImage("cover unavailable"))
             return
         }
         if (Number(root.shelfCoverMissUntil[kind + ":" + cid] || 0) > Date.now()) {
@@ -436,7 +402,7 @@ Item {
             return
         }
         var reg = root.ensureSandboxRegistry()
-        var cacheKey = kind === "pdf" ? SandboxImg.pageCacheKey(cid, 0, 640) : SandboxImg.epubCoverCacheKey(cid)
+        var cacheKey = root.coverCacheKey(cid, kind)
         if (SandboxImg.lookupCachedSandboxImage(reg, cacheKey)
                 || SandboxImg.safeMapGet(root.sandboxImageInFlight, cacheKey)) {
             root.startShelfCover(cid, kind, onDone)
@@ -558,9 +524,53 @@ Item {
 
     function startShelfCover(cid, kind, onDone) {
         if (kind === "pdf")
-            root.requestSandboxPage(cid, 0, 640, onDone)
+            root.requestSandboxPdfCover(cid, onDone)
         else
             root.requestSandboxEpubCover(cid, onDone)
+    }
+
+    // The width a card decodes its cover at (Bookcase.coverDecodeSize).
+    readonly property int coverDrawWidth: 276
+
+    function coverCacheKey(cid, kind) {
+        return kind === "pdf" ? SandboxImg.pdfCoverCacheKey(cid) : SandboxImg.epubCoverCacheKey(cid)
+    }
+
+    // Core's drawCover failed in a way the old route cannot fix either.
+    function coverMissFinal(err) {
+        err = String(err || "")
+        return err.indexOf("No local copy") >= 0 || err.indexOf("No cover picture") >= 0
+            || err.indexOf("Not a PDF or EPUB") >= 0
+    }
+
+    // Page 1 of a PDF at card size, drawn and saved on disk by core
+    // (drawCover). An older core, or a failure the reader-page route might
+    // not have, falls back to that route (requestSandboxPage).
+    function requestSandboxPdfCover(cid, onDone) {
+        cid = Catalog.cleanText(cid, 200)
+        if (!cid || !root.sandboxImagesApi() || typeof disk.drawCover !== "function") {
+            root.requestSandboxPage(cid, 0, 640, onDone)
+            return
+        }
+        var request = root.imageRequest(SandboxImg.pdfCoverCacheKey(cid), onDone)
+        if (!request) return
+        var dest = (library && typeof library.drawnCoverPath === "function") ? library.drawnCoverPath(cid) : ""
+        disk.drawCover(cid, root.coverDrawWidth, dest, function (cover, err) {
+            if (!cover && root.coverMissFinal(err)) {
+                request.deliver(root.noImage(String(err || "")))
+                return
+            }
+            if (!cover) {
+                // Hand the waiters to the reader-page route.
+                request.take().forEach(function (asker) {
+                    root.requestSandboxPage(cid, 0, 640, asker)
+                })
+                return
+            }
+            root.benchStats.coverDataUrlBytes += cover.dataUrl.length
+            root.keepDrawnCover(cid, cover.dataUrl, cover.saved)
+            request.deliver(request.resolve(cover.dataUrl))
+        })
     }
 
     function requestCatalogCover(work, onDone) {
@@ -572,7 +582,7 @@ Item {
         var api = root.sandboxImagesApi()
         if ((!coverCid && !inlinePng) || !api) {
             if (typeof onDone === "function")
-                onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+                onDone(root.noImage("cover unavailable"))
             return
         }
         var reg = root.ensureSandboxRegistry()
@@ -597,157 +607,32 @@ Item {
         }
         // Inline thumbnails must not skip fetchCatalogCover when work.cover
         // is set. Use them only when there is no CID, or after that fetch fails.
-        if (!coverCid) {
-            var onlyInline = resolveInline(api)
-            if (onlyInline && onlyInline.source) {
-                root.retainSandboxImageUrl(onlyInline.source)
-                if (typeof onDone === "function")
-                    onDone(onlyInline)
-                return
-            }
-            if (typeof onDone === "function")
-                onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+        if (!coverCid || !library || typeof library.fetchCatalogCover !== "function") {
+            var inline = resolveInline(api)
+            if (inline) root.retainSandboxImageUrl(inline.source)
+            if (typeof onDone === "function") onDone(inline || root.noImage("cover unavailable"))
             return
         }
-        if (!library || typeof library.fetchCatalogCover !== "function") {
-            var noFetch = resolveInline(api)
-            if (noFetch && noFetch.source) {
-                root.retainSandboxImageUrl(noFetch.source)
-                if (typeof onDone === "function")
-                    onDone(noFetch)
-                return
-            }
-            if (typeof onDone === "function")
-                onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
-            return
+        var request = root.imageRequest("cover:" + coverCid, onDone)
+        if (!request) return
+        function finish(dataUrl) {
+            var result = request.resolve(dataUrl)
+            request.deliver(result.ok ? result : resolveInline(root.sandboxImagesApi() || api) || root.noImage("cover unavailable"))
         }
-        var key = "cover:" + coverCid
-        var cached = SandboxImg.lookupCachedSandboxImage(reg, key)
-        if (cached) {
-            root.retainSandboxImageUrl(cached)
-            if (typeof onDone === "function")
-                onDone({ ok: true, source: cached, code: "ok", reason: "" })
-            return
-        }
-        var existing = SandboxImg.safeMapGet(root.sandboxImageInFlight, key)
-        if (existing) {
-            if (typeof onDone === "function")
-                existing.push(onDone)
-            return
-        }
-        var waiters = typeof onDone === "function" ? [onDone] : []
-        SandboxImg.safeMapSet(root.sandboxImageInFlight, key, waiters)
-
-        function deliver(resolved) {
-            var list = SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || waiters
-            SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
-            if (!list.length) return
-            if (resolved && resolved.ok && resolved.source) {
-                var r
-                for (r = 0; r < list.length; r++)
-                    root.retainSandboxImageUrl(resolved.source)
-            }
-            var i
-            for (i = 0; i < list.length; i++) {
-                try {
-                    list[i](resolved)
-                } catch (e) {
-                    if (resolved && resolved.ok && resolved.source)
-                        root.releaseSandboxImageUrl(resolved.source)
-                }
-            }
-        }
-
         library.fetchCatalogCover(coverCid, function (path) {
-            var liveApi = root.sandboxImagesApi()
-            function failOrInline() {
-                var fallback = resolveInline(liveApi || api)
-                if (fallback)
-                    deliver(fallback)
-                else
-                    deliver({ ok: false, source: "", code: "error", reason: "cover unavailable" })
-            }
-            if (!liveApi || !path) {
-                failOrInline()
-                return
-            }
-            var hit = SandboxImg.lookupCachedSandboxImage(reg, key)
-            if (hit) {
-                deliver({ ok: true, source: hit, code: "ok", reason: "" })
-                return
-            }
-            if (!disk || typeof disk.readAll !== "function") {
-                failOrInline()
-                return
-            }
-            disk.readAll(path, 0, function () {}, function (bytes) {
-                var dataUrl = ""
-                if (Catalog.isPng(bytes))
-                    dataUrl = "data:image/png;base64," + Catalog.b64encode(bytes)
-                else if (Catalog.isJpeg(bytes))
-                    dataUrl = "data:image/jpeg;base64," + Catalog.b64encode(bytes)
-                if (!dataUrl) {
-                    failOrInline()
-                    return
-                }
-                var res = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) {
-                    return liveApi.sourceFor(u)
-                })
-                if (res.ok && res.source)
-                    SandboxImg.registerSandboxImage(reg, key, res.source)
-                if (res.ok && res.source)
-                    deliver(res)
-                else
-                    failOrInline()
-            })
+            if (path && disk && typeof disk.readPicture === "function") disk.readPicture(path, finish)
+            else finish("")
         })
     }
 
     function requestSandboxEpubCover(cid, onDone) {
         cid = Catalog.cleanText(cid, 200)
-        var api = root.sandboxImagesApi()
-        if (!cid || !api) {
-            if (typeof onDone === "function")
-                onDone({ ok: false, source: "", code: "error", reason: "cover unavailable" })
+        if (!cid || !root.sandboxImagesApi()) {
+            if (typeof onDone === "function") onDone(root.noImage("cover unavailable"))
             return
         }
-        var reg = root.ensureSandboxRegistry()
-        var key = SandboxImg.epubCoverCacheKey(cid)
-        var cached = SandboxImg.lookupCachedSandboxImage(reg, key)
-        if (cached) {
-            root.retainSandboxImageUrl(cached)
-            if (typeof onDone === "function")
-                onDone({ ok: true, source: cached, code: "ok", reason: "" })
-            return
-        }
-        var existing = SandboxImg.safeMapGet(root.sandboxImageInFlight, key)
-        if (existing) {
-            if (typeof onDone === "function")
-                existing.push(onDone)
-            return
-        }
-        var waiters = typeof onDone === "function" ? [onDone] : []
-        SandboxImg.safeMapSet(root.sandboxImageInFlight, key, waiters)
-
-        function deliver(resolved) {
-            var list = SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || waiters
-            SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
-            if (!list.length) return
-            if (resolved && resolved.ok && resolved.source) {
-                var r
-                for (r = 0; r < list.length; r++)
-                    root.retainSandboxImageUrl(resolved.source)
-            }
-            var i
-            for (i = 0; i < list.length; i++) {
-                try {
-                    list[i](resolved)
-                } catch (e) {
-                    if (resolved && resolved.ok && resolved.source)
-                        root.releaseSandboxImageUrl(resolved.source)
-                }
-            }
-        }
+        var request = root.imageRequest(SandboxImg.epubCoverCacheKey(cid), onDone)
+        if (!request) return
 
         // A book removed from Your Shelf loses its hold record, so core no
         // longer finds the EPUB by CID even though the downloaded copy is
@@ -768,44 +653,41 @@ Item {
             if (!(info && info.coverDataUrl) && !relinked) {
                 relinked = true
                 relinkDownloaded(function (ok) {
-                    if (ok) disk.epubInfo(cid, onInfo)
+                    if (ok) askCore(onInfo)
                     else onInfo(info, err)
                 })
                 return
             }
-            var liveApi = root.sandboxImagesApi()
-            if (!liveApi) {
-                deliver({ ok: false, source: "", code: "error", reason: "cover unavailable" })
-                return
-            }
-            var hit = SandboxImg.lookupCachedSandboxImage(reg, key)
-            if (hit) {
-                deliver({ ok: true, source: hit, code: "ok", reason: "" })
-                return
-            }
             var dataUrl = (info && typeof info.coverDataUrl === "string") ? info.coverDataUrl : ""
-            if (!dataUrl) {
-                deliver({ ok: false, source: "", code: "not_found", reason: String(err || "") })
-                return
-            }
-            var curList = SandboxImg.safeMapGet(root.sandboxImageInFlight, key) || waiters
-            if (!curList.length) {
-                SandboxImg.safeMapDelete(root.sandboxImageInFlight, key)
-                return
-            }
-            var res = SandboxImg.resolveSandboxDataUrl(dataUrl, function (u) {
-                return liveApi.sourceFor(u)
-            })
-            if (res.ok && res.source) {
-                SandboxImg.registerSandboxImage(reg, key, res.source)
-                // Keep it on disk: once the book leaves Your Shelf its card
-                // on Parallel Shelf still has this cover.
-                if (library && typeof library.rememberDrawnCover === "function")
-                    library.rememberDrawnCover(cid, dataUrl)
-            }
-            deliver(res)
+            var result = request.resolve(dataUrl, err)
+            if (dataUrl && result.ok) root.keepDrawnCover(cid, dataUrl, info.coverSaved)
+            // Not asked for again for a while (shelfCoverMissUntil).
+            if (!dataUrl && !result.ok) result.code = "not_found"
+            request.deliver(result)
         }
-        disk.epubInfo(cid, onInfo)
+        // Only the cover picture, saved by core (drawCover); an older core
+        // or another failure falls back to reading the whole book (epubInfo).
+        function askCore(then) {
+            if (typeof disk.drawCover !== "function") {
+                disk.epubInfo(cid, then)
+                return
+            }
+            var dest = (library && typeof library.drawnCoverPath === "function") ? library.drawnCoverPath(cid) : ""
+            disk.drawCover(cid, root.coverDrawWidth, dest, function (cover, err) {
+                if (cover) {
+                    root.benchStats.coverDataUrlBytes += cover.dataUrl.length
+                    then({ coverDataUrl: cover.dataUrl, coverSaved: !!cover.saved }, "")
+                    return
+                }
+                if (String(err || "").indexOf("No local copy") >= 0
+                        || String(err || "").indexOf("No cover picture") >= 0) {
+                    then(null, err)
+                    return
+                }
+                disk.epubInfo(cid, then)
+            })
+        }
+        askCore(onInfo)
     }
 
     Component.onCompleted: {
@@ -884,21 +766,7 @@ Item {
     }
 
     function pathFor(name) {
-        name = String(name || "")
-        if (!name || name.indexOf("/") >= 0 || name.indexOf(":") >= 0
-                || name.indexOf("..") >= 0 || name.indexOf("file") === 0
-                || name.indexOf("data") === 0)
-            return ""
-        var u = String(Qt.resolvedUrl(name) || "")
-        if (u.indexOf("file:") === 0) {
-            u = u.replace(/^file:\/\//i, "")
-            if (u.indexOf("localhost/") === 0)
-                u = u.substring("localhost".length)
-            try { u = decodeURIComponent(u) } catch (e) {}
-        }
-        if (u.charAt(0) === "/" && u.indexOf(".png") > 0 && u.indexOf(":") < 0)
-            return u
-        return ""
+        return Catalog.viewPngPath(name, Qt.resolvedUrl(String(name || "")))
     }
 
     function paintCover(cid) {
@@ -906,7 +774,7 @@ Item {
         if (!cid || !disk)
             return
         if (root.hasSandboxImagesApi()) {
-            root.coverRefreshRequested(cid)
+            root.refreshCardCover(cid)
             return
         }
         if (typeof disk.renderPage !== "function")
@@ -917,18 +785,31 @@ Item {
         disk.renderPage(cid, 0, 640, function () {}, { pathFor: root.pathFor })
     }
 
+    // Books already on the shelf at the last refresh. Their cards look for
+    // their own covers (when built, on their retry timers, and when a cover
+    // source arrives), so a refresh paints only books that are new since.
+    property var paintedCids: new Map()
     function paintAllCovers() {
+        var seen = new Map()
+        // Locals: reading a QML property in a 10,000-book loop costs.
+        var list = library.works || []
+        var painted = root.paintedCids
+        var shownCovers = root.coverShown || {}
         var i
-        for (i = 0; i < library.works.length; i++) {
-            var w = library.works[i]
+        for (i = 0; i < list.length; i++) {
+            var w = list[i]
             if (!w || !w.cid) continue
-            var cid = Catalog.cleanText(w.cid, 200)
-            if (cid && root.coverShown && root.coverShown[cid])
+            var cid = String(w.cid)          // shelf cids are already clean
+            seen.set(cid, true)
+            if (painted.has(cid))
+                continue
+            if (shownCovers[cid])
                 continue
             var ext = Catalog.extensionOf(w.filename)
             if (ext === "pdf" || (ext === "epub" && root.hasSandboxImagesApi()))
                 root.paintCover(w.cid)
         }
+        root.paintedCids = seen
     }
 
     function isOwn(work) {
@@ -940,26 +821,7 @@ Item {
     }
 
     function sameWorkItem(a, b) {
-        if (a === b) return true
-        if (!a || !b) return false
-        return String(a.id || "") === String(b.id || "")
-            && String(a.cid || "") === String(b.cid || "")
-            && String(a.title || "") === String(b.title || "")
-            && String(a.author || "") === String(b.author || "")
-            && String(a.origTitle || "") === String(b.origTitle || "")
-            && String(a.origAuthor || "") === String(b.origAuthor || "")
-            && String(a.filename || "") === String(b.filename || "")
-            && String(a.kind || "") === String(b.kind || "")
-            && Number(a.size || 0) === Number(b.size || 0)
-            && Number(a.addedAt || 0) === Number(b.addedAt || 0)
-            && String(a.chain || "") === String(b.chain || "")
-            && String(a.name || "") === String(b.name || "")
-            && !!a.mine === !!b.mine
-            && !!a.kept === !!b.kept
-            && !!a.edited === !!b.edited
-            && String(a.source || "") === String(b.source || "")
-            && String(a.holdPath || "") === String(b.holdPath || "")
-            && String(a.cover || "") === String(b.cover || "")
+        return Catalog.sameCard(a, b)
     }
 
     function sameWorkList(a, b) {
@@ -987,10 +849,13 @@ Item {
         if (!cid) return urls
         var ext = Catalog.extensionOf(work.filename)
         var key = ""
-        if (ext === "pdf") key = SandboxImg.pageCacheKey(cid, 0, 640)
+        if (ext === "pdf") key = SandboxImg.pdfCoverCacheKey(cid)
         else if (ext === "epub") key = SandboxImg.epubCoverCacheKey(cid)
         if (key)
             add(SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry, key))
+        // Page 1 as the reader drew it (older covers were that page).
+        if (ext === "pdf")
+            add(SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry, SandboxImg.pageCacheKey(cid, 0, 640)))
         var coverCid = Catalog.cleanText(work.cover, 200)
         if (coverCid)
             add(SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry, "cover:" + coverCid))
@@ -1002,11 +867,6 @@ Item {
         return urls
     }
 
-    function cachedCoverUrlForWork(work) {
-        var urls = root.cachedCoverUrlsForWork(work)
-        return urls.length ? urls[0] : ""
-    }
-
     // A card stays invisible until its cover picture has arrived. Do not
     // rebuild the shelf model here: that remounts every card and the covers
     // that already loaded flash off. The delegate already binds opacity to
@@ -1016,12 +876,6 @@ Item {
         if (!cid || root.coverShown[cid]) return
         // Read imperatively only (paintAllCovers); no binding needs a notify.
         root.coverShown[cid] = true
-    }
-
-    // Display order is frozen at first append. coverReadyFirst used to
-    // restack newly-ready cards in front of waiting ones.
-    function coverReadyFirst(list) {
-        return list || []
     }
 
     // Lists arrive from many people, covers land, files get checked: each
@@ -1052,6 +906,9 @@ Item {
         root.lastRefreshAt = t0
         root.refreshBody()
         var took = Date.now() - t0
+        root.benchStats.refreshes++
+        root.benchStats.lastRefreshMs = took
+        if (took > root.benchStats.maxRefreshMs) root.benchStats.maxRefreshMs = took
         if (took >= 100)
             console.log("parallel-shelf: shelf rebuild " + took + "ms for "
                 + (library.works || []).length + " books")
@@ -1097,29 +954,31 @@ Item {
         // last-resort fetch). Hiding it (0.3.9) hid real books for good.
         if (typeof library.checkCoverFiles === "function")
             library.checkCoverFiles(listedWorks)
-        var visibleWorks = library.displayWorks(listedWorks)
+        // Titles and authors edited here, without a sort: the shelf is sorted
+        // once below (uniqueCards), after own and kept books are known.
+        var visibleWorks = (typeof library.overridesMap === "function")
+            ? Catalog.applyOverridesParsed(listedWorks, library.overridesMap())
+            : library.displayWorks(listedWorks)
         var ownMine = []
         var keptMine = []
         var others = []
         var i
+        var view = (typeof library.ownershipView === "function") ? library.ownershipView() : null
+        var q = query
         for (i = 0; i < visibleWorks.length; i++) {
             var w = visibleWorks[i]
-            if (!Catalog.matches(w, query))
+            if (!Catalog.matches(w, q))
                 continue
-            if (root.isOwn(w)) {
+            if (view ? view.isMine(w) : root.isOwn(w)) {
                 if (w.kept) {
-                    var ownCopy = {}
-                    var ok
-                    for (ok in w) ownCopy[ok] = w[ok]
+                    var ownCopy = Object.assign({}, w)
                     delete ownCopy.kept
                     ownMine.push(ownCopy)
                 } else {
                     ownMine.push(w)
                 }
-            } else if (root.isKept(w)) {
-                var keptCopy = {}
-                var k
-                for (k in w) keptCopy[k] = w[k]
+            } else if (view ? view.isKept(w) : root.isKept(w)) {
+                var keptCopy = Object.assign({}, w)
                 keptCopy.kept = true
                 keptMine.push(keptCopy)
             } else {
@@ -1157,14 +1016,15 @@ Item {
         var mineChanged = !root.sameWorkList(shownMine, nextMine)
         var othersChanged = !root.sameWorkList(shownOthers, nextOthers)
 
+        // Shelf cids are already clean (merge cleaned them).
         var survivingCids = {}
         for (i = 0; i < nextMine.length; i++) {
             if (nextMine[i] && nextMine[i].cid)
-                survivingCids[Catalog.cleanText(nextMine[i].cid, 200)] = true
+                survivingCids[String(nextMine[i].cid)] = true
         }
         for (i = 0; i < nextOthers.length; i++) {
             if (nextOthers[i] && nextOthers[i].cid)
-                survivingCids[Catalog.cleanText(nextOthers[i].cid, 200)] = true
+                survivingCids[String(nextOthers[i].cid)] = true
         }
 
         // Release any prior temporary cover pins for cards no longer shown.
@@ -1215,13 +1075,28 @@ Item {
             shownOthers = nextOthers
         if (mineChanged || othersChanged || !root.sameWorkList(shown, nextShown))
             shown = nextShown
-        root.rebuildDashboard()
+        // The dashboard lists the two shelves and the hidden cards: rebuild
+        // it only when one of them (or an edited title) changed.
+        var dashInputs = [shownMine, shownOthers,
+                          typeof library.hiddenCardsText === "function" ? library.hiddenCardsText() : "",
+                          library.overridesRev]
+        var lastInputs = root._dashInputs
+        if (!lastInputs || lastInputs[0] !== dashInputs[0] || lastInputs[1] !== dashInputs[1]
+                || lastInputs[2] !== dashInputs[2] || lastInputs[3] !== dashInputs[3]) {
+            root._dashInputs = dashInputs
+            root.rebuildDashboard()
+        }
         root.paintAllCovers()
     }
 
-    function dashRowFor(work, state, canStop) {
-        var shownWork = (library && typeof library.displayWork === "function")
-            ? (library.displayWork(work) || work) : work
+    property var _dashInputs: null
+
+    // overrides: library.overridesMap(), read once by rebuildDashboard.
+    function dashRowFor(work, state, canStop, overrides) {
+        var shownWork = overrides
+            ? (Catalog.applyOverrideParsed(work, overrides) || work)
+            : ((library && typeof library.displayWork === "function")
+               ? (library.displayWork(work) || work) : work)
         return {
             cid: shownWork && shownWork.cid ? String(shownWork.cid) : "",
             title: shownWork && shownWork.title ? String(shownWork.title) : "",
@@ -1254,16 +1129,19 @@ Item {
         var others = []
         var seen = {}
         var i
+        var view = (library && typeof library.ownershipView === "function") ? library.ownershipView() : null
+        var overrides = (library && typeof library.overridesMap === "function") ? library.overridesMap() : null
         var mine = shownMine || []
         for (i = 0; i < mine.length; i++) {
             var w = mine[i]
             if (!w || !w.cid) continue
             var cid = String(w.cid)
             seen[cid] = true
-            if (root.isOwn(w) || root.isKept(w))
-                yours.push(root.dashRowFor(w, "sharing", true))
+            var held = view ? (view.isMine(w) || view.isKept(w)) : (root.isOwn(w) || root.isKept(w))
+            if (held)
+                yours.push(root.dashRowFor(w, "sharing", true, overrides))
             else
-                yours.push(root.dashRowFor(w, "Living on Parallel Shelf", false))
+                yours.push(root.dashRowFor(w, "Living on Parallel Shelf", false, overrides))
         }
         var hidden = (library && typeof library.hiddenCardList === "function")
             ? library.hiddenCardList() : []
@@ -1271,13 +1149,13 @@ Item {
             var h = hidden[i]
             if (!h || !h.cid || seen[String(h.cid)]) continue
             seen[String(h.cid)] = true
-            yours.push(root.dashRowFor(h, "hidden here", false))
+            yours.push(root.dashRowFor(h, "hidden here", false, overrides))
         }
         var para = shownOthers || []
         for (i = 0; i < para.length; i++) {
             var o = para[i]
             if (!o || !o.cid || seen[String(o.cid)]) continue
-            others.push(root.dashRowFor(o, "Living on Parallel Shelf", false))
+            others.push(root.dashRowFor(o, "Living on Parallel Shelf", false, overrides))
         }
         if (!root.sameDashList(dashYours, yours))
             dashYours = yours
@@ -1344,14 +1222,17 @@ Item {
         return "No books from others yet."
     }
 
-    function shelfNeedsRetry() {
-        if (!library)
-            return false
-        if (library.storageState === "down" || library.deliveryState === "down")
-            return true
-        if (library.reconnectNeeded)
-            return true
-        return false
+    // Parallel Shelf shows last session's books at once. Until the Store has
+    // answered in this one, say what new books are still waiting for.
+    function othersNote() {
+        if (!library || library.historyAnswered) return ""
+        if (library.deliveryState === "down")
+            return "Delivery is not running. Showing last time's books. Tap to retry."
+        if (library.reconnectNeeded && library.deliveryState !== "starting")
+            return "Could not get new books. Showing last time's. Tap to retry."
+        if (!library.deliveryConnected)
+            return "Waiting for Delivery… Showing last time's books."
+        return "Delivery is connected. Getting new books…"
     }
 
     function retryShelf() {
@@ -1400,28 +1281,6 @@ Item {
     function bookCountLine() {
         var count = (root.shownMine || []).length + (root.shownOthers || []).length
         return count + (count === 1 ? " book" : " books")
-    }
-
-    function emptyTitle() {
-        if (library.works.length) return "Nothing matches that search"
-        if (library.storageState === "starting" || library.deliveryState === "starting") return "Looking for the shelf…"
-        if (library.storageState === "down" && library.deliveryState === "down") return "The shelf cannot be reached"
-        return "Nothing on the shelf yet"
-    }
-
-    function emptyBody() {
-        if (library.works.length) return "Try another title or author."
-        if (library.storageState === "starting" || library.deliveryState === "starting")
-            return "Starting Logos Storage and Logos Delivery."
-        if (library.storageState === "down" && library.deliveryState === "down")
-            return "Logos Storage and Logos Delivery are not running. Parallel Shelf needs both, and it will not show made-up titles in their place."
-        if (library.deliveryState === "down")
-            return "Logos Delivery is not running. Use Retry."
-        if (library.storageState === "down")
-            return "Logos Storage is not running, so a file cannot be Shared. Use Retry."
-        if (library.reconnectNeeded)
-            return "The shelf did not load. Use Retry, or wait for the next reconnect."
-        return "Choose a file to add a book. Books you Share stand on Your Shelf. Books other people Share stand on Parallel Shelf."
     }
 
     property int paintGen: 0
@@ -1475,6 +1334,36 @@ Item {
         }
     }
 
+    // One reader page is drawn at a time. Turned on meanwhile: the page the
+    // reader is on then comes next, and those skipped are never drawn.
+    property bool pageDrawing: false
+    property var pageAfter: null
+    // The page after the one shown, drawn ahead and held: Next has it at once.
+    property string pageAheadUrl: ""
+
+    function holdPageAhead(url) {
+        var old = root.pageAheadUrl
+        root.pageAheadUrl = url
+        if (old) root.releaseSandboxImageUrl(old)
+    }
+
+    // then(url, why): url is "" when the page could not be drawn.
+    function drawReaderPage(work, page, then) {
+        root.pageDrawing = true
+        root.requestSandboxPage(work.cid, page, 640, function (res) {
+            root.pageDrawing = false
+            var after = root.pageAfter
+            root.pageAfter = null
+            if (after) Qt.callLater(after)
+            var url = res && res.ok ? String(res.source || "") : ""
+            if (SandboxImg.isSandboxImageUrl(url) && !root.isOpen(root.reading, work)) {
+                root.releaseSandboxImageUrl(url)
+                return
+            }
+            then(SandboxImg.isSandboxImageUrl(url) ? url : "", String((res && res.reason) || ""))
+        })
+    }
+
     function startCorePaint(work, page, gen, item) {
         if (gen !== root.paintGen) return
         if (!work || !root.isOpen(root.reading, work)) return
@@ -1485,35 +1374,30 @@ Item {
         if (!disk.paintPdfPath && library && typeof library.cardHold === "function")
             disk.paintPdfPath = library.cardHold(work) || ""
         if (root.hasSandboxImagesApi()) {
-            root.requestSandboxPage(work.cid, page, 640, function (res) {
-                var gotUrl = (res && res.ok && res.source) ? String(res.source) : ""
-                if (gen !== root.paintGen || !root || !root.isOpen(root.reading, work)) {
-                    if (gotUrl)
-                        root.releaseSandboxImageUrl(gotUrl)
+            if (root.pageDrawing) {
+                root.pageAfter = function () { root.startCorePaint(work, page, gen, item) }
+                return
+            }
+            root.drawReaderPage(work, page, function (url, why) {
+                if (gen !== root.paintGen) {
+                    if (url) root.releaseSandboxImageUrl(url)
                     return
                 }
-                if (gotUrl && SandboxImg.isSandboxImageUrl(gotUrl)) {
+                if (url) {
                     var prev = root.activeReaderSandboxUrl
-                    root.activeReaderSandboxUrl = gotUrl
+                    root.activeReaderSandboxUrl = url
                     root.readingNote = ""
-                    root.readingPdfUrl = gotUrl
-                    if (prev)
-                        root.releaseSandboxImageUrl(prev)
+                    root.readingPdfUrl = url
+                    if (prev) root.releaseSandboxImageUrl(prev)
+                    if (page + 1 < root.readingPages.length)
+                        root.drawReaderPage(work, page + 1, root.holdPageAhead)
+                    else
+                        root.holdPageAhead("")
                     return
                 }
-                var msg = String((res && res.reason) || "")
-                if (Catalog.isTimeoutError(msg) && paintWatch.running)
+                if (Catalog.isTimeoutError(why) && paintWatch.running)
                     return
-                paintWatch.stop()
-                root.paintFailed = true
-                if (msg.indexOf("Could not draw") === 0)
-                    root.readingNote = msg
-                else if (msg.indexOf("No local copy") >= 0)
-                    root.readingNote = "Could not draw this page."
-                else if (msg)
-                    root.readingNote = "Could not draw this page. " + msg
-                else
-                    root.readingNote = "Could not draw this page."
+                root.pageNotDrawn(why)
             })
             return
         }
@@ -1540,16 +1424,7 @@ Item {
             var msg = String(err || "")
             if (Catalog.isTimeoutError(msg) && paintWatch.running)
                 return
-            paintWatch.stop()
-            root.paintFailed = true
-            if (msg.indexOf("Could not draw") === 0)
-                root.readingNote = msg
-            else if (msg.indexOf("No local copy") >= 0)
-                root.readingNote = "Could not draw this page."
-            else if (msg)
-                root.readingNote = "Could not draw this page. " + msg
-            else
-                root.readingNote = "Could not draw this page."
+            root.pageNotDrawn(msg)
         }, item, function (coreErr) {
             if (gen !== root.paintGen) return
             if (!root || !root.isOpen(root.reading, work)) return
@@ -1560,15 +1435,16 @@ Item {
                           && root.readerPanel.pdfEngine.item
             if (curItem && curItem.status === Image.Ready)
                 return
-            paintWatch.stop()
-            root.paintFailed = true
-            if (msg.indexOf("Could not draw") === 0)
-                root.readingNote = msg
-            else if (msg.indexOf("No local copy") >= 0)
-                root.readingNote = "Could not draw this page."
-            else
-                root.readingNote = "Could not draw this page. " + msg
+            root.pageNotDrawn(msg)
         })
+    }
+
+    function pageNotDrawn(msg) {
+        paintWatch.stop()
+        root.paintFailed = true
+        if (msg.indexOf("Could not draw") !== 0)
+            msg = "Could not draw this page." + (msg && msg.indexOf("No local copy") < 0 ? " " + msg : "")
+        root.readingNote = msg
     }
 
     function paintCorePage(work, page) {
@@ -1862,6 +1738,7 @@ Item {
             readingFailed = false
             readingPdf = ""
             root.clearReaderPdfUrl()
+            root.holdPageAhead("")
             readingPath = ""
             readingEpub = Catalog.isEpub(work.filename)
             readingPosReady = false
@@ -1963,6 +1840,7 @@ Item {
         readingPages = []
         readingPdf = ""
         root.clearReaderPdfUrl()
+        root.holdPageAhead("")
         readingPath = ""
         readingNote = ""
         readingFailed = false
@@ -2047,6 +1925,7 @@ Item {
         }
 
         onWorksChanged: root.refresh()
+        onDestByIdChanged: root.benchStats.destSets++
         onCoverFileRevChanged: root.refresh()
 
         onCoverSourceFetched: function (cid) { root.forgetShelfCoverMiss(cid) }
@@ -2055,12 +1934,15 @@ Item {
             coverCid = Catalog.cleanText(coverCid, 200)
             if (!coverCid)
                 return
+            // Just downloaded: a picture made from an older file no longer counts.
+            if (root.sandboxImageRegistry)
+                SandboxImg.safeMapDelete(root.sandboxImageRegistry.byKey, "cover:" + coverCid)
             var listed = library.works || []
             var i
             for (i = 0; i < listed.length; i++) {
                 if (listed[i] && Catalog.cleanText(listed[i].cover, 200) === coverCid
                         && listed[i].cid)
-                    root.coverRefreshRequested(String(listed[i].cid))
+                    root.refreshCardCover(String(listed[i].cid))
             }
         }
 
@@ -2161,6 +2043,9 @@ Item {
         onFetchStatusChanged: function (work, note) {
             if (root.isOpen(root.reading, work))
                 root.readingNote = note
+            // A Save waiting for Storage says so too.
+            if (root.saving && work && root.saving.id === work.id)
+                root.notice = note
         }
 
         onTextReady: function (work, text) {
@@ -2337,7 +2222,7 @@ Item {
             elide: Text.ElideRight
             color: "#f5fbff"
             font.pixelSize: 12
-            font.family: "Avenir Next"
+            font.family: "Public Sans"
             style: Text.Outline
             styleColor: "#071018"
             text: root.networkLine()
@@ -2355,7 +2240,7 @@ Item {
             anchors.bottom: root.narrow ? countText.bottom : statusText.bottom
             color: "#d0e4f0"
             font.pixelSize: 12
-            font.family: "Avenir Next"
+            font.family: "Public Sans"
             font.underline: true
             style: Text.Outline
             styleColor: "#071018"
@@ -2382,7 +2267,7 @@ Item {
             anchors.bottom: dashboardToggle.bottom
             color: "#d0e4f0"
             font.pixelSize: 12
-            font.family: "Avenir Next"
+            font.family: "Public Sans"
             font.underline: true
             style: Text.Outline
             styleColor: "#071018"
@@ -2405,7 +2290,7 @@ Item {
             anchors.bottomMargin: root.narrow ? Math.max(32, statusText.height + 14) : 16
             color: "#f5fbff"
             font.pixelSize: 12
-            font.family: "Avenir Next"
+            font.family: "Public Sans"
             style: Text.Outline
             styleColor: "#071018"
             text: root.bookCountLine()
@@ -2448,6 +2333,7 @@ Item {
             heading: "Parallel Shelf"
             loadingLine: "Looking for books from others…"
             emptyLine: root.othersEmptyLine()
+            note: root.othersNote()
             syncing: root.othersSyncing()
             canRetry: library.storageState === "down" || library.deliveryState === "down" || library.reconnectNeeded
             onRetryRequested: root.retryShelf()
@@ -2615,7 +2501,7 @@ Item {
                     text: "Parallel Shelf"
                     color: "#f5fbff"
                     font.pixelSize: 26
-                    font.family: "Avenir Next"
+                    font.family: "Georgia"
                     font.letterSpacing: 0.4
                     style: Text.Outline
                     styleColor: "#071018"
@@ -2626,7 +2512,7 @@ Item {
                     wrapMode: Text.WordWrap
                     color: "#f5fbff"
                     font.pixelSize: 14
-                    font.family: "Avenir Next"
+                    font.family: "Public Sans"
                     style: Text.Outline
                     styleColor: "#071018"
                     text: "A public library where anyone can add books."
@@ -2639,13 +2525,13 @@ Item {
             objectName: "shelf.notice"
             z: 9
             x: 18
-            y: root.narrow ? gutenberg.y + gutenberg.height + 6 : heading.y + heading.height + 2
+            y: root.narrow ? gutenberg.y + gutenberg.height + 6 : heading.y + heading.height + 6
             width: root.narrow ? parent.width - 36 : add.x - 18
             wrapMode: Text.WordWrap
             textFormat: Text.PlainText
             color: "#f5fbff"
             font.pixelSize: 12
-            font.family: "Avenir Next"
+            font.family: "Public Sans"
             style: Text.Outline
             styleColor: "#071018"
             visible: root.notice.length > 0
@@ -2724,7 +2610,6 @@ Item {
         listFolder: function (path, done) { library.listFolder(path, done) }
         files: disk
         library: library
-        homeDir: library.homeDir
         busy: library.sharing
         progress: library.shareProgress
         fetchingChain: library.fetchingChain

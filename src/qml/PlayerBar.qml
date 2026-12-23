@@ -66,7 +66,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 6
 
-        Text {
+        ShelfText {
             width: parent.width
             elide: Text.ElideRight
             textFormat: Text.PlainText
@@ -106,7 +106,7 @@ Rectangle {
             }
         }
 
-        Text {
+        ShelfText {
             width: parent.width
             elide: Text.ElideRight
             textFormat: Text.PlainText

@@ -3818,6 +3818,45 @@ var FREE_BOOKS_CREDIT = "Books from Project Gutenberg, public domain in the USA.
 var FREE_DOI_NO_COPY = "No free copy of this paper was found."
 var FREE_DOI_CREDIT = "Papers found through OpenAlex. Only free, legal copies are listed."
 var FREE_BOOK_BYTES_MAX = 314572800 // 300 MiB
+var FREE_LARGE_BOOK_BYTES = 20000000 // 20 MB warning threshold
+
+function freeBookFormatOf(format, pathOrName, contentType) {
+    var f = String(format || "").replace(/^\s+|\s+$/g, "").toLowerCase()
+    if (f === "epub" || f === "pdf" || f === "txt") return f
+    var ct = String(contentType || "").toLowerCase()
+    if (ct.indexOf("epub") >= 0) return "epub"
+    if (ct.indexOf("pdf") >= 0) return "pdf"
+    if (ct.indexOf("text/plain") >= 0) return "txt"
+    var name = String(pathOrName || "").replace(/^\s+|\s+$/g, "").toLowerCase()
+    if (/\.epub$/.test(name)) return "epub"
+    if (/\.pdf$/.test(name)) return "pdf"
+    if (/\.txt$/.test(name)) return "txt"
+    return ""
+}
+
+function freeBookFormatLabel(format, pathOrName, contentType) {
+    var f = freeBookFormatOf(format, pathOrName, contentType)
+    if (f === "epub") return "EPUB"
+    if (f === "pdf") return "PDF"
+    if (f === "txt") return "TXT"
+    return ""
+}
+
+function freeBookSizeLabel(bytes) {
+    var n = Number(bytes)
+    if (!isFinite(n) || n <= 0) return ""
+    if (n < 100000) return sizeLabel(n)
+    if (n < 10000000) return (Math.round(n / 100000) / 10) + " MB"
+    var whole = Math.round(n / 1000000)
+    if (n > FREE_LARGE_BOOK_BYTES && whole <= Math.round(FREE_LARGE_BOOK_BYTES / 1000000))
+        return (Math.round(n / 100000) / 10) + " MB"
+    return whole + " MB"
+}
+
+function isLargeFreeBook(bytes) {
+    var n = Number(bytes)
+    return isFinite(n) && n > FREE_LARGE_BOOK_BYTES
+}
 
 function normalizeDoiInput(raw) {
     if (typeof raw !== "string") return ""
@@ -3983,13 +4022,16 @@ function readFreeBookFile(result, defaultSource) {
             || !isSha256Hex(sha) || !(size > 0) || size > FREE_BOOK_BYTES_MAX) {
         return { ok: false, error: "Could not save the downloaded file.", landingUrl: "" }
     }
+    var ct = String(val.contentType || val.content_type || "").replace(/^\s+|\s+$/g, "")
+    var fname = String(val.filename || "").replace(/^\s+|\s+$/g, "")
     return {
         ok: true,
         path: path,
         size: size,
         sha256: sha,
-        contentType: String(val.contentType || val.content_type || "").replace(/^\s+|\s+$/g, ""),
-        filename: String(val.filename || "").replace(/^\s+|\s+$/g, ""),
+        contentType: ct,
+        filename: fname,
+        format: freeBookFormatOf(val.format, fname || path, ct),
         source: String(val.source || fallbackSource).replace(/^\s+|\s+$/g, ""),
         error: "",
         landingUrl: ""
@@ -4002,8 +4044,7 @@ var FREE_GUTENBERG_SOURCE = "Project Gutenberg"
 var FREE_IA_SOURCE = "Internet Archive"
 var FREE_IA_EMPTY = "No free book on the Internet Archive matches that."
 var FREE_IA_ROWS = 30
-var FREE_IA_FORMAT_EPUB_NOTE = "Internet Archive format — EPUB: 1–4 MB. The text was read by machine from a scan, so small slips happen. Project Gutenberg books are always EPUB."
-var FREE_IA_FORMAT_PDF_NOTE = "Internet Archive format — PDF: the scanned pages, 15–30 MB. Project Gutenberg books are always EPUB."
+var FREE_IA_EPUB_OCR_NOTE = "The text was read by machine from a scan, so small slips happen."
 
 // Books are public domain in the USA from 1 January of the 96th year after publication
 // (1930 and earlier in 2026). The core searches with the same year.
@@ -4026,13 +4067,174 @@ function freeBooksCreditLine(cutoff) {
         + y + " or earlier that are free to download). Check the law where you live."
 }
 
+function iaReviewYearNote(cutoff) {
+    var y = Math.floor(Number(cutoff) || 0)
+    if (!(y > 0)) y = iaCutoffYear()
+    return "Year from archive.org, which is often wrong. Share it only if you know it was first published in "
+        + y + " or earlier."
+}
+
 function isArchiveId(raw) {
     var s = typeof raw === "string" ? raw : ""
     return /^[A-Za-z0-9._-]{1,100}$/.test(s) && s !== "." && s !== ".."
 }
 
-function iaFormatNote(format) {
-    return format === "pdf" ? FREE_IA_FORMAT_PDF_NOTE : FREE_IA_FORMAT_EPUB_NOTE
+function readIaFiles(result) {
+    if (!result || !result.ok) {
+        var err = result && result.error ? String(result.error) : ""
+        if (isNoAnswerError(err))
+            return { ok: false, id: "", picked: null, tooBig: false, oversizedBytes: 0, note: "", error: "The Internet Archive did not answer in time. Try again." }
+        return { ok: false, id: "", picked: null, tooBig: false, oversizedBytes: 0, note: "", error: err || "Could not read this book's details from the Internet Archive." }
+    }
+    var val = unwrapJson(result.value)
+    if (!val || typeof val !== "object") {
+        return { ok: false, id: "", picked: null, tooBig: false, oversizedBytes: 0, note: "", error: "Could not read this book's details from the Internet Archive." }
+    }
+    var picked = null
+    if (val.picked && typeof val.picked === "object") {
+        var pf = freeBookFormatOf(val.picked.format, val.picked.name)
+        var ps = Number(val.picked.size)
+        if (pf === "epub" || pf === "pdf") {
+            picked = {
+                format: pf,
+                name: cleanText(val.picked.name, 512),
+                size: (isFinite(ps) && ps > 0) ? Math.floor(ps) : 0
+            }
+        }
+    }
+    var oversized = Number(val.oversizedBytes)
+    return {
+        ok: true,
+        id: cleanText(val.id, 100),
+        picked: picked,
+        tooBig: val.tooBig === true,
+        oversizedBytes: (isFinite(oversized) && oversized > 0) ? Math.floor(oversized) : 0,
+        note: cleanText(val.note, 240),
+        error: ""
+    }
+}
+
+function iaRowSizePreview(info) {
+    if (!info || info.state === "loading")
+        return { text: "Checking size…", large: false, unusable: false }
+    if (info.state === "error")
+        return { text: "Size unknown", large: false, unusable: false }
+    if (info.state === "ready" && info.usable === false) {
+        return {
+            text: cleanText(info.note, 240) || "This book has no EPUB or PDF copy on the Internet Archive.",
+            large: false,
+            unusable: true
+        }
+    }
+    var fmt = freeBookFormatLabel(info.format)
+    var sz = freeBookSizeLabel(info.size)
+    var large = isLargeFreeBook(info.size)
+    var parts = []
+    if (fmt) parts.push(fmt)
+    if (sz) parts.push(sz)
+    if (large) parts.push("large")
+    return {
+        text: parts.length ? parts.join(" · ") : "Size unknown",
+        large: large,
+        unusable: false
+    }
+}
+
+function freeSelectionSummary(selectedBooks, iaFileInfo) {
+    var list = Array.isArray(selectedBooks) ? selectedBooks : []
+    var infos = (iaFileInfo && typeof iaFileInfo === "object") ? iaFileInfo : {}
+    var count = list.length
+    var knownBytes = 0
+    var knownCount = 0
+    var unknownCount = 0
+    var largeCount = 0
+    var i
+    for (i = 0; i < list.length; i++) {
+        var it = list[i]
+        if (!it) continue
+        var bytes = 0
+        if (it.source === "archive") {
+            var info = infos[String(it.id)]
+            if (info && info.state === "ready" && info.usable !== false && Number(info.size) > 0)
+                bytes = Number(info.size)
+        } else if (Number(it.size) > 0) {
+            bytes = Number(it.size)
+        }
+        if (bytes > 0) {
+            knownBytes += bytes
+            knownCount++
+            if (isLargeFreeBook(bytes))
+                largeCount++
+        } else {
+            unknownCount++
+        }
+    }
+    var totalLabel = freeBookSizeLabel(knownBytes)
+    var countText = count + " selected"
+    if (totalLabel)
+        countText += " · about " + totalLabel
+    var largeWarning = ""
+    if (largeCount > 0) {
+        var limitMb = Math.round(FREE_LARGE_BOOK_BYTES / 1000000)
+        largeWarning = (largeCount === 1
+            ? "1 of the picked books is"
+            : (largeCount + " of the picked books are"))
+            + " over " + limitMb + " MB (total about " + totalLabel + ")."
+    }
+    return {
+        count: count,
+        knownBytes: knownBytes,
+        knownCount: knownCount,
+        unknownCount: unknownCount,
+        largeCount: largeCount,
+        countText: countText,
+        largeWarning: largeWarning
+    }
+}
+
+function isArchiveUnusableError(err) {
+    var s = String(err || "").toLowerCase()
+    if (!s) return false
+    return s.indexOf("too big to get") >= 0
+        || s.indexOf("larger than 300 mb") >= 0
+        || s.indexOf("no epub or pdf copy") >= 0
+        || s.indexOf("no epub copy") >= 0
+        || s.indexOf("no pdf copy") >= 0
+        || s.indexOf("no usable") >= 0
+        || s.indexOf("lending-only") >= 0
+        || s.indexOf("not available on the internet archive") >= 0
+        || s.indexOf("no book with this identifier") >= 0
+        || s.indexOf("cannot be checked as free to share") >= 0
+        || s.indexOf("may not be free to share") >= 0
+        || s.indexOf("lists no checksum") >= 0
+}
+
+function isReviewArchiveItem(item) {
+    if (!item || typeof item !== "object") return false
+    return item.source === "archive" || String(item.sourceLabel || "") === FREE_IA_SOURCE
+}
+
+function reviewRowMeta(item) {
+    if (!item || typeof item !== "object") return "from " + FREE_GUTENBERG_SOURCE
+    var parts = []
+    var fmt = freeBookFormatLabel(item.format, item.path, item.contentType)
+    if (fmt) parts.push(fmt)
+    var sz = freeBookSizeLabel(Number(item.size || 0))
+    if (sz) parts.push(sz)
+    var src = item.sourceLabel ? String(item.sourceLabel) : FREE_GUTENBERG_SOURCE
+    parts.push("from " + src)
+    return parts.join(" · ")
+}
+
+function reviewRowOcrNote(item) {
+    if (!isReviewArchiveItem(item)) return ""
+    return freeBookFormatOf(item.format, item.path, item.contentType) === "epub"
+        ? FREE_IA_EPUB_OCR_NOTE : ""
+}
+
+function reviewRowYearNote(item, cutoff) {
+    if (!isReviewArchiveItem(item)) return ""
+    return iaReviewYearNote(cutoff)
 }
 
 // Rows keep the archive.org identifier as a string id.
@@ -4059,6 +4261,7 @@ function readIaSearch(result) {
         if (!title) continue
         var year = Number(item.year)
         var downloads = Number(item.downloads)
+        var fmt = (item.format === "epub" || item.format === "pdf") ? item.format : ""
         seen[id] = true
         out.push({
             id: id,
@@ -4066,7 +4269,8 @@ function readIaSearch(result) {
             authors: cleanText(item.authors, 200),
             year: (isFinite(year) && year >= 1000 && year <= 9999) ? Math.floor(year) : 0,
             language: cleanText(item.language, 24),
-            downloads: (isFinite(downloads) && downloads > 0) ? Math.floor(downloads) : 0
+            downloads: (isFinite(downloads) && downloads > 0) ? Math.floor(downloads) : 0,
+            format: fmt
         })
     }
     return { ok: true, rows: out, error: "" }
@@ -4155,7 +4359,8 @@ function mergeFreeBookRows(pgRows, iaRows) {
             authors: cleanText(r.authors, 200),
             language: cleanText(r.language, 24),
             issued: cleanText(r.issued, 32),
-            year: 0
+            year: 0,
+            format: "epub"
         })
     }
     var ia = Array.isArray(iaRows) ? iaRows : []
@@ -4173,7 +4378,8 @@ function mergeFreeBookRows(pgRows, iaRows) {
             language: cleanText(r.language, 24),
             issued: "",
             year: (isFinite(year) && year >= 1000 && year <= 9999) ? Math.floor(year) : 0,
-            downloads: (isFinite(downloads) && downloads > 0) ? Math.floor(downloads) : 0
+            downloads: (isFinite(downloads) && downloads > 0) ? Math.floor(downloads) : 0,
+            format: (r.format === "epub" || r.format === "pdf") ? r.format : ""
         })
     }
     return out
@@ -4272,8 +4478,27 @@ function toggleBatchSelection(selected, row, cap) {
     if (src) entry.source = src
     var year = Number(row.year)
     if (isFinite(year) && year > 0) entry.year = Math.floor(year)
+    var sz = Number(row.size)
+    if (isFinite(sz) && sz > 0) entry.size = Math.floor(sz)
     list.push(entry)
     return { selected: list, changed: true, capped: false, message: "" }
+}
+
+function removeBatchSelection(selected, id, source) {
+    var list = Array.isArray(selected) ? selected.slice() : []
+    var want = String(id === null || id === undefined ? "" : id)
+    if (!want) return list
+    var wantSrc = cleanText(source, 32)
+    var out = []
+    var i
+    for (i = 0; i < list.length; i++) {
+        var it = list[i]
+        if (!it) continue
+        if (String(it.id) === want && (!wantSrc || cleanText(it.source, 32) === wantSrc))
+            continue
+        out.push(it)
+    }
+    return out
 }
 
 function createBatchGetPlan(rows, cap) {
@@ -4429,6 +4654,8 @@ function recordBatchGetResult(state, ok, payload) {
             nextFetched.push({
                 key: srcKey + ":" + nextFetched.length,
                 id: cur.id,
+                source: cur.source || (fallbackSource === FREE_IA_SOURCE ? "archive" : ""),
+                format: freeBookFormatOf(payload.format, payload.path, payload.contentType),
                 path: String(payload.path),
                 size: Math.max(0, Math.floor(Number(payload.size) || 0)),
                 title: cleanText(payload.title || cur.title || titleFromFilename(payload.path), TITLE_MAX),

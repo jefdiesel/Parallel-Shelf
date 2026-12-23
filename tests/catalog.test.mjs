@@ -2903,8 +2903,7 @@ test("Internet Archive rows, covers, cutoff and credit line", () => {
   assert.equal(c.readIaCover({ ok: true, value: { dataUrl: "data:text/html;base64,PGh0bWw+" } }), "")
   assert.equal(c.readIaCover({ ok: true, value: { dataUrl: "https://archive.org/services/img/x" } }), "")
   assert.equal(c.readIaCover({ ok: false, error: "boom" }), "")
-  assert.match(c.iaFormatNote("epub"), /read by machine/)
-  assert.match(c.iaFormatNote("pdf"), /scanned pages/)
+  assert.equal(c.FREE_IA_EPUB_OCR_NOTE, "The text was read by machine from a scan, so small slips happen.")
 
   // An IA download goes through the same file reader as Gutenberg's, with its own source label.
   const fb = c.readFreeBookFile({
@@ -3067,15 +3066,11 @@ test("unified free books helpers: merge order, source labels, search status, cre
     /Neither Project Gutenberg nor the Internet Archive/
   )
 
-  // Combined credit line & format note mention both sources clearly
+  // Combined credit line mentions both sources clearly
   const credit = c.freeBooksCreditLine(1930)
   assert.match(credit, /Project Gutenberg/)
   assert.match(credit, /Internet Archive/)
   assert.match(credit, /1930 or earlier that are free to download/)
-  assert.match(c.iaFormatNote("epub"), /Internet Archive/)
-  assert.match(c.iaFormatNote("epub"), /Project Gutenberg books are always EPUB/)
-  assert.match(c.iaFormatNote("pdf"), /Internet Archive/)
-  assert.match(c.iaFormatNote("pdf"), /Project Gutenberg books are always EPUB/)
 
   // Mixed selection keeps both sources separate even with matching id ("1342")
   let sel = []
@@ -3101,4 +3096,137 @@ test("unified free books helpers: merge order, source labels, search status, cre
   assert.equal(st.fetched.length, 1)
   assert.equal(st.sourceErrors["gutenberg:1342"], undefined)
   assert.equal(st.sourceErrors["archive:1342"], "Lending only.")
+})
+
+test("Round 4 IA helpers: size preview, >20 MB warning, selection totals, unusable errors, and review notes", () => {
+  // Single named 20 MB threshold constant
+  assert.equal(c.FREE_LARGE_BOOK_BYTES, 20000000)
+  assert.equal(c.isLargeFreeBook(20000000), false)
+  assert.equal(c.isLargeFreeBook(20000001), true)
+  assert.equal(c.isLargeFreeBook(36016811), true)
+
+  // Format and size labels
+  assert.equal(c.freeBookSizeLabel(864127), "0.9 MB")
+  assert.equal(c.freeBookSizeLabel(2264137), "2.3 MB")
+  assert.equal(c.freeBookSizeLabel(20400000), "20.4 MB")
+  assert.equal(c.freeBookSizeLabel(36016811), "36 MB")
+  assert.equal(c.freeBookSizeLabel(864127 + 36016811), "37 MB")
+  assert.equal(c.freeBookSizeLabel(45000), "45 KB")
+  assert.equal(c.freeBookFormatLabel("epub", ""), "EPUB")
+  assert.equal(c.freeBookFormatLabel("pdf", ""), "PDF")
+  assert.equal(c.freeBookFormatLabel("", "/x/book.pdf"), "PDF")
+  assert.equal(c.freeBookFormatLabel("", "/x/book.epub"), "EPUB")
+
+  // readIaFiles unwraps picked file, too-big refusal, and errors
+  const okEpub = c.readIaFiles({
+    ok: true,
+    value: {
+      id: "hemingway_202012",
+      picked: { format: "epub", name: "hemingway.epub", size: 864127 },
+      note: "",
+    },
+  })
+  assert.equal(okEpub.ok, true)
+  same(okEpub.picked, { format: "epub", name: "hemingway.epub", size: 864127 })
+
+  const tooBig = c.readIaFiles({
+    ok: true,
+    value: {
+      id: "giantbook",
+      tooBig: true,
+      oversizedBytes: 503868692,
+      note: "This book is too big to get (504 MB).",
+    },
+  })
+  assert.equal(tooBig.ok, true)
+  assert.equal(tooBig.picked, null)
+  assert.equal(tooBig.tooBig, true)
+  assert.equal(tooBig.note, "This book is too big to get (504 MB).")
+
+  assert.match(c.readIaFiles({ ok: false, error: "timeout" }).error, /did not answer in time/)
+
+  // Row size preview states
+  same(c.iaRowSizePreview(null), { text: "Checking size…", large: false, unusable: false })
+  same(c.iaRowSizePreview({ state: "loading" }), { text: "Checking size…", large: false, unusable: false })
+  same(c.iaRowSizePreview({ state: "error" }), { text: "Size unknown", large: false, unusable: false })
+  same(c.iaRowSizePreview({ state: "ready", usable: true, format: "epub", size: 864127 }),
+       { text: "EPUB · 0.9 MB", large: false, unusable: false })
+  same(c.iaRowSizePreview({ state: "ready", usable: true, format: "pdf", size: 36016811 }),
+       { text: "PDF · 36 MB · large", large: true, unusable: false })
+  same(c.iaRowSizePreview({ state: "ready", usable: false, note: "This book is too big to get (504 MB)." }),
+       { text: "This book is too big to get (504 MB).", large: false, unusable: true })
+
+  // Selection bar totals and >20 MB warning
+  const infos = {
+    hemingway_202012: { state: "ready", usable: true, format: "epub", size: 864127 },
+    dli_book: { state: "ready", usable: true, format: "pdf", size: 36016811 },
+    dli_book2: { state: "ready", usable: true, format: "pdf", size: 37153489 },
+    err_book: { state: "error" },
+  }
+  const pgOnly = c.freeSelectionSummary([{ id: 1342, source: "gutenberg" }], infos)
+  assert.equal(pgOnly.countText, "1 selected")
+  assert.equal(pgOnly.largeWarning, "")
+
+  const pgWithSize = c.freeSelectionSummary([{ id: 1342, source: "gutenberg", size: 1500000 }], infos)
+  assert.equal(pgWithSize.countText, "1 selected · about 1.5 MB")
+  assert.equal(pgWithSize.largeWarning, "")
+
+  const mixedOneLarge = c.freeSelectionSummary([
+    { id: "hemingway_202012", source: "archive" },
+    { id: "dli_book", source: "archive" },
+  ], infos)
+  assert.equal(mixedOneLarge.countText, "2 selected · about 37 MB")
+  assert.equal(mixedOneLarge.largeCount, 1)
+  assert.equal(mixedOneLarge.largeWarning, "1 of the picked books is over 20 MB (total about 37 MB).")
+
+  const twoLarge = c.freeSelectionSummary([
+    { id: "dli_book", source: "archive" },
+    { id: "dli_book2", source: "archive" },
+    { id: 1342, source: "gutenberg" },
+  ], infos)
+  assert.equal(twoLarge.countText, "3 selected · about 73 MB")
+  assert.equal(twoLarge.largeCount, 2)
+  assert.equal(twoLarge.largeWarning, "2 of the picked books are over 20 MB (total about 73 MB).")
+
+  const onlyUnknown = c.freeSelectionSummary([{ id: "err_book", source: "archive" }], infos)
+  assert.equal(onlyUnknown.countText, "1 selected")
+  assert.equal(onlyUnknown.largeWarning, "")
+
+  // Unusable error classifier (permanent vs transient)
+  assert.equal(c.isArchiveUnusableError("This book is too big to get (504 MB)."), true)
+  assert.equal(c.isArchiveUnusableError("This book is lending-only on the Internet Archive, so it cannot be downloaded."), true)
+  assert.equal(c.isArchiveUnusableError("This book has no EPUB or PDF copy on the Internet Archive."), true)
+  assert.equal(c.isArchiveUnusableError("This book is not available on the Internet Archive."), true)
+  assert.equal(c.isArchiveUnusableError("The Internet Archive is busy; try again in a minute."), false)
+  assert.equal(c.isArchiveUnusableError("The download timed out. Try again."), false)
+
+  // removeBatchSelection clears only the matching (id, source)
+  const remaining = c.removeBatchSelection([
+    { id: "1342", source: "gutenberg" },
+    { id: "1342", source: "archive" },
+  ], "1342", "archive")
+  assert.equal(remaining.length, 1)
+  assert.equal(remaining[0].source, "gutenberg")
+
+  // Review list metadata, machine-read note (IA EPUB only), and year note (IA only)
+  const iaEpubRow = { source: "archive", sourceLabel: "Internet Archive", format: "epub", path: "/s/h.epub", size: 864127 }
+  const iaPdfRow = { source: "archive", sourceLabel: "Internet Archive", format: "pdf", path: "/s/d.pdf", size: 36016811 }
+  const pgEpubRow = { source: "gutenberg", sourceLabel: "Project Gutenberg", format: "epub", path: "/s/pg.epub", size: 500000 }
+  const doiPdfRow = { source: "", sourceLabel: "OpenAlex (open access)", format: "pdf", path: "/s/p.pdf", size: 2100000 }
+
+  assert.equal(c.reviewRowMeta(iaEpubRow), "EPUB · 0.9 MB · from Internet Archive")
+  assert.equal(c.reviewRowMeta(iaPdfRow), "PDF · 36 MB · from Internet Archive")
+  assert.equal(c.reviewRowMeta(pgEpubRow), "EPUB · 0.5 MB · from Project Gutenberg")
+  assert.equal(c.reviewRowMeta(doiPdfRow), "PDF · 2.1 MB · from OpenAlex (open access)")
+
+  assert.equal(c.reviewRowOcrNote(iaEpubRow), "The text was read by machine from a scan, so small slips happen.")
+  assert.equal(c.reviewRowOcrNote(iaPdfRow), "")
+  assert.equal(c.reviewRowOcrNote(pgEpubRow), "")
+  assert.equal(c.reviewRowOcrNote(doiPdfRow), "")
+
+  const wantYearNote = "Year from archive.org, which is often wrong. Share it only if you know it was first published in 1930 or earlier."
+  assert.equal(c.reviewRowYearNote(iaEpubRow, 1930), wantYearNote)
+  assert.equal(c.reviewRowYearNote(iaPdfRow, 1930), wantYearNote)
+  assert.equal(c.reviewRowYearNote(pgEpubRow, 1930), "")
+  assert.equal(c.reviewRowYearNote(doiPdfRow, 1930), "")
 })

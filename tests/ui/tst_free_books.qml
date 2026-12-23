@@ -110,16 +110,17 @@ Item {
             waitForRendering(fb.bookSearchButton)
             mouseClick(fb.bookSearchButton)
 
-            // Immediate feedback: first use updates catalog and disables controls.
+            // Immediate feedback: starts both Project Gutenberg and Internet Archive at once.
             compare(fb.busy, true)
             compare(fb.bookSearchButton.enabled, false)
             compare(fb.bookSearchButton.text, "Searching…")
-            compare(fb.bookStatusLabel.text, Catalog.FREE_CATALOG_UPDATING)
+            compare(fb.bookStatusLabel.text, "Searching Project Gutenberg and the Internet Archive…")
 
-            // Complete freeCatalogUpdate -> starts freeCatalogSearch
-            flushFree(ana, 1)
-            tryVerify(function () { return fb.bookStatusLabel.text === "Searching…" }, 3000,
-                      "catalog update finishes and search begins")
+            // Complete freeCatalogUpdate + iaSearch -> freeCatalogSearch begins
+            flushFree(ana, 2)
+            tryVerify(function () { return ana.basecamp.heldFreeBookSteps.length >= 1 }, 3000,
+                      "catalog update finishes and Gutenberg search begins")
+            compare(fb.bookStatusLabel.text, "Searching Project Gutenberg and the Internet Archive…")
             compare(fb.busy, true)
             compare(fb.bookSearchButton.enabled, false)
 
@@ -129,6 +130,7 @@ Item {
                       "search shows matching row")
             compare(fb.bookRows[0].title, "Pride and Prejudice")
             compare(fb.bookRows[0].authors, "Austen, Jane, 1775-1817")
+            compare(fb.bookStatusLabel.text, "1 book found (1 from Project Gutenberg, 0 from the Internet Archive)")
             compare(fb.bookSearchButton.enabled, true)
 
             // Press Get -> immediate busy feedback, disabled button
@@ -172,7 +174,7 @@ Item {
             fb = openFreeBooks(ana)
             fb.bookSearchInput.text = "zzzz-no-such-book"
             mouseClick(fb.bookSearchButton)
-            tryVerify(function () { return !fb.busy && fb.bookStatusLabel.text === Catalog.FREE_BOOKS_EMPTY }, 3000,
+            tryVerify(function () { return !fb.busy && fb.bookStatusLabel.text === "No free books found for “zzzz-no-such-book”." }, 3000,
                       "empty search shows plain message")
         }
 
@@ -240,23 +242,21 @@ Item {
             var fb = openFreeBooks(ana)
             var up = ana.shelf.uploadPanel
 
-            // Switch to DOI tab
-            mouseClick(fb.doiTabButton)
-            compare(fb.tab, "doi")
-
-            // 1. DOI with no free copy shows the plain message
-            fb.doiInput.text = "https://doi.org/10.1038/closed123"
-            mouseClick(fb.doiFindButton)
+            // 1. DOI with no free copy shows the plain message directly from the single search box
+            fb.bookSearchInput.text = "https://doi.org/10.1038/closed123"
+            mouseClick(fb.bookSearchButton)
             tryVerify(function () { return !fb.busy && fb.doiPaper !== null }, 3000, "closed paper loaded")
-            compare(fb.doiStatusLabel.text, Catalog.FREE_DOI_NO_COPY)
+            compare(fb.showingDoi, true)
+            compare(fb.creditLabel.text, Catalog.FREE_DOI_CREDIT)
+            compare(fb.bookStatusLabel.text, Catalog.FREE_DOI_NO_COPY)
             compare(fb.getPdfButton.visible, false)
             var noCopyLabel = findChild(fb, "shelf.free.noFreeCopy")
             verify(noCopyLabel !== null && noCopyLabel.visible, "no free copy message visible")
 
             // 2. DOI where every PDF link fails shows plain error + selectable landing URL,
             //    and leaves no half-filled Add form.
-            fb.doiInput.text = "10.1038/allfail789"
-            mouseClick(fb.doiFindButton)
+            fb.bookSearchInput.text = "10.1038/allfail789"
+            mouseClick(fb.bookSearchButton)
             tryVerify(function () {
                 return !fb.busy && fb.doiPaper !== null && fb.doiPaper.doi === "10.1038/allfail789"
             }, 3000, "allfail paper loaded")
@@ -265,7 +265,7 @@ Item {
             tryVerify(function () {
                 return !fb.busy && fb.failedLandingUrl.length > 0
             }, 5000, "failed PDF download shows landing URL")
-            compare(fb.doiStatusLabel.text, "This link gives a web page, not a PDF.")
+            compare(fb.bookStatusLabel.text, "This link gives a web page, not a PDF.")
             compare(fb.landingUrlInput.text, "https://journal.example.org/article/789")
             compare(fb.landingUrlInput.readOnly, true)
             compare(fb.landingUrlInput.selectByMouse, true)
@@ -275,8 +275,8 @@ Item {
             compare(up.authorInput.text, "")
 
             // 3. DOI where first pdfUrl fails and second succeeds fills the Add form
-            fb.doiInput.text = "10.1038/open456"
-            mouseClick(fb.doiFindButton)
+            fb.bookSearchInput.text = "10.1038/open456"
+            mouseClick(fb.bookSearchButton)
             tryVerify(function () {
                 return !fb.busy && fb.doiPaper !== null && fb.doiPaper.doi === "10.1038/open456"
             }, 3000, "open456 paper loaded")
@@ -429,21 +429,11 @@ Item {
                        "search button does not clip at width " + w)
                 verify(fb.closeButton.visible && fb.closeButton.height >= 44,
                        "close button tap target valid at width " + w)
-                // Also test switching to DOI tab at this width
-                mouseClick(fb.doiTabButton)
-                compare(fb.tab, "doi")
-                verify(fb.doiInput.width >= 80, "DOI field usable at width " + w)
-                verify(fb.doiFindButton.x + fb.doiFindButton.width <= fb.width,
-                       "DOI Find button does not clip at width " + w)
-                // And the Internet Archive tab
-                waitForRendering(fb.iaTabButton)
-                mouseClick(fb.iaTabButton)
-                compare(fb.tab, "ia")
-                verify(fb.iaSearchInput.width >= 80, "Internet Archive field usable at width " + w)
-                verify(fb.iaSearchButton.x + fb.iaSearchButton.width <= fb.width,
-                       "Internet Archive Search button does not clip at width " + w)
-                verify(fb.iaCreditLabel.visible && fb.iaCreditLabel.height > 0,
-                       "Internet Archive credit line shown at width " + w)
+                verify(fb.creditLabel.visible && fb.creditLabel.height > 0,
+                       "combined credit line shown at width " + w)
+                compare(findChild(fb, "shelf.free.tabBooks"), null, "no Books tab button")
+                compare(findChild(fb, "shelf.free.tabIa"), null, "no IA tab button")
+                compare(findChild(fb, "shelf.free.tabDoi"), null, "no DOI tab button")
                 fb.close()
             }
         }
@@ -491,36 +481,38 @@ Item {
             var fb = openFreeBooks(ana)
             var up = ana.shelf.uploadPanel
 
-            waitForRendering(fb.iaTabButton)
-            mouseClick(fb.iaTabButton)
-            compare(fb.tab, "ia")
-            compare(fb.iaCreditLabel.text, Catalog.iaCreditLine(Catalog.iaCutoffYear()))
-            verify(fb.iaCreditLabel.text.indexOf("Books from the Internet Archive (archive.org). Only books published ") === 0,
-                   "credit line names the Internet Archive and the cutoff year")
+            compare(fb.creditLabel.text, Catalog.freeBooksCreditLine(Catalog.iaCutoffYear()))
+            verify(fb.creditLabel.text.indexOf("Project Gutenberg") >= 0
+                   && fb.creditLabel.text.indexOf("Internet Archive") >= 0,
+                   "credit line names Project Gutenberg and the Internet Archive with cutoff year")
 
-            // Search: immediate feedback, then rows with title, author and year.
-            fb.iaSearchInput.text = "pride austen"
+            // Search: immediate feedback, then rows with title, author, year and source label.
+            fb.bookSearchInput.text = "pride austen"
             ana.basecamp.holdFreeBookCalls = true
-            waitForRendering(fb.iaSearchButton)
-            mouseClick(fb.iaSearchButton)
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
             compare(fb.busy, true)
-            compare(fb.iaSearchButton.enabled, false)
-            compare(fb.iaSearchButton.text, "Searching…")
-            compare(fb.iaStatusLabel.text, "Searching…")
-            // The call can wait a moment behind the app's own start-up core reads (Library's core queue).
+            compare(fb.bookSearchButton.enabled, false)
+            compare(fb.bookSearchButton.text, "Searching…")
+            compare(fb.bookStatusLabel.text, "Searching Project Gutenberg and the Internet Archive…")
+            // Both freeCatalogUpdate and iaSearch reach the core.
             tryVerify(function () { return countCalls(ana, "parallel_shelf_core", "iaSearch") === 1 }, 5000,
-                      "the search reaches the core")
-            ana.basecamp.flushFreeBookCalls(1)
-            tryVerify(function () { return !fb.busy && fb.iaRows.length === 3 }, 3000, "3 Internet Archive rows found")
-            compare(countCalls(ana, "parallel_shelf_core", "iaSearch"), 1, "one request per search press")
-            compare(fb.iaStatusLabel.text, "3 books found.")
-            compare(fb.iaSearchButton.text, "Search")
+                      "the IA search reaches the core")
+            ana.basecamp.holdFreeBookCalls = false
+            ana.basecamp.flushFreeBookCalls()
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 3 }, 3000, "3 Internet Archive rows found")
+            compare(countCalls(ana, "parallel_shelf_core", "iaSearch"), 1, "one IA request per search press")
+            compare(fb.bookStatusLabel.text, "3 books found (0 from Project Gutenberg, 3 from the Internet Archive)")
+            compare(fb.bookSearchButton.text, "Search")
             var meta = null
+            var srcLabel = null
             tryVerify(function () {
-                meta = findChild(fb, "shelf.free.ia.meta.prideprejudice00aust")
-                return meta !== null && meta.visible
+                meta = findChild(fb, "shelf.free.meta.prideprejudice00aust")
+                srcLabel = findChild(fb, "shelf.free.source.prideprejudice00aust")
+                return meta !== null && meta.visible && srcLabel !== null && srcLabel.visible
             }, 3000, "row for prideprejudice00aust drawn")
-            compare(meta.text, "Austen, Jane, 1775-1817; Thomson, Hugh, 1860-1920, ill · 1894")
+            compare(meta.text, "Austen, Jane, 1775-1817; Thomson, Hugh, 1860-1920, ill")
+            compare(srcLabel.text, "· 1894 · Internet Archive")
             // Covers come through the core for drawn rows; nothing is downloaded.
             tryVerify(function () {
                 var img = findChild(fb, "shelf.free.ia.cover.prideprejudice00aust")
@@ -530,16 +522,18 @@ Item {
             compare(countCalls(ana, "parallel_shelf_core", "iaFiles"), 0, "searching reads no book details")
 
             // Pick two books, then PDF.
-            var c1 = findChild(fb, "shelf.free.ia.check.prideprejudice00aust")
-            var c2 = findChild(fb, "shelf.free.ia.check.prideprejudiceno00austuoft")
+            var c1 = findChild(fb, "shelf.free.check.prideprejudice00aust")
+            var c2 = findChild(fb, "shelf.free.check.prideprejudiceno00austuoft")
             verify(c1 && c2, "check boxes drawn")
             waitForRendering(c1)
             mouseClick(c1)
             mouseClick(c2)
-            compare(fb.iaSelected.length, 2)
-            compare(fb.iaSelectedCountLabel.text, "2 selected")
-            compare(fb.iaGetSelectedButton.text, "Get 2 books")
+            compare(fb.selectedBooks.length, 2)
+            compare(fb.selectedCountLabel.text, "2 selected")
+            compare(fb.getSelectedButton.text, "Get 2 books")
             compare(fb.iaFormat, "epub", "EPUB is the default")
+            compare(fb.iaEpubButton.visible, true)
+            compare(fb.iaPdfButton.visible, true)
             compare(fb.iaFormatNoteLabel.text, Catalog.FREE_IA_FORMAT_EPUB_NOTE)
             waitForRendering(fb.iaPdfButton)
             mouseClick(fb.iaPdfButton)
@@ -548,17 +542,18 @@ Item {
             compare(fb.iaFormatNoteLabel.text, Catalog.FREE_IA_FORMAT_PDF_NOTE)
 
             // Get: immediate feedback and step progress, one book at a time.
-            waitForRendering(fb.iaGetSelectedButton)
-            mouseClick(fb.iaGetSelectedButton)
+            ana.basecamp.holdFreeBookCalls = true
+            waitForRendering(fb.getSelectedButton)
+            mouseClick(fb.getSelectedButton)
             compare(fb.batchGetting, true)
-            compare(fb.iaGetSelectedButton.enabled, false)
-            compare(fb.iaGetSelectedButton.text, "Getting…")
+            compare(fb.getSelectedButton.enabled, false)
+            compare(fb.getSelectedButton.text, "Getting…")
             compare(fb.iaPdfButton.enabled, false, "format is fixed while getting")
-            compare(fb.iaStatusLabel.text, "Getting 1 of 2: Pride and prejudice…")
+            compare(fb.bookStatusLabel.text, "Getting 1 of 2: Pride and prejudice…")
             tryVerify(function () { return countCalls(ana, "parallel_shelf_core", "fetchArchiveToDir") === 1 }, 5000,
                       "the first download reaches the core")
             ana.basecamp.flushFreeBookCalls(1)
-            tryVerify(function () { return fb.iaStatusLabel.text === "Getting 2 of 2: Pride and prejudice : a novel…" }, 5000,
+            tryVerify(function () { return fb.bookStatusLabel.text === "Getting 2 of 2: Pride and prejudice : a novel…" }, 5000,
                       "step 2 progress shown")
             ana.basecamp.holdFreeBookCalls = false
             ana.basecamp.flushFreeBookCalls()
@@ -614,48 +609,46 @@ Item {
             })
             var fb = openFreeBooks(ana)
             var up = ana.shelf.uploadPanel
-            waitForRendering(fb.iaTabButton)
-            mouseClick(fb.iaTabButton)
 
-            waitForRendering(fb.iaSearchButton)
-            mouseClick(fb.iaSearchButton)
-            compare(fb.iaStatusLabel.text, "Type a title or author to search.")
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            compare(fb.bookStatusLabel.text, "Type a title, author or DOI to search.")
             compare(countCalls(ana, "parallel_shelf_core", "iaSearch"), 0, "an empty search asks nothing")
 
-            fb.iaSearchInput.text = "lending"
-            mouseClick(fb.iaSearchButton)
+            fb.bookSearchInput.text = "lending"
+            mouseClick(fb.bookSearchButton)
             tryVerify(function () {
-                return !fb.busy && fb.iaStatusLabel.text === "The Internet Archive is busy; try again in a minute."
-            }, 3000, "a search error from the core is shown plainly")
+                return !fb.busy && fb.bookStatusLabel.text.indexOf("The Internet Archive did not answer.") >= 0
+            }, 3000, "a search error from IA is shown plainly")
             compare(fb.iaRows.length, 0)
-            compare(fb.iaSearchButton.enabled, true)
-            compare(fb.iaSearchButton.text, "Search")
+            compare(fb.bookSearchButton.enabled, true)
+            compare(fb.bookSearchButton.text, "Search")
 
             ana.basecamp.iaSearchError = ""
-            mouseClick(fb.iaSearchButton)
-            tryVerify(function () { return !fb.busy && fb.iaRows.length === 1 }, 3000, "search works again")
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 1 }, 3000, "search works again")
             var check1 = null
             tryVerify(function () {
-                check1 = findChild(fb, "shelf.free.ia.check.lendingonly00")
+                check1 = findChild(fb, "shelf.free.check.lendingonly00")
                 return check1 !== null && check1.visible
             }, 3000)
             waitForRendering(check1)
             mouseClick(check1)
-            compare(fb.iaGetSelectedButton.text, "Get 1 book")
-            mouseClick(fb.iaGetSelectedButton)
+            compare(fb.getSelectedButton.text, "Get 1 book")
+            mouseClick(fb.getSelectedButton)
             tryVerify(function () {
-                return !fb.busy && fb.iaStatusLabel.text === "This book is lending-only on the Internet Archive, so it cannot be downloaded."
+                return !fb.busy && fb.bookStatusLabel.text === "This book is lending-only on the Internet Archive, so it cannot be downloaded."
             }, 5000, "a download error from the core is shown plainly")
-            var rowErr = findChild(fb, "shelf.free.ia.rowError.lendingonly00")
+            var rowErr = findChild(fb, "shelf.free.rowError.lendingonly00")
             verify(rowErr && rowErr.visible && rowErr.text.indexOf("lending-only") >= 0, "the row says why")
             verify(fb.picking, "the search stays open")
             compare(up.batchItems.length, 0, "nothing staged")
             compare(ana.shelf.library.fetchingChain, false)
-            compare(fb.iaGetSelectedButton.enabled, true, "Get can be pressed again")
+            compare(fb.getSelectedButton.enabled, true, "Get can be pressed again")
 
-            fb.iaSearchInput.text = "zzzz-no-such-book"
-            mouseClick(fb.iaSearchButton)
-            tryVerify(function () { return !fb.busy && fb.iaStatusLabel.text === Catalog.FREE_IA_EMPTY }, 3000,
+            fb.bookSearchInput.text = "zzzz-no-such-book"
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookStatusLabel.text === "No free books found for “zzzz-no-such-book”." }, 3000,
                       "no match says so plainly")
         }
 
@@ -1059,14 +1052,13 @@ Item {
             var fb = openFreeBooks(ana)
             var up = ana.shelf.uploadPanel
 
-            mouseClick(fb.doiTabButton)
-            compare(fb.tab, "doi")
-            fb.doiInput.text = "10.1038/oa1\n10.1038/closed2\n10.1038/oa3"
-            compare(fb.doiFindButton.text, "Get 3 papers")
-            waitForRendering(fb.doiFindButton)
-            mouseClick(fb.doiFindButton)
+            fb.bookSearchInput.text = "10.1038/oa1\n10.1038/closed2\n10.1038/oa3"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
             tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 2 }, 10000,
                       "2 open-access DOIs enter the Review list while closed DOI is skipped")
+            compare(countCalls(ana, "parallel_shelf_core", "freeCatalogSearch"), 0, "DOI lines make no Gutenberg search")
+            compare(countCalls(ana, "parallel_shelf_core", "iaSearch"), 0, "DOI lines make no IA search")
             compare(up.batchItems[0].title, "Paper One")
             compare(up.batchItems[1].title, "Paper Three")
             var meta0 = findChild(up, "shelf.add.batchMeta.0")
@@ -1084,7 +1076,6 @@ Item {
                 { id: 501, title: "Retry Single", authors: "Jane", language: "en", issued: "2000-01-01" }
             ]
             fb = openFreeBooks(ana)
-            mouseClick(findChild(fb, "shelf.free.tabBooks"))
             fb.bookSearchInput.text = "retry"
             waitForRendering(fb.bookSearchButton)
             mouseClick(fb.bookSearchButton)
@@ -1174,23 +1165,21 @@ Item {
                 var fb = openFreeBooks(ana)
                 var up = ana.shelf.uploadPanel
 
-                waitForRendering(fb.iaTabButton)
-                mouseClick(fb.iaTabButton)
-                fb.iaSearchInput.text = title
-                waitForRendering(fb.iaSearchButton)
-                mouseClick(fb.iaSearchButton)
-                tryVerify(function () { return !fb.busy && fb.iaRows.length === 1 }, 5000, label + ": search found book")
+                fb.bookSearchInput.text = title
+                waitForRendering(fb.bookSearchButton)
+                mouseClick(fb.bookSearchButton)
+                tryVerify(function () { return !fb.busy && fb.bookRows.length === 1 }, 5000, label + ": search found book")
                 var cb = null
                 tryVerify(function () {
-                    cb = findChild(fb, "shelf.free.ia.check." + iaId)
+                    cb = findChild(fb, "shelf.free.check." + iaId)
                     return cb !== null && cb.visible
                 }, 3000)
                 waitForRendering(cb)
                 mouseClick(cb)
                 waitForRendering(fb.iaPdfButton)
                 mouseClick(fb.iaPdfButton)
-                waitForRendering(fb.iaGetSelectedButton)
-                mouseClick(fb.iaGetSelectedButton)
+                waitForRendering(fb.getSelectedButton)
+                mouseClick(fb.getSelectedButton)
                 tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 1 }, 10000,
                           label + ": PDF staged")
                 waitForRendering(up.batchShareButton)
@@ -1240,23 +1229,21 @@ Item {
             var up = ana.shelf.uploadPanel
 
             // Single IA share via batch flow (1 book) and direct library.share() both clear archiveIdByPath.
-            waitForRendering(fb.iaTabButton)
-            mouseClick(fb.iaTabButton)
-            fb.iaSearchInput.text = "IA"
-            waitForRendering(fb.iaSearchButton)
-            mouseClick(fb.iaSearchButton)
-            tryVerify(function () { return !fb.busy && fb.iaRows.length === 3 }, 5000)
+            fb.bookSearchInput.text = "IA"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 3 }, 5000)
 
-            var c1 = findChild(fb, "shelf.free.ia.check.batchbook01")
-            var c2 = findChild(fb, "shelf.free.ia.check.batchbook02")
+            var c1 = findChild(fb, "shelf.free.check.batchbook01")
+            var c2 = findChild(fb, "shelf.free.check.batchbook02")
             verify(c1 && c2)
             waitForRendering(c1)
             mouseClick(c1)
             mouseClick(c2)
             waitForRendering(fb.iaPdfButton)
             mouseClick(fb.iaPdfButton)
-            waitForRendering(fb.iaGetSelectedButton)
-            mouseClick(fb.iaGetSelectedButton)
+            waitForRendering(fb.getSelectedButton)
+            mouseClick(fb.getSelectedButton)
             tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 2 }, 10000)
             var p1 = Catalog.pathOf(up.batchItems[0].path)
             var p2 = Catalog.pathOf(up.batchItems[1].path)
@@ -1282,6 +1269,366 @@ Item {
             tryVerify(function () { return !lib.sharing && lib.works.length === 3 }, 20000, "single IA book shared")
             compare(Object.keys(lib.archiveIdByPath).length, 0,
                     "single share drops archiveIdByPath entry after sharing")
+        }
+
+        // ---- Unified one-search tests (Round 3) ---------------------------
+
+        function test_unified_search_shows_both_sources_labelled_gutenberg_first() {
+            var pgRows = [
+                { id: 1342, title: "Pride and Prejudice", authors: "Austen, Jane", language: "en", issued: "1998-06-01" },
+                { id: 42671, title: "Pride and Prejudice (Alt)", authors: "Austen, Jane", language: "en", issued: "2013-01-01" }
+            ]
+            var iaRows = [
+                { id: "prideprejudice00aust", title: "Pride and prejudice", authors: "Austen, Jane", year: 1894, language: "eng", downloads: 100 },
+                { id: "prideprejudiceno00austuoft", title: "Pride and prejudice : a novel", authors: "Austen, Jane", year: 1833, language: "eng", downloads: 50 }
+            ]
+            var ana = install({
+                sandboxImagesEnabled: true,
+                holdFreeBookCalls: true,
+                freeCatalogRows: pgRows,
+                freeCatalogUpdateResult: { rows: 2, fetchedAt: 1734600000 },
+                iaSearchRows: iaRows
+            })
+            var fb = openFreeBooks(ana)
+
+            // Placeholder, focus on open, and no tab buttons.
+            compare(fb.bookSearchInput.placeholder, "Title, author or DOI")
+            tryVerify(function () { return fb.bookSearchInput.editing }, 2000, "search field gets focus on open")
+            compare(findChild(fb, "shelf.free.tabBooks"), null)
+            compare(findChild(fb, "shelf.free.tabIa"), null)
+            compare(findChild(fb, "shelf.free.tabDoi"), null)
+
+            // Pressing Enter starts both searches at once.
+            fb.bookSearchInput.text = "pride"
+            fb.bookSearchInput.accepted()
+            compare(fb.busy, true)
+            compare(fb.bookSearchButton.enabled, false)
+            compare(fb.bookSearchButton.text, "Searching…")
+            compare(fb.bookStatusLabel.text, "Searching Project Gutenberg and the Internet Archive…")
+            tryVerify(function () { return ana.basecamp.heldFreeBookSteps.length === 2 }, 5000,
+                      "both Project Gutenberg and Internet Archive calls start at once")
+            compare(countCalls(ana, "parallel_shelf_core", "freeCatalogUpdate"), 1)
+            compare(countCalls(ana, "parallel_shelf_core", "iaSearch"), 1)
+
+            // Flush both initial calls (freeCatalogUpdate + iaSearch): IA rows appear immediately while PG search runs.
+            ana.basecamp.flushFreeBookCalls(2)
+            tryVerify(function () { return fb.bookRows.length === 2 }, 3000,
+                      "Internet Archive rows show as soon as they arrive")
+            compare(fb.busy, true, "still searching Project Gutenberg")
+            compare(fb.bookStatusLabel.text, "Searching Project Gutenberg and the Internet Archive…")
+
+            // Flush Gutenberg search -> Gutenberg rows appear FIRST, Internet Archive rows SECOND.
+            flushFree(ana, 1)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 4 }, 3000,
+                      "both sources combine into one list")
+            compare(fb.bookRows[0].source, "gutenberg")
+            compare(fb.bookRows[1].source, "gutenberg")
+            compare(fb.bookRows[2].source, "archive")
+            compare(fb.bookRows[3].source, "archive")
+            compare(fb.bookStatusLabel.text, "4 books found (2 from Project Gutenberg, 2 from the Internet Archive)")
+
+            var srcPg = null
+            var srcIa = null
+            tryVerify(function () {
+                srcPg = findChild(fb, "shelf.free.source.1342")
+                srcIa = findChild(fb, "shelf.free.source.prideprejudice00aust")
+                return srcPg !== null && srcPg.visible && srcIa !== null && srcIa.visible
+            }, 3000, "source labels drawn")
+            verify(srcPg.text.indexOf("Project Gutenberg") >= 0, "PG row labelled: " + srcPg.text)
+            verify(srcIa.text.indexOf("1894") >= 0 && srcIa.text.indexOf("Internet Archive") >= 0,
+                   "IA row labelled with year and source: " + srcIa.text)
+        }
+
+        function test_doi_query_routes_to_openalex_without_book_searches() {
+            var dois = {
+                "10.1038/open1": {
+                    doi: "10.1038/open1", title: "First Paper", authors: "Alice", year: 2024, isOa: true,
+                    pdfUrls: ["https://repo.example.org/open1.pdf"], landingUrl: "https://doi.org/10.1038/open1"
+                },
+                "10.1038/open2": {
+                    doi: "10.1038/open2", title: "Second Paper", authors: "Bob", year: 2025, isOa: true,
+                    pdfUrls: ["https://repo.example.org/open2.pdf"], landingUrl: "https://doi.org/10.1038/open2"
+                }
+            }
+            var pdfs = {
+                "https://repo.example.org/open1.pdf": {
+                    base64: Qt.btoa("%PDF-1.4\n% First Paper\n%%EOF\n"),
+                    filename: "first-paper.pdf", source: "OpenAlex (open access)"
+                },
+                "https://repo.example.org/open2.pdf": {
+                    base64: Qt.btoa("%PDF-1.4\n% Second Paper\n%%EOF\n"),
+                    filename: "second-paper.pdf", source: "OpenAlex (open access)"
+                }
+            }
+            var ana = install({
+                sandboxImagesEnabled: true,
+                openAccessDois: dois,
+                pdfUrlFiles: pdfs
+            })
+            var fb = openFreeBooks(ana)
+            var up = ana.shelf.uploadPanel
+
+            // 1. Single DOI -> OpenAlex card, zero book searches.
+            fb.bookSearchInput.text = "https://doi.org/10.1038/open1"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.doiPaper !== null && fb.doiPaper.doi === "10.1038/open1" }, 3000,
+                      "single DOI loads paper card")
+            compare(fb.showingDoi, true)
+            compare(fb.creditLabel.text, Catalog.FREE_DOI_CREDIT)
+            compare(countCalls(ana, "parallel_shelf_core", "openAccessByDoi"), 1)
+            compare(countCalls(ana, "parallel_shelf_core", "freeCatalogUpdate"), 0, "no Gutenberg catalog update for DOI")
+            compare(countCalls(ana, "parallel_shelf_core", "freeCatalogSearch"), 0, "no Gutenberg search for DOI")
+            compare(countCalls(ana, "parallel_shelf_core", "iaSearch"), 0, "no Internet Archive search for DOI")
+
+            // 2. Two DOIs -> batch DOI get directly into review list, still zero book searches.
+            fb.bookSearchInput.text = "10.1038/open1\n10.1038/open2"
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 2 }, 10000,
+                      "two DOIs enter the review list")
+            compare(up.batchItems[0].title, "First Paper")
+            compare(up.batchItems[1].title, "Second Paper")
+            compare(countCalls(ana, "parallel_shelf_core", "freeCatalogUpdate"), 0, "still no Gutenberg update")
+            compare(countCalls(ana, "parallel_shelf_core", "freeCatalogSearch"), 0, "still no Gutenberg search")
+            compare(countCalls(ana, "parallel_shelf_core", "iaSearch"), 0, "still no IA search")
+        }
+
+        function test_one_source_failing_still_shows_other_source_with_plain_note() {
+            var pgRows = [
+                { id: 1342, title: "Pride and Prejudice", authors: "Austen, Jane", language: "en", issued: "1998-06-01" },
+                { id: 1343, title: "Pride Companion", authors: "Austen, Jane", language: "en", issued: "1999-06-01" }
+            ]
+            var iaRows = [
+                { id: "prideprejudice00aust", title: "Pride and prejudice", authors: "Austen, Jane", year: 1894, language: "eng", downloads: 100 }
+            ]
+            var ana = install({
+                sandboxImagesEnabled: true,
+                freeCatalogRows: pgRows,
+                freeCatalogUpdateResult: { rows: 2, fetchedAt: 1734600000 },
+                iaSearchRows: iaRows,
+                iaSearchError: "The Internet Archive did not answer in time. Try again."
+            })
+            var fb = openFreeBooks(ana)
+
+            // 1. Internet Archive fails -> still shows Gutenberg rows + plain note.
+            fb.bookSearchInput.text = "pride"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 2 }, 3000,
+                      "Gutenberg rows still shown when IA fails")
+            compare(fb.bookRows[0].source, "gutenberg")
+            compare(fb.bookStatusLabel.text,
+                    "2 books found. The Internet Archive did not answer; showing Project Gutenberg only.")
+
+            // 2. Project Gutenberg fails -> still shows Internet Archive rows + plain note.
+            ana.basecamp.iaSearchError = ""
+            ana.basecamp.freeCatalogSearchError = "Could not search the free book list."
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 1 }, 3000,
+                      "Internet Archive rows still shown when Gutenberg fails")
+            compare(fb.bookRows[0].source, "archive")
+            compare(fb.bookStatusLabel.text,
+                    "1 book found. Project Gutenberg did not answer; showing the Internet Archive only.")
+        }
+
+        function test_mixed_selection_gets_gutenberg_and_ia_as_one_batch() {
+            var pgRows = [
+                { id: 1342, title: "Pride and Prejudice", authors: "Austen, Jane", language: "en", issued: "1998-06-01" }
+            ]
+            var iaRows = [
+                { id: "prideprejudice00aust", title: "Pride and prejudice (1894 scan)", authors: "Austen, Jane", year: 1894, language: "eng", downloads: 100 }
+            ]
+            var pgFiles = {
+                "1342": { path: epubPath, filename: "Pride and Prejudice - pg1342.epub", contentType: "application/epub+zip", source: "Project Gutenberg" }
+            }
+            var archiveFiles = {
+                "prideprejudice00aust": {
+                    title: "Pride and prejudice (1894 scan)",
+                    pdf: { base64: Qt.btoa("%PDF-1.4\n% 1894 scan\n%%EOF\n") }
+                }
+            }
+            var ana = install({
+                sandboxImagesEnabled: true,
+                freeCatalogRows: pgRows,
+                freeCatalogUpdateResult: { rows: 1, fetchedAt: 1734600000 },
+                gutenbergFiles: pgFiles,
+                iaSearchRows: iaRows,
+                archiveFiles: archiveFiles,
+                iaCoverBase64: iaCoverBase64()
+            })
+            running(ana)
+            var fb = openFreeBooks(ana)
+            var up = ana.shelf.uploadPanel
+
+            fb.bookSearchInput.text = "pride"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 2 }, 3000, "both sources found")
+
+            var cPg = findChild(fb, "shelf.free.check.1342")
+            var cIa = findChild(fb, "shelf.free.check.prideprejudice00aust")
+            verify(cPg && cIa, "both checkboxes rendered")
+            waitForRendering(cPg)
+            mouseClick(cPg)
+            mouseClick(cIa)
+            compare(fb.selectedBooks.length, 2)
+            compare(fb.selectedCountLabel.text, "2 selected")
+            compare(fb.getSelectedButton.text, "Get 2 books")
+
+            // Pick PDF for the IA book; Gutenberg stays EPUB.
+            waitForRendering(fb.iaPdfButton)
+            mouseClick(fb.iaPdfButton)
+            waitForRendering(fb.getSelectedButton)
+            mouseClick(fb.getSelectedButton)
+
+            tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 2 }, 10000,
+                      "review list receives both books in one batch")
+            compare(up.batchItems[0].sourceLabel, "Project Gutenberg")
+            verify(String(up.batchItems[0].path).indexOf(".epub") > 0, "Gutenberg fetched as EPUB")
+            compare(up.batchItems[1].sourceLabel, "Internet Archive")
+            verify(String(up.batchItems[1].path).indexOf(".pdf") > 0, "Internet Archive fetched in chosen PDF format")
+
+            var meta0 = findChild(up, "shelf.add.batchMeta.0")
+            var meta1 = findChild(up, "shelf.add.batchMeta.1")
+            verify(meta0 && meta0.text.indexOf("from Project Gutenberg") >= 0)
+            verify(meta1 && meta1.text.indexOf("from Internet Archive") >= 0)
+        }
+
+        function test_epub_pdf_choice_only_visible_when_ia_row_ticked() {
+            var pgRows = [
+                { id: 1342, title: "Pride and Prejudice", authors: "Austen, Jane", language: "en", issued: "1998-06-01" }
+            ]
+            var iaRows = [
+                { id: "prideprejudice00aust", title: "Pride and prejudice", authors: "Austen, Jane", year: 1894, language: "eng", downloads: 100 }
+            ]
+            var ana = install({
+                sandboxImagesEnabled: true,
+                freeCatalogRows: pgRows,
+                freeCatalogUpdateResult: { rows: 1, fetchedAt: 1734600000 },
+                iaSearchRows: iaRows
+            })
+            var fb = openFreeBooks(ana)
+
+            fb.bookSearchInput.text = "pride"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 2 }, 3000)
+
+            // Nothing selected -> format choice hidden.
+            compare(fb.iaEpubButton.visible, false)
+            compare(fb.iaPdfButton.visible, false)
+            compare(fb.iaFormatNoteLabel.visible, false)
+
+            // Only Project Gutenberg selected -> format choice still hidden.
+            var cPg = findChild(fb, "shelf.free.check.1342")
+            var cIa = findChild(fb, "shelf.free.check.prideprejudice00aust")
+            verify(cPg && cIa)
+            waitForRendering(cPg)
+            mouseClick(cPg)
+            compare(fb.selectedBooks.length, 1)
+            compare(fb.iaEpubButton.visible, false, "EPUB button hidden with only PG ticked")
+            compare(fb.iaPdfButton.visible, false, "PDF button hidden with only PG ticked")
+            compare(fb.iaFormatNoteLabel.visible, false, "format note hidden with only PG ticked")
+
+            // Tick an Internet Archive row -> format choice appears with note explaining both sources.
+            mouseClick(cIa)
+            compare(fb.selectedBooks.length, 2)
+            compare(fb.iaEpubButton.visible, true, "EPUB button shown when IA row ticked")
+            compare(fb.iaPdfButton.visible, true, "PDF button shown when IA row ticked")
+            compare(fb.iaFormatNoteLabel.visible, true, "format note shown when IA row ticked")
+            verify(fb.iaFormatNoteLabel.text.indexOf("Internet Archive") >= 0
+                   && fb.iaFormatNoteLabel.text.indexOf("Project Gutenberg books are always EPUB") >= 0,
+                   "format note clarifies IA vs PG: " + fb.iaFormatNoteLabel.text)
+
+            // Untick the Internet Archive row -> format choice hides again while PG stays selected.
+            mouseClick(cIa)
+            compare(fb.selectedBooks.length, 1)
+            compare(fb.iaEpubButton.visible, false, "EPUB button hidden again after unticking IA")
+            compare(fb.iaPdfButton.visible, false, "PDF button hidden again after unticking IA")
+            compare(fb.iaFormatNoteLabel.visible, false, "format note hidden again after unticking IA")
+        }
+
+        function test_close_cancels_in_flight_mixed_search_and_mixed_batch() {
+            var pgRows = [
+                { id: 1342, title: "Pride and Prejudice", authors: "Austen, Jane", language: "en", issued: "1998-06-01" }
+            ]
+            var iaRows = [
+                { id: "prideprejudice00aust", title: "Pride and prejudice", authors: "Austen, Jane", year: 1894, language: "eng", downloads: 100 }
+            ]
+            var pgFiles = {
+                "1342": { base64: Qt.btoa("PG Pride text"), filename: "pg-1342.txt", contentType: "text/plain", source: "Project Gutenberg" }
+            }
+            var archiveFiles = {
+                "prideprejudice00aust": {
+                    title: "Pride and prejudice",
+                    epub: { path: epubPath }
+                }
+            }
+            var ana = install({
+                sandboxImagesEnabled: true,
+                holdFreeBookCalls: true,
+                freeCatalogRows: pgRows,
+                freeCatalogUpdateResult: { rows: 1, fetchedAt: 1734600000 },
+                gutenbergFiles: pgFiles,
+                iaSearchRows: iaRows,
+                archiveFiles: archiveFiles
+            })
+            var fb = openFreeBooks(ana)
+            var up = ana.shelf.uploadPanel
+
+            // 1. close() during in-flight dual search cancels both sources.
+            fb.bookSearchInput.text = "pride"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return ana.basecamp.heldFreeBookSteps.length === 2 }, 5000,
+                      "both searches held in flight")
+            compare(fb.closeButton.text, "Cancel")
+            fb.close()
+            compare(fb.picking, false)
+            compare(fb.busy, false)
+            ana.basecamp.flushFreeBookCalls()
+            wait(80)
+            compare(fb.bookRows.length, 0, "late search replies after close() are ignored")
+
+            // 2. close() during an in-flight mixed batch cancels in-flight fetch and discards partial staged file.
+            ana.basecamp.holdFreeBookCalls = false
+            fb = openFreeBooks(ana)
+            fb.bookSearchInput.text = "pride"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 2 }, 5000, "both rows loaded")
+
+            var cPg = findChild(fb, "shelf.free.check.1342")
+            var cIa = findChild(fb, "shelf.free.check.prideprejudice00aust")
+            verify(cPg && cIa)
+            waitForRendering(cPg)
+            mouseClick(cPg)
+            mouseClick(cIa)
+
+            ana.basecamp.holdFreeBookCalls = true
+            waitForRendering(fb.getSelectedButton)
+            mouseClick(fb.getSelectedButton)
+            // Let item 1 (Gutenberg) complete so item 2 (Internet Archive) starts and is held in flight.
+            flushFree(ana, 1)
+            tryVerify(function () {
+                return countCalls(ana, "parallel_shelf_core", "fetchArchiveToDir") === 1
+                    && ana.basecamp.heldFreeBookSteps.length >= 1
+            }, 5000, "mixed batch moved on to Internet Archive item")
+
+            // Close mid-batch: must cancel IA download and discard already-staged Gutenberg file.
+            var discardsBefore = ana.basecamp.discardCalls.length
+            fb.close()
+            compare(fb.picking, false)
+            compare(fb.busy, false)
+            compare(ana.shelf.library.fetchingChain, false)
+            tryVerify(function () { return ana.basecamp.discardCalls.length > discardsBefore }, 3000,
+                      "partial staged download discarded on close()")
+
+            // Late Internet Archive reply arrives after close() -> ignored, no review list opens.
+            ana.basecamp.flushFreeBookCalls()
+            wait(80)
+            compare(up.batchMode, false)
+            compare(up.batchItems.length, 0)
         }
     }
 }

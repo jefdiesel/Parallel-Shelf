@@ -33,6 +33,7 @@ Item {
     property var freeCatalogStatusResult: ({ have: false, rows: 0, fetchedAt: 0 })
     property var freeCatalogUpdateResult: ({ rows: 3, fetchedAt: 1734600000 })
     property var freeCatalogRows: []
+    property string freeCatalogSearchError: ""      // freeCatalogSearch fails with this error
     property var gutenbergFiles: ({})
     property var openAccessDois: ({})
     property var pdfUrlFiles: ({})
@@ -788,6 +789,7 @@ Item {
         }
         if (method === "freeCatalogSearch") {
             if (wrong(method, args, ["string", "string"])) return failed("bad arguments")
+            if (fake.freeCatalogSearchError) return failed(String(fake.freeCatalogSearchError))
             var q = String(args[0] || "").toLowerCase().replace(/^\s+|\s+$/g, "")
             var lim = Math.min(100, Math.max(1, parseInt(args[1], 10) || 30))
             var words = q ? q.split(/\s+/) : []

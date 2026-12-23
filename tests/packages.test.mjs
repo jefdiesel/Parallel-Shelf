@@ -882,7 +882,7 @@ test("no kept table uses delete: Qt 6.8 and 6.9 crash on it", () => {
     assert.doesNotMatch(readFileSync(f, "utf8"), /^[^/\n]*\bdelete [\w.]+\[/m, String(f))
 })
 
-test("free books wires the Internet Archive core methods, string args, host policy and FreeBooks tab", () => {
+test("free books wires the Internet Archive core methods, string args, host policy and unified FreeBooks view", () => {
   const coreH = readFileSync(new URL("../core/src/parallel_shelf_core_impl.h", import.meta.url), "utf8")
   const coreCpp = readFileSync(new URL("../core/src/parallel_shelf_core_impl.cpp", import.meta.url), "utf8")
   const freeH = readFileSync(new URL("../core/src/free_books.h", import.meta.url), "utf8")
@@ -911,8 +911,10 @@ test("free books wires the Internet Archive core methods, string args, host poli
   assert.equal((archiveGets.match(/parallelShelfFreeBooksHttpGet\(/g) || []).length, 4)
   assert.equal((archiveGets.match(/ParallelShelfFreeBooksHostPolicy::ArchiveOnly/g) || []).length, 4)
 
-  // The view: its own tab, no network of its own, only the imports the sandbox allows.
-  assert.match(freeQml, /objectName: "shelf\.free\.tabIa"/)
+  // The view: one unified search (no tab buttons), IA format controls, no network of its own, sandbox imports only.
+  assert.doesNotMatch(freeQml, /objectName: "shelf\.free\.tab/)
+  assert.match(freeQml, /objectName: "shelf\.free\.ia\.formatEpub"/)
+  assert.match(freeQml, /library\.iaSearch\(/)
   assert.doesNotMatch(freeQml, /XMLHttpRequest/)
   assert.doesNotMatch(freeQml, /https?:\/\//)
   assert.deepEqual(freeQml.match(/^import .*$/gm), ["import QtQuick 2.15", 'import "catalog.js" as Catalog'])

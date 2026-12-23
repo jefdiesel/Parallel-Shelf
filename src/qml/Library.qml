@@ -45,7 +45,7 @@ import "catalog.js" as Catalog
 // The card CID is storageUploadDone's; manifests() never replaces it.
 // Two CIDs stay two cards. Dest write is optional. A fetch that
 // finishes with 0 bytes is a failure, not an empty reader. Empty dest
-// still opens from the held bytes. Never downloadCancel. Never /tmp
+// still opens from the held bytes. Open never calls downloadCancel. No /tmp
 // or /var/tmp. Do not call exists.
 // Treat "Context already initialized" as success on every Storage method.
 Item {
@@ -391,6 +391,8 @@ Item {
         property string withdrawn: ""
         property string hiddenCards: ""
         property string kept: ""
+        // CIDs of books downloaded privately. JSON array.
+        property string privates: ""
         // Dest files under module_data (Your Shelf and Parallel). Survives quit.
         property string dests: ""
         // Book CIDs whose cover was drawn here from the book file, saved as
@@ -1230,6 +1232,10 @@ Item {
             done({ ok: false, value: null, error: "view modules must be called via logos.module()" })
             return
         }
+        // A private book is never asked for in the open, whatever asks.
+        var privacyAt = module === "storage_module" ? privacyArg[method] : 0
+        if (privacyAt && isPrivate(args[0]))
+            args = args.slice(0, privacyAt).concat([true, false])
         var label = module + "." + method
         lastCall = label
         lastStorageNoise = false
@@ -1534,7 +1540,10 @@ Item {
         })
     }
 
+    property double storageStartedAt: 0    // 0: it was already running
+
     function dispatchStorageStart() {
+        storageStartedAt = Date.now()
         call("storage_module", "start", [], function (started) {
             if (storageState === "running") return
             if (started.ok || Catalog.alreadyDone(started.error)) {
@@ -1630,10 +1639,9 @@ Item {
         var mine = onlyMine(works)
         var i
         for (i = 0; i < mine.length; i++) add(mine[i].cid)
-        var keptList = readKeptList()
-        for (i = 0; i < keptList.length; i++) add(keptList[i].cid)
-        var dl = readDownloaded()
-        for (i = 0; i < dl.length; i++) add(dl[i])
+        readKeptList().map(function (w) { return w.cid }).concat(readDownloaded()).forEach(function (cid) {
+            if (!isPrivate(cid)) add(cid)
+        })
         if (saved.catalog) add(saved.catalog)
         return out
     }
@@ -1849,7 +1857,7 @@ Item {
             })
         }
         keptRev++
-        if (deliveryState === "running")
+        if (deliveryState === "running" && !isPrivate(cid))
             scheduleReannounceOwn()
     }
 
@@ -2268,8 +2276,18 @@ Item {
                 if (p.total > 0) storedSizes[sid] = Number(p.total)
                 return
             }
+            if (privateFetches[sid]) {
+                // The size a sharer announced may be wrong.
+                if (p.total > 0) privateFetches[sid].size = Number(p.total)
+                return
+            }
             jobProgress(p)
         } else if (event === "storageDownloadDone") {
+            if (privateFetches[p.sessionId]) {
+                if (p.success === false) askPrivatelyAgain(p.sessionId)
+                else pollPrivate(p.sessionId, true)
+                return
+            }
             if (sharePullCid && p.sessionId === sharePullCid) {
                 finishSharePull(sharePullBytes)
                 return
@@ -3275,7 +3293,7 @@ Item {
             var cid = w && Catalog.cleanText(w.cid, 200)
             if (!cid) continue
             if (isMine(w)) ownMap[cid] = true
-            else if (isKept(w)) keptMap[cid] = true
+            else if (isKept(w) && !isPrivate(cid)) keptMap[cid] = true
         }
         return { ownCids: ownMap, keptCids: keptMap, coverTurn: announceCoverTurn++ }
     }
@@ -3460,8 +3478,10 @@ Item {
         var mine = []
         var i
         // Made here even when a message brought one: that one may be damaged.
+        // Not for a private book: sent on, it would say the book is here.
         for (i = 0; i < (list || []).length; i++) {
-            if (list[i] && (isMine(list[i]) || isKept(list[i])) && !(smallCoverTries[list[i].cid] >= 3))
+            if (list[i] && (isMine(list[i]) || (isKept(list[i]) && !isPrivate(list[i].cid)))
+                    && !(smallCoverTries[list[i].cid] >= 3))
                 mine.push(list[i])
         }
         // One after the other, and 12 seconds at most (below).
@@ -3865,6 +3885,7 @@ Item {
             withdrawn: saved.withdrawn,
             hiddenCards: saved.hiddenCards,
             kept: saved.kept,
+            privates: saved.privates,
             dests: saved.dests,
             topicOverride: saved.topicOverride
         }
@@ -3884,6 +3905,7 @@ Item {
         saved.withdrawn = snap.withdrawn
         saved.hiddenCards = snap.hiddenCards
         saved.kept = snap.kept
+        saved.privates = snap.privates
         saved.dests = snap.dests
         saved.topicOverride = snap.topicOverride
         try { saved.sync() } catch (e4) {}
@@ -4255,6 +4277,7 @@ Item {
         if (work.kind === "audiobook") return "audiobook"
         if (ext !== "epub" && ext !== "pdf") return "file type ." + (ext || "none")
         if (isMine(work)) return "your own book"
+        if (isPrivate(work.cid)) return "private"
         if (hasDrawnCover(work.cid)) return "cover already saved"
         if (epubPrefetchTried[work.cid]) return "already tried"
         if (destLooksReady(work)) return "file already here"
@@ -5050,6 +5073,10 @@ Item {
             joinOpenJob(inflight, work)
             return
         }
+        if (privateFetches[work.cid]) {
+            openPrivately(work, false)
+            return
+        }
         var pendingDest = activeDestFetches[Catalog.cleanText(work.cid, 200)]
         if (pendingDest) {
             pendingDest.work = work
@@ -5375,7 +5402,8 @@ Item {
 
     // Saves a copy into ~/Downloads/Parallel Shelf/<name> (auto-creating the
     // folder and appending " (2)" etc. so existing files are never overwritten).
-    function saveCopy(work, dir) {
+    // `arrived`: a private download just brought the file.
+    function saveCopy(work, arrived) {
         if (!work) {
             saveFailed(work, "Could not write the file.")
             return
@@ -5456,6 +5484,15 @@ Item {
                     return
                 }
                 var cid = Catalog.cleanText(work.cid, 200)
+                if (isPrivate(cid) && !isMine(work)) {
+                    if (arrived) {
+                        fail("Could not write the file.")
+                        return
+                    }
+                    saveBusy = false
+                    downloadPrivately(work, true)
+                    return
+                }
                 // Joining a fetch that waits for Storage: say so here too.
                 var waiting = storageState !== "running" && !Catalog.validChainCid(work.chain)
                 var existing = findInFlightJob(cid)
@@ -5680,6 +5717,167 @@ Item {
         }, 4000)
     }
 
+    // ---- Private downloads ------------------------------------------------
+    // Through the Logos mixnet, so others cannot easily tell who asks, and
+    // not offered to others afterwards. They take longer, so they run beside
+    // the queue, which does one book at a time. A book stays private: see
+    // call(), wantedReadvertiseCids() and announcePriority().
+    readonly property var privacyArg: ({ downloadToUrl: 4, downloadChunks: 3, downloadManifest: 1, fetch: 1 })
+    readonly property string privateFailed: "The private download did not finish. Try again in a moment."
+    property var privateFetches: ({})    // cid: { work, size, dest, got, aliveMs, tries, save, ask }
+    property int privateStallMs: 600000
+    property int privateRetryMs: 10000
+    // Storage needs about 40 s to connect to the mixnet. Asked before that,
+    // it is blocked for 30 s, and every other download with it.
+    property int privateWarmUpMs: 45000
+    signal privateDone(var work, string why)    // why: "" when it is here
+
+    Timer {
+        interval: Math.max(20, lib.fetchPollIntervalMs)
+        repeat: true
+        running: Object.keys(lib.privateFetches).length > 0
+        onTriggered: Object.keys(lib.privateFetches).forEach(function (cid) { lib.pollPrivate(cid, false) })
+    }
+
+    function privateCids() { return parsedSaved("privates", saved.privates || "[]", []) }
+
+    function isPrivate(cid) { return privateCids().indexOf(Catalog.cleanText(cid, 200)) >= 0 }
+
+    // Written at once: a mark lost in a crash would share the book at the
+    // next start. `on` false: the normal way was chosen for this book.
+    function setPrivate(cid, on) {
+        if (isPrivate(cid) === on) return
+        saved.privates = JSON.stringify(privateCids().filter(function (c) { return c !== cid }).concat(on ? [cid] : []))
+        try { saved.sync() } catch (e) {}
+    }
+
+    // The book view waits for a private download.
+    function openPrivately(work, save) {
+        holdLoading = false
+        openWatch.stop()
+        openingWork = null
+        downloadPrivately(work, save)
+    }
+
+    // done(true) when Download has to fetch the book first, so there is a
+    // choice of how. The file being here already, there is nothing to hide.
+    function choosesDownload(work, done) {
+        var cid = Catalog.cleanText(work && work.cid, 200)
+        if (privateFetches[cid]) {
+            done(true)
+            return
+        }
+        // Where Download looks for it (destFor), not a copy under another id:
+        // that one it would not find, and fetch in the open.
+        var path = destById[destKey(work)]
+        if (!cid || isMine(work) || isKept(work) || Catalog.isChainOnlyWork(work)
+                || findInFlightJob(cid) || activeDestFetches[cid]) {
+            done(false)
+            return
+        }
+        if (path) liveSizeOf(path, function (n) { done(!destFileReady(work, n)) })
+        else done(true)
+    }
+
+    // Someone else's book. `save`: a copy goes to Downloads, as with Download.
+    function downloadPrivately(work, save) {
+        var cid = Catalog.cleanText(work && work.cid, 200)
+        var entry = privateFetches[cid]
+        if (!cid || entry) {
+            if (entry) {
+                entry.save = entry.save || save
+                fetchStatusChanged(work, privateNote(cid))
+            }
+            return
+        }
+        setPrivate(cid, true)
+        clearRetryWork(cid)
+        entry = { work: work, size: Number(work.size) || 0, dest: "", got: 0, aliveMs: Date.now(), tries: 0, save: save }
+        var next = Object.assign({}, privateFetches)
+        next[cid] = entry
+        privateFetches = next
+        setCidProgress(cid, 0, entry.size)
+        fetchStatusChanged(work, privateNote(cid))
+        log("private download cid=" + cid)
+        entry.ask = function ask() {
+            if (privateFetches[cid] !== entry) return
+            if (storageState !== "running") {
+                fetchStatusChanged(work, storageWaitNote())
+                waitForStorage(ask, function () { finishPrivate(cid, privateFailed) })
+                return
+            }
+            var early = storageStartedAt + privateWarmUpMs - Date.now()
+            if (early > 0) {
+                afterMs(early, ask)
+                return
+            }
+            call("storage_module", "downloadToUrl", [cid, entry.dest, false, Catalog.BLOCK, true, false], function (r) {
+                if (privateFetches[cid] === entry && !stillGoing(r)) askPrivatelyAgain(cid)
+            }, 120000)
+        }
+        destFor(work, function (dest) {
+            if (privateFetches[cid] !== entry) return
+            if (!dest) {
+                finishPrivate(cid, "Could not write the file.")
+                return
+            }
+            entry.dest = dest
+            entry.ask()
+        })
+    }
+
+    // Refused, or broken off on the way. Storage keeps the pieces it has, so
+    // asking again goes on from there. Each time a little later, since a
+    // refusal can block Storage for 30 s.
+    function askPrivatelyAgain(cid) {
+        var entry = privateFetches[cid]
+        if (++entry.tries < 6) afterMs(privateRetryMs * entry.tries, entry.ask)
+        else finishPrivate(cid, privateFailed)
+    }
+
+    function privateNote(cid) {
+        var pct = Math.round(cidPct(cid) * 100)
+        return "Downloading privately: " + (pct > 0 ? pct + "%" : "finding a route…")
+    }
+
+    // `last`: Storage says it is done.
+    function pollPrivate(cid, last) {
+        var entry = privateFetches[cid]
+        if (!entry.dest) return
+        liveSizeOf(entry.dest, function (n) {
+            if (privateFetches[cid] !== entry) return
+            if (n > entry.got) {
+                entry.got = n
+                entry.tries = 0
+                entry.aliveMs = Date.now()
+                setCidProgress(cid, n, entry.size)
+                fetchStatusChanged(entry.work, privateNote(cid))
+            }
+            if (n > 0 && n >= entry.size && (last || entry.size > 0)) finishPrivate(cid, "")
+            else if (last) askPrivatelyAgain(cid)
+            else if (Date.now() - entry.aliveMs > privateStallMs) finishPrivate(cid, privateFailed)
+        })
+    }
+
+    function finishPrivate(cid, why) {
+        var entry = privateFetches[cid]
+        if (!entry) return
+        privateFetches = Catalog.without(privateFetches, cid)
+        clearCidProgress(cid)
+        log("private download " + (why ? "failed" : "done") + " cid=" + cid)
+        if (!why) {
+            var whole = Object.assign({}, entry.work, { size: entry.size })
+            keepWork(whole, entry.dest, "")
+            if (entry.save) saveCopy(whole, true)
+        }
+        privateDone(entry.work, why)
+    }
+
+    function cancelPrivate(cid) {
+        call("storage_module", "downloadCancel", [cid], function () {})
+        finishPrivate(cid, "Private download stopped.")
+    }
+
     // Said in the book view while a book waits for Storage to come up.
     function storageWaitNote() {
         return storageState === "starting"
@@ -5688,6 +5886,10 @@ Item {
     }
 
     function queueMusterFetch(work, dest, saveWaiters) {
+        if (isPrivate(work.cid) && !isMine(work)) {
+            openPrivately(work, (saveWaiters || []).length > 0)
+            return
+        }
         holdLoading = false
         openWatch.stop()
         var existing = findInFlightJob(work.cid)
@@ -6613,7 +6815,7 @@ Item {
     }
 
     function fetchFromChain(work, mode, saveDest) {
-        var chainCid = work ? (Catalog.validChainCid(work.chain) || Catalog.validChainCid(work.cid)) : ""
+        var chainCid = work && !isPrivate(work.cid) ? (Catalog.validChainCid(work.chain) || Catalog.validChainCid(work.cid)) : ""
         if (!work || !chainCid) {
             if (mode === "save") {
                 saveBusy = false

@@ -2649,6 +2649,13 @@ function sizeLabel(bytes) {
     return (Math.round(bytes / 100000) / 10) + " MB"
 }
 
+// What the Download popup says about the wait. Measured over the mixnet:
+// about half a minute to find a route, then about 25 KB a second from
+// a home computer (8.4 MB: 6.5 minutes) and ten times that from a server.
+function privateWait(bytes) {
+    return "It is slower: allow about " + Math.ceil((61 + (Number(bytes) || 0) / 25000) / 60) + " minutes."
+}
+
 function clock(ms) {
     if (typeof ms !== "number" || ms !== ms || ms < 0) ms = 0
     var total = Math.floor(ms / 1000)

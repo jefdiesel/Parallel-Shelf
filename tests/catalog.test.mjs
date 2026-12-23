@@ -2972,3 +2972,133 @@ test("iaCoverDecision: rejects missing, tiny, corrupt, blank or unloaded IA cove
   assert.equal(c.iaCoverDecision(realUrl, "blank"), "fallback")
   assert.equal(c.iaCoverDecision(realUrl, "unknown"), "fallback")
 })
+
+test("parseDoiQuery / isDoiOnlyInput: routes only-DOI text to DOI flow and rejects mixed text", () => {
+  // Single DOI variants
+  assert.equal(c.isDoiOnlyInput("10.1038/nature12373"), true)
+  assert.equal(c.isDoiOnlyInput("  https://doi.org/10.1038/nature12373  "), true)
+  assert.equal(c.isDoiOnlyInput("http://dx.doi.org/10.1145/12345"), true)
+  assert.equal(c.isDoiOnlyInput("doi:10.1038/nature12373"), true)
+  assert.equal(c.isDoiOnlyInput("doi: 10.1038/nature12373"), true)
+
+  // Multi-line DOIs (deduplicated)
+  const multi = c.parseDoiQuery("10.1038/a1\n\nhttps://doi.org/10.1038/b2\n10.1038/A1")
+  assert.equal(multi.isDoi, true)
+  assert.equal(multi.entries.length, 2)
+  assert.equal(multi.entries[0].doi, "10.1038/a1")
+  assert.equal(multi.entries[1].doi, "10.1038/b2")
+
+  // Space-separated DOIs on one line (e.g. pasted into a one-line search box)
+  const spaced = c.parseDoiQuery("10.1038/a1 https://doi.org/10.1145/b2")
+  assert.equal(spaced.isDoi, true)
+  assert.equal(spaced.entries.length, 2)
+  assert.equal(spaced.entries[0].doi, "10.1038/a1")
+  assert.equal(spaced.entries[1].doi, "10.1145/b2")
+
+  // Non-DOI or mixed queries must NOT be treated as DOI-only
+  assert.equal(c.isDoiOnlyInput(""), false)
+  assert.equal(c.isDoiOnlyInput("   \n  "), false)
+  assert.equal(c.isDoiOnlyInput("Pride and Prejudice"), false)
+  assert.equal(c.isDoiOnlyInput("10.1038/a1 pride"), false)
+  assert.equal(c.isDoiOnlyInput("10.1038/a1\nnot-a-doi"), false)
+  assert.equal(c.isDoiOnlyInput("10.1038/a1\n10.1145/b2\nAusten"), false)
+
+  // Capped at FREE_BATCH_MAX when all lines are valid, but still rejects invalid line past the cap
+  const manyValid = Array.from({ length: 25 }, (_, i) => "10.1038/p" + i).join("\n")
+  const capped = c.parseDoiQuery(manyValid)
+  assert.equal(capped.isDoi, true)
+  assert.equal(capped.capped, true)
+  assert.equal(capped.entries.length, c.FREE_BATCH_MAX)
+
+  const invalidAfterCap = manyValid + "\nnot-a-doi"
+  assert.equal(c.parseDoiQuery(invalidAfterCap).isDoi, false)
+})
+
+test("unified free books helpers: merge order, source labels, search status, credit and mixed selection", () => {
+  const pg = [{ id: 1342, title: "Pride and Prejudice", authors: "Austen, Jane", language: "en", issued: "1998-06-01" }]
+  const ia = [
+    { id: "prideprejudice00aust", title: "Pride and prejudice", authors: "Austen, Jane", year: 1894, language: "eng", downloads: 100 },
+    { id: "1342", title: "Archive Colliding Id", authors: "Someone", year: 1901, language: "fre", downloads: 10 },
+  ]
+  const merged = c.mergeFreeBookRows(pg, ia)
+  assert.equal(merged.length, 3)
+  assert.equal(merged[0].source, "gutenberg")
+  assert.equal(merged[0].sourceLabel, "Project Gutenberg")
+  assert.equal(merged[1].source, "archive")
+  assert.equal(merged[1].sourceLabel, "Internet Archive")
+  assert.equal(c.freeRowSourceMeta(merged[0]), "Project Gutenberg")
+  assert.equal(c.freeRowSourceMeta(merged[1]), "1894 · Internet Archive")
+  assert.equal(c.freeRowSourceMeta({ source: "archive", year: 0 }), "Internet Archive")
+  assert.equal(c.freeRowLanguageTag(merged[0]), "")
+  assert.equal(c.freeRowLanguageTag(merged[1]), "")
+  assert.equal(c.freeRowLanguageTag(merged[2]), "fre")
+
+  // Search status strings
+  assert.equal(
+    c.freeSearchStatus("pride", { done: false }, { done: false }),
+    "Searching Project Gutenberg and the Internet Archive…"
+  )
+  assert.equal(
+    c.freeSearchStatus("pride", { done: true, ok: true, count: 1 }, { done: false }),
+    "Searching Project Gutenberg and the Internet Archive…"
+  )
+  assert.equal(
+    c.freeSearchStatus("pride", { done: true, ok: true, count: 2 }, { done: true, ok: true, count: 3 }),
+    "5 books found (2 from Project Gutenberg, 3 from the Internet Archive)"
+  )
+  assert.equal(
+    c.freeSearchStatus("pride", { done: true, ok: true, count: 1 }, { done: true, ok: true, count: 0 }),
+    "1 book found (1 from Project Gutenberg, 0 from the Internet Archive)"
+  )
+  assert.equal(
+    c.freeSearchStatus("zzzz", { done: true, ok: true, count: 0 }, { done: true, ok: true, count: 0 }),
+    "No free books found for “zzzz”."
+  )
+  assert.equal(
+    c.freeSearchStatus("pride", { done: true, ok: true, count: 2 }, { done: true, ok: false, count: 0 }),
+    "2 books found. The Internet Archive did not answer; showing Project Gutenberg only."
+  )
+  assert.equal(
+    c.freeSearchStatus("pride", { done: true, ok: false, count: 0 }, { done: true, ok: true, count: 3 }),
+    "3 books found. Project Gutenberg did not answer; showing the Internet Archive only."
+  )
+  assert.match(
+    c.freeSearchStatus("pride", { done: true, ok: false, count: 0 }, { done: true, ok: false, count: 0 }),
+    /Neither Project Gutenberg nor the Internet Archive/
+  )
+
+  // Combined credit line & format note mention both sources clearly
+  const credit = c.freeBooksCreditLine(1930)
+  assert.match(credit, /Project Gutenberg/)
+  assert.match(credit, /Internet Archive/)
+  assert.match(credit, /1930 or earlier that are free to download/)
+  assert.match(c.iaFormatNote("epub"), /Internet Archive/)
+  assert.match(c.iaFormatNote("epub"), /Project Gutenberg books are always EPUB/)
+  assert.match(c.iaFormatNote("pdf"), /Internet Archive/)
+  assert.match(c.iaFormatNote("pdf"), /Project Gutenberg books are always EPUB/)
+
+  // Mixed selection keeps both sources separate even with matching id ("1342")
+  let sel = []
+  sel = c.toggleBatchSelection(sel, merged[0], c.FREE_BATCH_MAX).selected
+  assert.equal(c.hasArchiveSelection(sel), false)
+  assert.equal(c.isBatchSelected(sel, 1342, "gutenberg"), true)
+  assert.equal(c.isBatchSelected(sel, "1342", "archive"), false)
+
+  sel = c.toggleBatchSelection(sel, merged[2], c.FREE_BATCH_MAX).selected
+  assert.equal(sel.length, 2)
+  assert.equal(c.hasArchiveSelection(sel), true)
+  assert.equal(c.isBatchSelected(sel, 1342, "gutenberg"), true)
+  assert.equal(c.isBatchSelected(sel, "1342", "archive"), true)
+
+  const plan = c.createBatchGetPlan(sel, c.FREE_BATCH_MAX)
+  assert.equal(plan.items.length, 2)
+  assert.equal(plan.items[0].source, "gutenberg")
+  assert.equal(plan.items[1].source, "archive")
+
+  let st = c.createBatchGetState(plan.items)
+  st = c.recordBatchGetResult(st, true, { path: "/s/pg.epub", size: 100, title: "Pride", author: "Austen", sourceLabel: "Project Gutenberg" })
+  st = c.recordBatchGetResult(st, false, { error: "Lending only." })
+  assert.equal(st.fetched.length, 1)
+  assert.equal(st.sourceErrors["gutenberg:1342"], undefined)
+  assert.equal(st.sourceErrors["archive:1342"], "Lending only.")
+})

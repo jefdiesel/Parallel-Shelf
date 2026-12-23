@@ -3998,11 +3998,12 @@ function readFreeBookFile(result, defaultSource) {
 
 // ---- Free books from the Internet Archive ---------------------------------
 
+var FREE_GUTENBERG_SOURCE = "Project Gutenberg"
 var FREE_IA_SOURCE = "Internet Archive"
 var FREE_IA_EMPTY = "No free book on the Internet Archive matches that."
 var FREE_IA_ROWS = 30
-var FREE_IA_FORMAT_EPUB_NOTE = "EPUB: 1–4 MB. The text was read by machine from a scan, so small slips happen."
-var FREE_IA_FORMAT_PDF_NOTE = "PDF: the scanned pages, 15–30 MB."
+var FREE_IA_FORMAT_EPUB_NOTE = "Internet Archive format — EPUB: 1–4 MB. The text was read by machine from a scan, so small slips happen. Project Gutenberg books are always EPUB."
+var FREE_IA_FORMAT_PDF_NOTE = "Internet Archive format — PDF: the scanned pages, 15–30 MB. Project Gutenberg books are always EPUB."
 
 // Books are public domain in the USA from 1 January of the 96th year after publication
 // (1930 and earlier in 2026). The core searches with the same year.
@@ -4016,6 +4017,13 @@ function iaCreditLine(cutoff) {
     if (!(y > 0)) y = iaCutoffYear()
     return "Books from the Internet Archive (archive.org). Only books published " + y
         + " or earlier that are free to download."
+}
+
+function freeBooksCreditLine(cutoff) {
+    var y = Math.floor(Number(cutoff) || 0)
+    if (!(y > 0)) y = iaCutoffYear()
+    return "Books from Project Gutenberg (public domain in the USA) and the Internet Archive (archive.org, only books published "
+        + y + " or earlier that are free to download). Check the law where you live."
 }
 
 function isArchiveId(raw) {
@@ -4118,17 +4126,121 @@ function iaRowMeta(row) {
     return parts.join(" · ")
 }
 
-// ---- Multi-book free batch (Gutenberg + OpenAlex DOI) ---------------------
+function freeRowLanguageTag(row) {
+    if (!row) return ""
+    return row.source === "archive" ? iaLanguageTag(row.language) : showLanguageTag(row.language)
+}
+
+function freeRowSourceMeta(row) {
+    var label = (row && row.source === "archive") ? FREE_IA_SOURCE : FREE_GUTENBERG_SOURCE
+    var year = row ? Number(row.year) : 0
+    if (isFinite(year) && year > 0)
+        return String(Math.floor(year)) + " · " + label
+    return label
+}
+
+// Combine Project Gutenberg rows first, then Internet Archive rows, tagging each with its source.
+function mergeFreeBookRows(pgRows, iaRows) {
+    var out = []
+    var i, r
+    var pg = Array.isArray(pgRows) ? pgRows : []
+    for (i = 0; i < pg.length; i++) {
+        r = pg[i]
+        if (!r || r.id === undefined || r.id === null) continue
+        out.push({
+            id: r.id,
+            source: "gutenberg",
+            sourceLabel: FREE_GUTENBERG_SOURCE,
+            title: cleanText(r.title, 200),
+            authors: cleanText(r.authors, 200),
+            language: cleanText(r.language, 24),
+            issued: cleanText(r.issued, 32),
+            year: 0
+        })
+    }
+    var ia = Array.isArray(iaRows) ? iaRows : []
+    for (i = 0; i < ia.length; i++) {
+        r = ia[i]
+        if (!r || r.id === undefined || r.id === null) continue
+        var year = Number(r.year)
+        var downloads = Number(r.downloads)
+        out.push({
+            id: String(r.id),
+            source: "archive",
+            sourceLabel: FREE_IA_SOURCE,
+            title: cleanText(r.title, 200),
+            authors: cleanText(r.authors, 200),
+            language: cleanText(r.language, 24),
+            issued: "",
+            year: (isFinite(year) && year >= 1000 && year <= 9999) ? Math.floor(year) : 0,
+            downloads: (isFinite(downloads) && downloads > 0) ? Math.floor(downloads) : 0
+        })
+    }
+    return out
+}
+
+function freeSearchStatus(query, pgState, iaState) {
+    var pg = pgState || { done: false, ok: false, count: 0, error: "" }
+    var ia = iaState || { done: false, ok: false, count: 0, error: "" }
+    if (!pg.done || !ia.done)
+        return "Searching Project Gutenberg and the Internet Archive…"
+    var q = cleanText(query, 160)
+    var pgCount = pg.ok ? Math.max(0, Math.floor(Number(pg.count) || 0)) : 0
+    var iaCount = ia.ok ? Math.max(0, Math.floor(Number(ia.count) || 0)) : 0
+    var total = pgCount + iaCount
+    if (pg.ok && ia.ok) {
+        if (total === 0)
+            return "No free books found for “" + q + "”."
+        var head = total === 1 ? "1 book found" : (total + " books found")
+        return head + " (" + pgCount + " from Project Gutenberg, " + iaCount + " from the Internet Archive)"
+    }
+    if (pg.ok && !ia.ok) {
+        if (pgCount > 0) {
+            return (pgCount === 1 ? "1 book found" : (pgCount + " books found"))
+                + ". The Internet Archive did not answer; showing Project Gutenberg only."
+        }
+        return "No books found on Project Gutenberg for “" + q + "”. The Internet Archive did not answer."
+    }
+    if (!pg.ok && ia.ok) {
+        if (iaCount > 0) {
+            return (iaCount === 1 ? "1 book found" : (iaCount + " books found"))
+                + ". Project Gutenberg did not answer; showing the Internet Archive only."
+        }
+        return "No books found on the Internet Archive for “" + q + "”. Project Gutenberg did not answer."
+    }
+    return "Neither Project Gutenberg nor the Internet Archive answered. Try again."
+}
+
+// ---- Multi-book free batch (Gutenberg + Internet Archive + OpenAlex DOI) --
 
 var FREE_BATCH_MAX = 20
 var FREE_BATCH_CAP_MSG = "You can pick up to 20 books at a time."
 
-function isBatchSelected(selected, id) {
+function batchRowKey(id, source) {
+    var idStr = String(id === null || id === undefined ? "" : id)
+    if (!idStr) return ""
+    var src = cleanText(source, 32)
+    return src ? (src + ":" + idStr) : idStr
+}
+
+function isBatchSelected(selected, id, source) {
     var want = String(id === null || id === undefined ? "" : id)
     if (!want || !Array.isArray(selected)) return false
+    var wantSrc = cleanText(source, 32)
     var i
     for (i = 0; i < selected.length; i++) {
-        if (selected[i] && String(selected[i].id) === want) return true
+        var it = selected[i]
+        if (!it || String(it.id) !== want) continue
+        if (!wantSrc || cleanText(it.source, 32) === wantSrc) return true
+    }
+    return false
+}
+
+function hasArchiveSelection(selected) {
+    if (!Array.isArray(selected)) return false
+    var i
+    for (i = 0; i < selected.length; i++) {
+        if (selected[i] && selected[i].source === "archive") return true
     }
     return false
 }
@@ -4138,9 +4250,11 @@ function toggleBatchSelection(selected, row, cap) {
     var list = Array.isArray(selected) ? selected.slice() : []
     var id = row && row.id !== undefined && row.id !== null ? String(row.id) : ""
     if (!id) return { selected: list, changed: false, capped: false, message: "" }
+    var src = row && row.source ? cleanText(row.source, 32) : ""
     var i
     for (i = 0; i < list.length; i++) {
-        if (list[i] && String(list[i].id) === id) {
+        if (!list[i] || String(list[i].id) !== id) continue
+        if (!src || cleanText(list[i].source, 32) === src) {
             list.splice(i, 1)
             return { selected: list, changed: true, capped: false, message: "" }
         }
@@ -4148,13 +4262,17 @@ function toggleBatchSelection(selected, row, cap) {
     if (list.length >= limit) {
         return { selected: list, changed: false, capped: true, message: FREE_BATCH_CAP_MSG }
     }
-    list.push({
+    var entry = {
         id: row.id,
         title: cleanText(row.title, 200),
         authors: cleanText(row.authors, 200),
         language: cleanText(row.language, 24),
         issued: cleanText(row.issued, 32)
-    })
+    }
+    if (src) entry.source = src
+    var year = Number(row.year)
+    if (isFinite(year) && year > 0) entry.year = Math.floor(year)
+    list.push(entry)
     return { selected: list, changed: true, capped: false, message: "" }
 }
 
@@ -4168,20 +4286,25 @@ function createBatchGetPlan(rows, cap) {
     for (i = 0; i < list.length; i++) {
         var r = list[i]
         if (!r || r.id === undefined || r.id === null) continue
-        var key = String(r.id)
+        var src = r.source ? cleanText(r.source, 32) : ""
+        var key = batchRowKey(r.id, src)
         if (!key || seen[key]) continue
         if (out.length >= limit) {
             capped = true
             break
         }
         seen[key] = true
-        out.push({
+        var item = {
             id: r.id,
             title: cleanText(r.title, 200),
             authors: cleanText(r.authors, 200),
             language: cleanText(r.language, 24),
             issued: cleanText(r.issued, 32)
-        })
+        }
+        if (src) item.source = src
+        var year = Number(r.year)
+        if (isFinite(year) && year > 0) item.year = Math.floor(year)
+        out.push(item)
     }
     return { items: out, capped: capped, message: capped ? FREE_BATCH_CAP_MSG : "" }
 }
@@ -4213,6 +4336,50 @@ function parseDoiLines(raw, cap) {
     }
 }
 
+// True when raw is one or more valid DOIs (or doi.org links) and no other words.
+// Accepts one DOI per line (via parseDoiLines) or whitespace-separated DOIs on one line.
+function parseDoiQuery(raw, cap) {
+    var text = String(raw || "").replace(/^\s+|\s+$/g, "")
+    if (!text) return { isDoi: false, entries: [], capped: false, message: "" }
+    var limit = Math.max(1, Math.floor(Number(cap) || FREE_BATCH_MAX))
+    var rawLines = text.split(/\r?\n/)
+    var allLines = parseDoiLines(text, Math.max(limit, rawLines.length + 1))
+    if (allLines.entries.length > 0) {
+        var allValid = true
+        var i
+        for (i = 0; i < allLines.entries.length; i++) {
+            if (!allLines.entries[i].valid) { allValid = false; break }
+        }
+        if (allValid) {
+            var res = parseDoiLines(text, limit)
+            return { isDoi: true, entries: res.entries, capped: res.capped, message: res.message }
+        }
+    }
+    var parts = text.split(/\s+/)
+    var tokens = []
+    var t
+    for (t = 0; t < parts.length; t++) {
+        if (!parts[t]) continue
+        if (parts[t].toLowerCase() === "doi:" && t + 1 < parts.length && parts[t + 1]) {
+            tokens.push(parts[t] + parts[t + 1])
+            t++
+        } else {
+            tokens.push(parts[t])
+        }
+    }
+    if (!tokens.length) return { isDoi: false, entries: [], capped: false, message: "" }
+    for (t = 0; t < tokens.length; t++) {
+        if (!normalizeDoiInput(tokens[t]))
+            return { isDoi: false, entries: [], capped: false, message: "" }
+    }
+    var joined = parseDoiLines(tokens.join("\n"), limit)
+    return { isDoi: joined.entries.length > 0, entries: joined.entries, capped: joined.capped, message: joined.message }
+}
+
+function isDoiOnlyInput(raw) {
+    return parseDoiQuery(raw).isDoi
+}
+
 function batchGetButtonLabel(count) {
     var n = Math.max(0, Math.floor(Number(count) || 0))
     return n === 1 ? "Get 1 book" : ("Get " + n + " books")
@@ -4238,7 +4405,8 @@ function createBatchGetState(planItems) {
         queue: list,
         index: 0,
         fetched: [],
-        errors: {}
+        errors: {},
+        sourceErrors: {}
     }
 }
 
@@ -4247,28 +4415,35 @@ function recordBatchGetResult(state, ok, payload) {
     var cur = state.queue[state.index]
     var nextFetched = (state.fetched || []).slice()
     var nextErrors = {}
+    var nextSourceErrors = {}
     var k
     for (k in (state.errors || {})) nextErrors[k] = state.errors[k]
+    for (k in (state.sourceErrors || {})) nextSourceErrors[k] = state.sourceErrors[k]
     if (cur) {
         var idKey = String(cur.id !== undefined ? cur.id : state.index)
+        var srcKey = batchRowKey(idKey, cur.source)
+        var fallbackSource = cur.source === "archive" ? FREE_IA_SOURCE : FREE_GUTENBERG_SOURCE
         if (ok && payload && payload.path) {
             nextErrors = without(nextErrors, idKey)
+            nextSourceErrors = without(nextSourceErrors, srcKey)
             nextFetched.push({
-                key: idKey + ":" + nextFetched.length,
+                key: srcKey + ":" + nextFetched.length,
                 id: cur.id,
                 path: String(payload.path),
                 size: Math.max(0, Math.floor(Number(payload.size) || 0)),
                 title: cleanText(payload.title || cur.title || titleFromFilename(payload.path), TITLE_MAX),
                 author: cleanText(payload.author !== undefined ? payload.author : cur.authors, AUTHOR_MAX),
-                sourceLabel: cleanText(payload.sourceLabel || "Project Gutenberg", 80),
+                sourceLabel: cleanText(payload.sourceLabel || fallbackSource, 80),
                 status: "ready",
                 error: ""
             })
         } else {
-            nextErrors[idKey] = cleanText(
+            var errMsg = cleanText(
                 (payload && payload.error) ? payload.error : (typeof payload === "string" ? payload : ""),
                 200
             ) || "Could not download this book."
+            nextErrors[idKey] = errMsg
+            nextSourceErrors[srcKey] = errMsg
         }
     }
     var nextIdx = state.index + 1
@@ -4277,7 +4452,8 @@ function recordBatchGetResult(state, ok, payload) {
         index: nextIdx,
         done: nextIdx >= state.queue.length,
         fetched: nextFetched,
-        errors: nextErrors
+        errors: nextErrors,
+        sourceErrors: nextSourceErrors
     }
 }
 

@@ -387,7 +387,11 @@ Item {
             var st = styleFor(kind)
             var slices
             if (st.isHr) {
-                if (roomFor(st) < 12) breakPage()
+                // A divider that does not fit at the foot of a page is left
+                // out: the page turn already separates, and a page that
+                // starts with a rule (at a chapter's end, only a rule) reads
+                // as blank. An empty page always has room for it.
+                if (roomFor(st) < 12) continue
                 slices = [{ blockIndex: i, kind: "hr", text: "", height: 12, isContinuation: false }]
             } else {
                 var h = measureTextHeight(text, st)

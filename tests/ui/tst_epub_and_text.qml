@@ -341,7 +341,7 @@ Item {
             verify(notches >= 3, "page 2 comes after several notches, not in one jump")
             compare(indicator.text, "Page " + (before + 2) + " of " + reader.bookPageTotal,
                     "the whole-book page label follows the scrolled text")
-            compare(reader.jumpField.text, String(before + 2), "and so does the Go to box")
+            compare(findChild(reader, "pageJump").text, String(before + 2), "and so does the Go to box")
             for (i = 0; i < notches; i++)
                 mouseWheel(wheelArea, wheelArea.width / 2, wheelArea.height / 2, 0, 120)
             compare(tr.screenIndex, 0, "wheeling back returns to page 1")

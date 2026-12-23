@@ -3516,5 +3516,126 @@ Item {
             compare(ana.shelf.shownMine[0].cid, keepWork.cid)
             tryVerify(farewellCoverReady, 5000, "Farewell cover stays after Stop sharing the other book")
         }
+
+        function countCoreCalls(person, method, since) {
+            var n = 0
+            var i
+            for (i = since || 0; i < person.basecamp.calls.length; i++) {
+                var c = person.basecamp.calls[i]
+                if (c.module === "parallel_shelf_core" && c.method === method)
+                    n++
+            }
+            return n
+        }
+
+        function clearHoldOnly(person, work) {
+            var lib = person.shelf.library
+            var cid = work.cid
+            lib.forgetHoldSetting(cid)
+            if (lib.byCid && lib.byCid[cid])
+                lib.byCid[cid].holdPath = ""
+            work.holdPath = ""
+            var i
+            for (i = 0; i < lib.works.length; i++) {
+                if (lib.works[i] && String(lib.works[i].cid) === String(cid))
+                    lib.works[i].holdPath = ""
+            }
+            delete person.basecamp.holdMap[cid]
+        }
+
+        function test_own_pdf_scroll_draws_before_hold_copy_and_reuses_hold() {
+            var proof = dir + "/farewell-to-westphalia-foss-edition.pdf"
+            var ana = install({ sandboxImagesEnabled: true })
+            running(ana)
+            share(ana, "Farewell to Westphalia", "Jarrad Hope and Peter Ludlow", proof)
+            var work = ana.shelf.shownMine[0]
+            verify(work && work.cid)
+            // Start with no hold recorded yet (only the staged source file exists).
+            clearHoldOnly(ana, work)
+            compare(ana.shelf.library.cardHold(work), "", "no hold before first open")
+
+            // First open: hold copyFile in flight; page 1 must draw before the copy ends.
+            ana.basecamp.holdCopyFile = true
+            var callsBeforeFirst = ana.basecamp.calls.length
+            ana.shelf.open(work)
+            tryVerify(function () { return openedPdf(ana) }, 20000, "first open loaded PDF")
+            tryVerify(function () {
+                return ana.basecamp.heldCopyFileSteps.length === 1
+            }, 8000, "first open started persistHold copyFile")
+            var ps = null
+            tryVerify(function () {
+                ps = scrollView(ana)
+                return ps && ps.count === 381 && pageDrawn(ps, 0)
+            }, 20000, "page 1 draws from source before persistHold copy finishes")
+            compare(ana.basecamp.heldCopyFileSteps.length, 1,
+                    "copyFile was still in flight when page 1 finished drawing")
+
+            // Finish the copy: the hold is remembered and becomes the reader's paint path.
+            ana.basecamp.holdCopyFile = false
+            ana.basecamp.flushCopyFile()
+            tryVerify(function () {
+                return ana.shelf.library.cardHold(work).length > 0
+            }, 8000, "hold path is remembered once copy finishes")
+            var holdPath = ana.shelf.library.cardHold(work)
+            compare(ana.shelf.readerPaintPath(work), holdPath, "reader switches to the hold")
+            compare(countCoreCalls(ana, "copyFile", callsBeforeFirst), 1, "first open made one copy")
+
+            // Second open of the same own PDF: no new copy, draws page 1 at once.
+            ana.shelf.closeReader()
+            wait(50)
+            ana.basecamp.holdCopyFile = true
+            var callsBeforeSecond = ana.basecamp.calls.length
+            ana.shelf.open(work)
+            tryVerify(function () { return openedPdf(ana) }, 20000, "second open loaded PDF")
+            tryVerify(function () {
+                ps = scrollView(ana)
+                return ps && ps.count === 381 && pageDrawn(ps, 0)
+            }, 20000, "second open draws page 1 without waiting for a copy")
+            compare(countCoreCalls(ana, "copyFile", callsBeforeSecond), 0,
+                    "second open makes no new hold copy")
+            compare(ana.basecamp.heldCopyFileSteps.length, 0,
+                    "no copyFile was queued on second open")
+
+            // Even when full PDF bytes are still in lastShare (like right after Share
+            // when bindHold already bound a hold), opening makes no new copy.
+            ana.shelf.closeReader()
+            wait(50)
+            ana.shelf.library.keepLastShare(work.cid, Bytes.readFile(proof))
+            var callsBeforeThird = ana.basecamp.calls.length
+            ana.shelf.open(work)
+            tryVerify(function () { return openedPdf(ana) }, 20000, "third open loaded PDF from lastShare")
+            tryVerify(function () {
+                ps = scrollView(ana)
+                return ps && ps.count === 381 && pageDrawn(ps, 0)
+            }, 20000, "open with existing hold and lastShare bytes draws immediately")
+            compare(countCoreCalls(ana, "copyFile", callsBeforeThird), 0,
+                    "existing hold skips persistHold even when bytes came from lastShare")
+            compare(ana.basecamp.heldCopyFileSteps.length, 0)
+        }
+
+        function test_own_pdf_scroll_failed_hold_copy_still_draws() {
+            var proof = dir + "/farewell-to-westphalia-foss-edition.pdf"
+            var ana = install({ sandboxImagesEnabled: true })
+            running(ana)
+            share(ana, "Farewell to Westphalia", "Jarrad Hope and Peter Ludlow", proof)
+            var work = ana.shelf.shownMine[0]
+            verify(work && work.cid)
+            clearHoldOnly(ana, work)
+            compare(ana.shelf.library.cardHold(work), "", "no hold before open")
+
+            ana.basecamp.copyFileFails = true
+            var callsBefore = ana.basecamp.calls.length
+            ana.shelf.open(work)
+            tryVerify(function () { return openedPdf(ana) }, 20000, "open loaded PDF")
+            tryVerify(function () {
+                return countCoreCalls(ana, "copyFile", callsBefore) >= 1
+            }, 8000, "persistHold tried to copy")
+            var ps = null
+            tryVerify(function () {
+                ps = scrollView(ana)
+                return ps && ps.count === 381 && pageDrawn(ps, 0)
+            }, 20000, "page 1 still draws when persistHold copy fails")
+            compare(ana.shelf.library.cardHold(work), "", "failed copy did not record a hold")
+        }
     }
 }

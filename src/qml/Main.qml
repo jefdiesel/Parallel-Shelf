@@ -1321,12 +1321,19 @@ Item {
     }
 
     // The file core draws from: the saved hold first (written from bytes
-    // that were checked), then the download.
+    // that were checked), then the download, then the book's own source file.
     function readerPaintPath(work) {
         var hold = (library && typeof library.cardHold === "function") ? (library.cardHold(work) || "") : ""
         if (hold)
             return hold
-        return (library && typeof library.destPath === "function") ? (library.destPath(work) || "") : ""
+        var dest = (library && typeof library.destPath === "function") ? (library.destPath(work) || "") : ""
+        if (dest)
+            return dest
+        var cid = work && Catalog.cleanText(work.cid, 200)
+        var staged = cid && library && library.lastShareFile ? (library.lastShareFile[cid] || "") : ""
+        if (staged)
+            return staged
+        return (library && typeof library.cardSource === "function") ? (library.cardSource(work) || "") : ""
     }
 
     // PdfScroll.qml asks for each page it is about to show.
@@ -2228,32 +2235,75 @@ Item {
             root.readingNote = ""
             if (!Catalog.isPdf(pdf)) return
             if (root.readerScrolls()) {
-                // A book that came from memory (or one of yours with no hold
-                // yet) is saved first, so core has a file for every page and a
-                // failed download cannot take it away mid-read.
+                // Only your own books and kept ones get a hold (as in keepWork).
                 var from = String(library.lastFetchFrom || "")
                 var fromMemory = from === "lastShare" || from === "ram" || from === "memory"
-                // Only your own books and kept ones get a hold (as in keepWork).
                 var needHold = !Catalog.isPageStub(pdf)
                         && (library.isMine(work) || (fromMemory && library.isKept(work)))
                 if (needHold && typeof disk.persistHold === "function") {
-                    root.readerSourceReady = false
+                    var existingHold = (library && typeof library.cardHold === "function")
+                            ? (library.cardHold(work) || "") : ""
                     var hint = library && library.lastShareFile ? library.lastShareFile[work.cid] : ""
-                    disk.persistHold(work.cid, pdf, function (ok, holdPath) {
-                        if (ok && holdPath && !library.isMine(work) && !library.isKept(work)) {
-                            // Removed while the copy was made: as in keepWork,
-                            // a late hold must not bring its record back.
-                            if (typeof disk.forgetHold === "function")
-                                disk.forgetHold(work.cid, function () {})
-                        } else if (ok && holdPath) {
-                            library.rememberHold(work.cid, holdPath)
-                            library.dropCachedBytes(work.cid)
-                        } else {
-                            console.log("parallel-shelf: reader could not save " + work.cid + " for drawing")
-                        }
-                        if (root.isOpen(root.reading, work))
+                    var fallbackSource = root.readerPaintPath(work)
+                    var hasDrawSource = !!(existingHold || (fallbackSource
+                            && fallbackSource.charAt(0) === "/"
+                            && !Catalog.isGlobalTmp(fallbackSource)
+                            && fallbackSource.indexOf("/Downloads/") < 0))
+                    function runPersistHold() {
+                        disk.persistHold(work.cid, pdf, function (ok, holdPath) {
+                            if (ok && holdPath && !library.isMine(work) && !library.isKept(work)) {
+                                // Removed while the copy was made: as in keepWork,
+                                // a late hold must not bring its record back.
+                                if (typeof disk.forgetHold === "function")
+                                    disk.forgetHold(work.cid, function () {})
+                            } else if (ok && holdPath) {
+                                library.rememberHold(work.cid, holdPath)
+                                library.dropCachedBytes(work.cid)
+                            } else {
+                                console.log("parallel-shelf: reader could not save " + work.cid + " for drawing")
+                            }
+                            if (root.isOpen(root.reading, work)) {
+                                if (!root.readerSourceReady)
+                                    root.readerSourceReady = true
+                                else if (ok && holdPath && root.readerPanel && root.readerPanel.pdfScroll
+                                         && root.readerPanel.pdfScroll.item
+                                         && typeof root.readerPanel.pdfScroll.item.sourceUpdated === "function")
+                                    root.readerPanel.pdfScroll.item.sourceUpdated()
+                            }
+                        }, hint)
+                    }
+                    if (existingHold) {
+                        // This book already has a hold recorded: if it is on disk, draw at
+                        // once without copying again. If its file is missing/truncated on
+                        // disk, repair the hold first so core never tries to draw the broken
+                        // hold path.
+                        if (typeof disk.fileSize === "function" && disk.fileSize(existingHold) > 4) {
                             root.readerSourceReady = true
-                    }, hint)
+                            library.dropCachedBytes(work.cid)
+                        } else if (typeof disk.probe === "function") {
+                            root.readerSourceReady = false
+                            disk.probe(existingHold, function (n) {
+                                if (n > 4) {
+                                    library.dropCachedBytes(work.cid)
+                                    if (root.isOpen(root.reading, work))
+                                        root.readerSourceReady = true
+                                } else {
+                                    runPersistHold()
+                                }
+                            })
+                        } else {
+                            root.readerSourceReady = false
+                            runPersistHold()
+                        }
+                    } else if (library.isMine(work)) {
+                        // No hold yet for an own PDF: draw from the source file while
+                        // the copy runs, then switch to the hold once it lands.
+                        root.readerSourceReady = true
+                        runPersistHold()
+                    } else {
+                        root.readerSourceReady = hasDrawSource
+                        runPersistHold()
+                    }
                 } else {
                     root.readerSourceReady = true
                 }

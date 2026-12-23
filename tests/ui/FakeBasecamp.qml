@@ -88,6 +88,9 @@ Item {
     property bool failRemoveDone: false             // remove() emits storageRemoveDone { success: false }
     property bool holdFileMeta: false               // hold fileMeta replies until flushFileMeta()
     property var heldFileMetaSteps: []
+    property bool holdCopyFile: false               // hold copyFile replies until flushCopyFile()
+    property var heldCopyFileSteps: []
+    property bool copyFileFails: false              // make core copyFile fail
     property var fileMetaMap: ({})                  // optional test map: path -> {title, author, source}
     property int fileMetaTimeouts: 0                // fail first N core fileMeta calls with timeout
     property int fileSizeTimeouts: 0                // fail first N core fileSize calls with timeout
@@ -224,6 +227,12 @@ Item {
         pending = pending.concat(queued)
     }
 
+    function flushCopyFile() {
+        var queued = heldCopyFileSteps
+        heldCopyFileSteps = []
+        pending = pending.concat(queued)
+    }
+
     function flushFileMeta(count) {
         if (count === undefined || count <= 0 || count >= heldFileMetaSteps.length) {
             var all = heldFileMetaSteps
@@ -318,6 +327,13 @@ Item {
                     || method === "iaSearch" || method === "iaFiles" || method === "fetchArchiveToDir")
                 && fake.holdFreeBookCalls) {
             heldFreeBookSteps = heldFreeBookSteps.concat([function () {
+                var ans = shelfCore(method, args)
+                callback(JSON.stringify(ans))
+            }])
+            return
+        }
+        if (module === "parallel_shelf_core" && method === "copyFile" && fake.holdCopyFile) {
+            heldCopyFileSteps = heldCopyFileSteps.concat([function () {
                 var ans = shelfCore(method, args)
                 callback(JSON.stringify(ans))
             }])
@@ -564,7 +580,7 @@ Item {
         }
         if (method === "copyFile") {
             if (wrong(method, args, ["string", "string"])) return failed("bad arguments")
-            if (fake.readPieceFails)
+            if (fake.readPieceFails || fake.copyFileFails)
                 return failed("Could not copy the file.")
             TestFileBytes.setLegacyViewWrite(fake.legacyViewWrite)
             if (!TestFileBytes.copyFile(args[0], args[1]))

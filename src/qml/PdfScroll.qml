@@ -31,6 +31,7 @@ ListView {
 
     signal pageShown(int index)
     signal firstPageDrawn()
+    signal sourceUpdated()
 
     readonly property real fitWidth: Math.max(160, Math.min(width - 24, 1100))
     readonly property real pageWidth: Math.round(fitWidth * Math.max(0.4, zoom))
@@ -426,6 +427,13 @@ ListView {
             target: list
             function onRenderPxChanged() { list.want(page) }
             function onSourceReadyChanged() { if (list.sourceReady) list.want(page) }
+            function onSourceUpdated() {
+                if (page.failed) {
+                    page.failed = false
+                    page.st.tries = 0
+                    list.want(page)
+                }
+            }
         }
 
         Component.onCompleted: {

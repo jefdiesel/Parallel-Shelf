@@ -833,6 +833,9 @@ Item {
                     var _d = bay.library.downloadedRev
                     var _k = bay.library.keptRev
                     var _dest = bay.library.destById
+                    // Its file may be there in part: on the way, or stopped.
+                    if (bay.library.isPrivate(card.cardCid) && !bay.library.isKept(card.modelData))
+                        return false
                     return bay.library.isOpenReady(card.modelData)
                 }
                 readonly property bool fetchPending: {
@@ -853,7 +856,7 @@ Item {
                     if (rw && rw[cid])
                         return true
                     var pending = lib.activeDestFetches
-                    if (pending && pending[cid])
+                    if ((pending && pending[cid]) || lib.privateFetches[cid])
                         return true
                     return false
                 }
@@ -1593,6 +1596,42 @@ Item {
                     onClicked: {
                         if (bay.app)
                             bay.app.open(bay.library.filledWork(card.modelData) || card.modelData)
+                    }
+                }
+
+                // Opening a book fetches it the normal way, so the private
+                // way is offered here, before that.
+                Loader {
+                    z: 21
+                    anchors.horizontalCenter: face.horizontalCenter
+                    anchors.bottom: face.bottom
+                    anchors.bottomMargin: 26
+                    active: hover.containsMouse && !card.openReady && !!bay.app
+                            && (!card.fetchPending || !!bay.library.privateFetches[card.cardCid])
+                    sourceComponent: MouseArea {
+                        objectName: "cardPrivateButton"
+                        width: 128
+                        height: 44
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: bay.app.askDownload(card.modelData)
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: parent.width
+                            height: 26
+                            radius: 13
+                            color: "#f2071018"
+                            border.color: "#7ec8c4"
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Private download"
+                                textFormat: Text.PlainText
+                                color: "#ffffff"
+                                font.pixelSize: 12
+                                font.family: "Public Sans"
+                            }
+                        }
                     }
                 }
 

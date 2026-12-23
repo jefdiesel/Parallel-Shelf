@@ -91,6 +91,8 @@ Item {
     property string listeningPath: ""
     property var editingWork: null
     property var stoppingWork: null
+    property var choosingWork: null    // the book the Download popup is about
+    property string privateNotice: ""  // what `notice` last said about a private download
     property bool stopFinished: false
     property string stopResultText: ""
     property bool stopResultOk: true
@@ -712,7 +714,7 @@ Item {
             return
         if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
             return
-        if (reading || editingWork || stoppingWork)
+        if (reading || editingWork || stoppingWork || choosingWork)
             return
         var dir = event.key === Qt.Key_Down ? 1 : -1
         if (dashboardOpen) {
@@ -729,6 +731,8 @@ Item {
             closeEdit()
         } else if (stoppingWork) {
             if (!library.stoppingShare) closeStopSharing()
+        } else if (choosingWork) {
+            closeDownload()
         } else if (reading) {
             if (reader.confirmingRemoveKept) {
                 reader.confirmingRemoveKept = false
@@ -1769,6 +1773,40 @@ Item {
         library.saveCopy(work)
     }
 
+    // The Download buttons: a book that has to be fetched first can come
+    // the normal way or privately.
+    function askDownload(work) {
+        if (!work) return
+        work = library.filledWork(work) || work
+        work = library.displayWork(work) || work
+        library.choosesDownload(work, function (choose) {
+            if (choose) choosingWork = work
+            else download(work)
+        })
+    }
+
+    function closeDownload() {
+        choosingWork = null
+        if (reading && reader) reader.focusReader()
+        else root.forceActiveFocus()
+    }
+
+    function downloadNormally() {
+        var work = choosingWork
+        closeDownload()
+        library.setPrivate(work.cid, false)
+        download(work)
+    }
+
+    function downloadPrivately() {
+        var work = choosingWork
+        closeDownload()
+        library.downloadPrivately(work, true)
+        sayPrivate(work, library.privateNote(work.cid))
+    }
+
+    function sayPrivate(work, note) { notice = privateNotice = "“" + work.title + "”: " + note }
+
     function openEdit(work) {
         if (!work) return
         var target = (library && typeof library.filledWork === "function")
@@ -2042,10 +2080,14 @@ Item {
 
         onFetchStatusChanged: function (work, note) {
             if (root.isOpen(root.reading, work))
-                root.readingNote = note
+                root.readingNote = note + library.privateFact(work.cid)
             // A Save waiting for Storage says so too.
             if (root.saving && work && root.saving.id === work.id)
                 root.notice = note
+            // Kept up to date until something else is said here.
+            else if (work && library.privateFetches[work.cid] && root.notice && root.notice === root.privateNotice
+                     && root.notice.indexOf("“" + work.title + "”: ") === 0)
+                root.sayPrivate(work, note)
         }
 
         onTextReady: function (work, text) {
@@ -2166,6 +2208,21 @@ Item {
                 root.listeningNote = msg
             if (root.reading && work && root.reading.id === work.id)
                 root.readerSaveNote = msg
+        }
+
+        onPrivateDone: function (work, why) {
+            if (root.choosingWork && root.isOpen(root.choosingWork, work)) root.closeDownload()
+            if (root.isOpen(root.reading, work)) {
+                if (!why) {
+                    if (!reader.hasActiveContent) root.open(work)
+                    return
+                }
+                root.readingFailed = true
+                root.readingNote = why
+            }
+            if (!why) return
+            if (root.isOpen(root.saving, work)) root.saving = null
+            root.notice = "“" + work.title + "”: " + why
         }
 
         onSaveFailed: function (work, why) {
@@ -2545,7 +2602,8 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             y: root.narrow ? (noticeText.visible ? noticeText.y + noticeText.height : gutenberg.y + gutenberg.height) + 10
-                           : Math.max(96, gutenberg.y + gutenberg.height + 6)
+                           : Math.max(96, gutenberg.y + gutenberg.height + 6,
+                                      noticeText.visible ? noticeText.y + noticeText.height + 6 : 0)
             anchors.leftMargin: 18
             anchors.rightMargin: 18
             pal: root.roomPal
@@ -2568,7 +2626,7 @@ Item {
             note: root.listeningNote
             fetching: root.listeningPath ? 0 : library.fetchProgress
             saving: !!(library.saveBusy && root.saving && root.listening && root.saving.id === root.listening.id)
-            onDownloadRequested: function (w) { if (w) root.download(w) }
+            onDownloadRequested: function (w) { root.askDownload(w) }
             onClosed: root.closePlayer()
         }
     }
@@ -2654,7 +2712,7 @@ Item {
         onFolderChosen: function (path) {
             var work = root.saving
             if (!work) return
-            library.saveCopy(work, path)
+            library.saveCopy(work)
         }
     }
 
@@ -2694,7 +2752,7 @@ Item {
         onRemoveFromShelfRequested: function (w) { if (w) library.removeKept(w) }
         onDownloadRequested: function (w) {
             root.readerSaveNote = ""
-            if (w) root.download(w)
+            root.askDownload(w)
         }
         saving: !!(root.saving && root.reading && root.saving.id === root.reading.id)
         saveBusy: library.saveBusy
@@ -2740,13 +2798,14 @@ Item {
         z: 25
         anchors.fill: parent
         color: "#aa1c2321"
-        visible: root.editingWork !== null || root.stoppingWork !== null
+        visible: root.editingWork !== null || root.stoppingWork !== null || root.choosingWork !== null
 
         MouseArea {
             anchors.fill: parent
             onWheel: function (wheel) { wheel.accepted = true }
             onClicked: {
                 if (root.editingWork) root.closeEdit()
+                else if (root.choosingWork) root.closeDownload()
                 else if (root.stoppingWork && !library.stoppingShare) root.closeStopSharing()
             }
         }
@@ -2767,6 +2826,26 @@ Item {
             root.closeEdit()
         }
         onCancelRequested: root.closeEdit()
+    }
+
+    DownloadDialog {
+        z: 30
+        anchors.centerIn: parent
+        visible: root.choosingWork !== null
+        pal: root.pal
+        work: root.choosingWork
+        status: {
+            var _rev = library.privateRev
+            var cid = work ? work.cid : ""
+            return library.privateFetches[cid] ? library.privateNote(cid) + library.privateFact(cid) : ""
+        }
+        onNormalRequested: root.downloadNormally()
+        onPrivateRequested: root.downloadPrivately()
+        onStopRequested: {
+            library.cancelPrivate(work.cid)
+            root.closeDownload()
+        }
+        onCloseRequested: root.closeDownload()
     }
 
     StopSharingDialog {
@@ -2861,7 +2940,7 @@ Item {
             }
             onDownloadRequested: function (w) {
                 root.setDashboardOpen(false)
-                root.download(w)
+                root.askDownload(w)
             }
             onStopRequested: function (w) { root.openStopSharing(w) }
         }

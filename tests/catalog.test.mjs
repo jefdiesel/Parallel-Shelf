@@ -2466,6 +2466,76 @@ test("a blank small cover is never packed into an announcement", () => {
   assert.equal(byCid.zDvRealCover.coverPng, real, "a real thumbnail still rides along")
 })
 
+test("pixel verdicts: a white one the size rule missed is blank everywhere after a look", () => {
+  const k = loadCatalog(true)
+  const smallBlank = sizedJpeg(96, 142, 867).toString("base64")
+  assert.equal(k.inlineCoverLooksBlank(smallBlank), false, "size alone misses it")
+  assert.equal(k.inlineCoverNeedsPixelLook(smallBlank), true)
+  assert.equal(k.inlineCoverPixelVerdict(smallBlank), "")
+  k.rememberInlineCoverPixels(smallBlank, k.coverPixelVerdict(pixels(96, 142, () => [255, 255, 255])))
+  assert.equal(k.inlineCoverPixelVerdict(smallBlank), "blank")
+  assert.equal(k.inlineCoverLooksBlank(smallBlank), true, "the earlier answer is not reused")
+  assert.equal(k.inlineCoverLooksBlank("data:image/jpeg;base64," + smallBlank), true)
+  assert.equal(k.inlineCoverNeedsPixelLook(smallBlank), false, "looked at once is enough")
+  // So it is never sent.
+  const work = { ...river, id: "w1", cid: "zDvSmallBlank", coverPng: smallBlank, mine: true }
+  const ann = k.readAnnouncement(k.catalogPointer("zDvCat", [work], {}))
+  assert.equal(ann.works[0].coverPng, undefined)
+})
+
+test("pixel verdicts: a plain or dark cover the size rule calls blank is kept after a look", () => {
+  const k = loadCatalog(true)
+  // A flat red cover compresses as small as a white one.
+  const plain = sizedJpeg(192, 284, 1400).toString("base64")
+  assert.equal(k.inlineCoverLooksBlank(plain), true, "size alone calls it blank")
+  assert.equal(k.inlineCoverNeedsPixelLook(plain), false, "the size rule already decided")
+  k.rememberInlineCoverPixels(plain, k.coverPixelVerdict(pixels(48, 72, () => [176, 48, 40])))
+  assert.equal(k.inlineCoverLooksBlank(plain), false, "its pixels say it is a picture")
+  const dark = sizedJpeg(96, 142, 900).toString("base64")
+  k.rememberInlineCoverPixels(dark, k.coverPixelVerdict(pixels(48, 72, (x, y) => (y < 10 ? [240, 240, 240] : [15, 15, 30]))))
+  assert.equal(k.inlineCoverLooksBlank(dark), false)
+  // A look that could not see the picture changes nothing, but is not repeated.
+  const unseen = sizedJpeg(96, 142, 870).toString("base64")
+  k.rememberInlineCoverPixels(unseen, "unknown")
+  assert.equal(k.inlineCoverLooksBlank(unseen), false)
+  assert.equal(k.inlineCoverNeedsPixelLook(unseen), false)
+  assert.equal(k.inlineCoverPixelVerdict(unseen), "unknown")
+  // Junk is ignored.
+  k.rememberInlineCoverPixels("not a picture", "blank")
+  k.rememberInlineCoverPixels(unseen, "maybe")
+  assert.equal(k.inlineCoverPixelVerdict(unseen), "unknown")
+  assert.equal(k.inlineCoverPixelVerdict(""), "")
+})
+
+test("a received blank thumbnail never takes the place of a real one", () => {
+  const blank = sizedJpeg(192, 284, 1491).toString("base64")
+  const real = sizedJpeg(192, 290, 9000).toString("base64")
+  const book = { ...river, id: "w1", cid: "zDvShared", title: "Shared" }
+  // A blank one first, a real one later: the real one wins.
+  let merged = c.merge([], [{ ...book, coverPng: blank }])
+  assert.equal(merged[0].coverPng, undefined, "a blank one is not kept")
+  merged = c.merge([{ ...book, coverPng: blank }], [{ ...book, coverPng: real }])
+  assert.equal(merged[0].coverPng, real, "a real one replaces a blank one")
+  // A real one first: a later blank one does not replace it.
+  merged = c.merge([{ ...book, coverPng: real }], [{ ...book, coverPng: blank }])
+  assert.equal(merged[0].coverPng, real)
+  // The same rules when a catalog is merged onto the shelf (0.3.17's indexed path).
+  const onto = (shelf, listed) => c.mergeCatalogOnto(shelf, listed, c.shelfIndex(shelf))
+  let r = onto([], [{ ...book, coverPng: blank }])
+  assert.equal(r.list[0].coverPng, undefined, "a blank one is not kept")
+  const withBlank = [{ ...book, coverPng: blank }]
+  r = onto(withBlank, [{ ...book, coverPng: real }])
+  assert.equal(r.changed, true)
+  assert.equal(r.list[0].coverPng, real, "a real one replaces a blank one")
+  assert.equal(c.catalogChangesNothing(c.shelfIndex(withBlank), [{ ...book, coverPng: blank }]), true,
+    "a blank one again changes nothing")
+  const withReal = [{ ...book, coverPng: real }]
+  assert.equal(c.catalogChangesNothing(c.shelfIndex(withReal), [{ ...book, coverPng: blank }]), true)
+  r = onto(withReal, [{ ...book, coverPng: blank }])
+  assert.equal(r.changed, false)
+  assert.equal(r.list[0].coverPng, real, "a later blank one does not replace a real one")
+})
+
 test("EPUB books stand after the PDFs, each group in its own order", () => {
   const list = [
     { cid: "a", filename: "a.epub" }, { cid: "b", filename: "b.pdf" },

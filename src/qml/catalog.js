@@ -1044,7 +1044,13 @@ function inlineCoverLooksBlank(raw) {
 
 function inlineCoverLooksBlankUncached(raw) {
     var b64 = cleanInlineCover(raw)
-    if (!b64 || b64.length > 12000) return false
+    if (!b64) return false
+    // What its pixels said wins over its size: a plain one-colour cover can
+    // be as small as a white one, and a white one can be bigger than the rule.
+    var seen = _pixelVerdicts[b64]
+    if (seen === "blank") return true
+    if (seen === "picture") return false
+    if (b64.length > 12000) return false
     var size = inlineCoverSize(b64)
     if (!size || size.kind !== "jpeg") return false
     return size.bytes / (size.width * size.height) < INLINE_BLANK_RATIO
@@ -1138,6 +1144,43 @@ function coverPixelVerdict(data, unpainted) {
 // Same, as a yes/no: true only when the pixels say "blank".
 function pixelsLookBlank(data, unpainted) {
     return coverPixelVerdict(data, unpainted) === "blank"
+}
+
+// Pixel verdicts of small covers ("blank", "picture" or "unknown") by their
+// base64 text, as the app found them by drawing the picture. Kept apart from
+// the answer memo so a memo reset does not forget them. inlineCoverLooksBlank
+// follows a "blank" or "picture" verdict over the size rule.
+var _pixelVerdicts = {}
+var _pixelVerdictCount = 0
+
+function rememberInlineCoverPixels(raw, verdict) {
+    var b64 = cleanInlineCover(raw)
+    if (!b64 || (verdict !== "blank" && verdict !== "picture" && verdict !== "unknown"))
+        return
+    if (_pixelVerdicts[b64] === undefined && ++_pixelVerdictCount > 4000) {
+        _pixelVerdicts = {}
+        _pixelVerdictCount = 1
+    }
+    _pixelVerdicts[b64] = verdict
+    // Answers remembered before this verdict may be wrong now.
+    _blankMemo = {}
+    _blankCount = 0
+}
+
+// "blank", "picture", "unknown" or "" (never looked at).
+function inlineCoverPixelVerdict(raw) {
+    var b64 = cleanInlineCover(raw)
+    return b64 && _pixelVerdicts[b64] ? _pixelVerdicts[b64] : ""
+}
+
+// True when a small cover still needs a look at its pixels before it is kept
+// or sent: its size says it may be blank, the size rule alone did not call it
+// blank, and nobody has looked at its pixels yet.
+function inlineCoverNeedsPixelLook(raw) {
+    var b64 = cleanInlineCover(raw)
+    if (!b64 || _pixelVerdicts[b64]) return false
+    if (inlineCoverLooksBlank(b64)) return false
+    return inlineCoverMaybeBlank(b64)
 }
 
 // Same list with EPUB books moved after everything else, order kept.
@@ -1355,8 +1398,12 @@ function takeWork(map, order, work, keepSource, shared) {
         }
         var inCover = cleanText(work.cover, 200)
         if (inCover && !existing.cover) mine().cover = inCover
+        // A blank white thumbnail is no thumbnail: it never takes the place
+        // of a real one, and a real one that comes later replaces it.
         var inPng = cleanInlineCover(work.coverPng)
-        if (inPng && !existing.coverPng) mine().coverPng = inPng
+        if (inPng && !inlineCoverLooksBlank(inPng)
+                && (!existing.coverPng || inlineCoverLooksBlank(existing.coverPng)))
+            mine().coverPng = inPng
         return
     }
     if (order.length >= WORKS_MAX) return
@@ -1385,7 +1432,7 @@ function takeWork(map, order, work, keepSource, shared) {
     var cover = cleanText(work.cover, 200)
     if (cover) item.cover = cover
     var png = cleanInlineCover(work.coverPng)
-    if (png) item.coverPng = png
+    if (png && !inlineCoverLooksBlank(png)) item.coverPng = png
     if (shared && sameCleanWork(item, work)) {
         item = work
         shared.add(item)
@@ -1431,9 +1478,12 @@ function catalogUpdate(existing, w, now, deliveredAt) {
         (up = up || {}).addedAt = addedAt
     var inCover = cleanText(w.cover, 200)
     if (inCover && !existing.cover) (up = up || {}).cover = inCover
-    if (w.coverPng && !existing.coverPng) {
+    // A blank white thumbnail is no thumbnail (as in takeWork): it never
+    // takes the place of a real one, and a real one replaces it.
+    if (w.coverPng && (!existing.coverPng || inlineCoverLooksBlank(existing.coverPng))) {
         var inPng = cleanInlineCover(w.coverPng)
-        if (inPng) (up = up || {}).coverPng = inPng
+        if (inPng && inPng !== existing.coverPng && !inlineCoverLooksBlank(inPng))
+            (up = up || {}).coverPng = inPng
     }
     return up
 }

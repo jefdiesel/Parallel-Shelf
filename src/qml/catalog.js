@@ -4917,6 +4917,8 @@ function spineClothColor(work, clothList) {
 function spineAuthorLabel(author) {
     var raw = cleanText(author, AUTHOR_MAX)
     if (!raw) return ""
+    // A placeholder is not a name: "Unknown author" must not print "author" on the spine.
+    if (/^(?:unknown(?:\s+author)?|author|n\/?a|-+)$/i.test(raw)) return ""
     var semi = raw.indexOf(";")
     if (semi >= 0) raw = raw.slice(0, semi).trim()
     var amp = raw.search(/\s+(?:and|&)\s+/i)

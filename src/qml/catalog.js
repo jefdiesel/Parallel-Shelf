@@ -4032,7 +4032,7 @@ function reviewItemsToShare(items, retryOnlyFailed) {
         if (retryOnlyFailed) {
             if (it.status !== "failed") continue
         } else {
-            if (it.status === "shared") continue
+            if (it.status === "shared" || it.status === "already") continue
         }
         jobs.push({
             rowIndex: i,
@@ -4070,13 +4070,22 @@ function unsharedStagedPaths(items) {
     return out
 }
 
+// A batch row ends "shared", "already" (the book is already on the shelf: done, nothing to retry)
+// or "failed" (Try again can help).
+function batchRowStatusFor(ok, error) {
+    if (ok) return "shared"
+    if (String(error || "") === ALREADY_ON_SHELF) return "already"
+    return "failed"
+}
+
 function batchShareCounts(items) {
     var list = Array.isArray(items) ? items : []
-    var shared = 0, failed = 0, pending = 0, sharingCount = 0
+    var shared = 0, failed = 0, pending = 0, sharingCount = 0, already = 0
     var i
     for (i = 0; i < list.length; i++) {
         var st = list[i] ? list[i].status : ""
         if (st === "shared") shared++
+        else if (st === "already") already++
         else if (st === "failed") failed++
         else if (st === "sharing") sharingCount++
         else pending++
@@ -4087,7 +4096,9 @@ function batchShareCounts(items) {
         failed: failed,
         pending: pending,
         sharing: sharingCount,
-        allShared: list.length > 0 && shared === list.length
+        already: already,
+        // Nothing left to share: every row is shared or already on the shelf.
+        allShared: list.length > 0 && shared + already === list.length
     }
 }
 

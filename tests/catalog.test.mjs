@@ -2586,9 +2586,25 @@ test("review list handles retry-only-failed, removal discard, and Cancel unshare
   assert.equal(rmShared.discardPath, "")
 
   // Counts
-  same(c.batchShareCounts(items), { total: 3, shared: 1, failed: 1, pending: 1, sharing: 0, allShared: false })
+  same(c.batchShareCounts(items), { total: 3, shared: 1, failed: 1, pending: 1, sharing: 0, already: 0, allShared: false })
   same(c.batchShareCounts([{ status: "shared" }, { status: "shared" }]),
-       { total: 2, shared: 2, failed: 0, pending: 0, sharing: 0, allShared: true })
+       { total: 2, shared: 2, failed: 0, pending: 0, sharing: 0, already: 0, allShared: true })
+})
+
+test("a book already on the shelf ends its batch row as done, not failed", () => {
+  assert.equal(c.batchRowStatusFor(true, ""), "shared")
+  assert.equal(c.batchRowStatusFor(false, c.ALREADY_ON_SHELF), "already")
+  assert.equal(c.batchRowStatusFor(false, "Logos Storage did not answer. Try again."), "failed")
+  const items = [
+    { key: "1", path: "/data/stage-1/a.epub", title: "A", status: "shared" },
+    { key: "2", path: "/data/stage-2/b.epub", title: "B", status: "already", error: c.ALREADY_ON_SHELF },
+  ]
+  // Nothing left to share: Done, no Try again
+  same(c.batchShareCounts(items), { total: 2, shared: 1, failed: 0, pending: 0, sharing: 0, already: 1, allShared: true })
+  same(c.reviewItemsToShare(items, false), [])
+  same(c.reviewItemsToShare(items, true), [])
+  // Its duplicate download is deleted on Done/Cancel
+  same(c.unsharedStagedPaths(items), ["/data/stage-2/b.epub"])
 })
 
 test("parseDoiLines accepts one DOI per line, deduplicates, flags invalid lines, and caps at 20", () => {

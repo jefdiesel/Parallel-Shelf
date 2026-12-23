@@ -2080,22 +2080,31 @@ Item {
         }
 
         onBatchRowFinished: function (rowIndex, ok, error) {
-            upload.updateBatchRow(rowIndex, ok ? "shared" : "failed", ok ? "" : error)
+            upload.updateBatchRow(rowIndex, Catalog.batchRowStatusFor(ok, error), ok ? "" : error)
         }
 
-        onBatchShareFinished: function (sharedCount, failedCount, announced) {
+        onBatchShareFinished: function (sharedCount, failedCount, announced, alreadyCount) {
+            var already = Number(alreadyCount) || 0
+            var alreadyMsg = already === 0 ? ""
+                : (already === 1 ? "1 was already on your shelf." : (already + " were already on your shelf."))
             if (failedCount === 0 && sharedCount > 0) {
-                upload.batchNote = sharedCount === 1 ? "1 book shared." : (sharedCount + " books shared.")
+                upload.batchNote = (sharedCount === 1 ? "1 book shared." : (sharedCount + " books shared."))
+                    + (alreadyMsg ? " " + alreadyMsg : "")
                 root.notice = announced
                     ? (sharedCount === 1 ? "1 book is on the shelf." : (sharedCount + " books are on the shelf."))
                     : (sharedCount === 1
                        ? "1 book is on your shelf. Other people will see it once Logos Delivery is running and the list has been sent."
                        : (sharedCount + " books are on your shelf. Other people will see them once Logos Delivery is running and the list has been sent."))
+            } else if (failedCount === 0 && already > 0) {
+                upload.batchNote = already === 1
+                    ? "That book is already on your shelf."
+                    : ("These " + already + " books are already on your shelf.")
             } else if (failedCount > 0) {
                 var failMsg = failedCount === 1
                     ? "1 book could not be shared. Press Try again to retry it."
                     : (failedCount + " books could not be shared. Press Try again to retry them.")
-                upload.batchNote = sharedCount > 0 ? (sharedCount + " shared. " + failMsg) : failMsg
+                upload.batchNote = (sharedCount > 0 ? (sharedCount + " shared. ") : "") + failMsg
+                    + (alreadyMsg ? " " + alreadyMsg : "")
                 if (sharedCount > 0) {
                     root.notice = sharedCount === 1 ? "1 book is on the shelf." : (sharedCount + " books are on the shelf.")
                 }

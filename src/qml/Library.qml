@@ -112,7 +112,7 @@ Item {
     signal freeBookFailed(string why, string landingUrl)
     signal batchRowStarted(int rowIndex, int stepNum, int total)
     signal batchRowFinished(int rowIndex, bool ok, string error)
-    signal batchShareFinished(int sharedCount, int failedCount, bool announced)
+    signal batchShareFinished(int sharedCount, int failedCount, bool announced, int alreadyCount)
     signal incomingItemReady(string source, string title)
     signal catalogCoverReady(string coverCid)
     // A cover was saved to disk for this book CID (cards still showing a
@@ -320,6 +320,7 @@ Item {
     property string _batchShareCurrentPath: ""
     property int _batchSharedCount: 0
     property int _batchFailedCount: 0
+    property int _batchAlreadyCount: 0
     property bool _batchAnyAnnounced: false
     property var fetchedBatchForAdd: []
     readonly property bool shareActive: sharing || batchSharing
@@ -8027,6 +8028,7 @@ Item {
         batchShareIndex = 1
         _batchSharedCount = 0
         _batchFailedCount = 0
+        _batchAlreadyCount = 0
         _batchAnyAnnounced = false
         _runNextBatchShare()
         return true
@@ -8037,6 +8039,7 @@ Item {
         if (_batchSharePos >= _batchShareQueue.length) {
             var sc = _batchSharedCount
             var fc = _batchFailedCount
+            var ac = _batchAlreadyCount
             var ann = _batchAnyAnnounced
             _batchShareQueue = []
             _batchSharePos = 0
@@ -8045,7 +8048,7 @@ Item {
             batchShareIndex = 0
             batchShareTotal = 0
             batchSharing = false
-            batchShareFinished(sc, fc, ann)
+            batchShareFinished(sc, fc, ann, ac)
             return
         }
         var cur = _batchShareQueue[_batchSharePos]
@@ -8066,6 +8069,10 @@ Item {
             forgetBatchStagedPath(curPath)
             _batchSharedCount++
             if (deliveryState === "running") _batchAnyAnnounced = true
+        } else if (String(err || "") === Catalog.ALREADY_ON_SHELF) {
+            // Already on the shelf: done, not a failure. Its new download stays staged so that
+            // Done/Cancel deletes it (no second copy of the book).
+            _batchAlreadyCount++
         } else {
             _batchFailedCount++
         }

@@ -590,6 +590,7 @@ Rectangle {
                         font.pixelSize: 12
                         text: {
                             if (batchRow.rowStatus === "shared") return "Shared"
+                            if (batchRow.rowStatus === "already") return "Already on your shelf"
                             if (batchRow.rowStatus === "sharing")
                                 return panel.shareStage === "waiting" ? "Waiting for Logos Storage…" : "Sharing…"
                             if (batchRow.rowStatus === "failed")

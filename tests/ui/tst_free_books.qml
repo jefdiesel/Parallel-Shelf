@@ -680,6 +680,60 @@ Item {
             compare(ana.shelf.library.fetchedBatchForAdd.length, 0)
         }
 
+        function test_batch_book_already_on_the_shelf_is_done_not_failed() {
+            var rows = [
+                { id: 401, title: "Twice Tale", authors: "Same Author", language: "en", issued: "2001-01-01" },
+                { id: 402, title: "Twice Tale", authors: "Same Author", language: "en", issued: "2002-01-01" }
+            ]
+            var pgFiles = {
+                "401": { base64: Qt.btoa("Twice tale edition 401"), filename: "twice-401.txt", contentType: "text/plain", source: "Project Gutenberg" },
+                "402": { base64: Qt.btoa("Twice tale edition 402"), filename: "twice-402.txt", contentType: "text/plain", source: "Project Gutenberg" }
+            }
+            var ana = install({
+                sandboxImagesEnabled: true,
+                freeCatalogRows: rows,
+                freeCatalogUpdateResult: { rows: 2, fetchedAt: 1734600000 },
+                gutenbergFiles: pgFiles
+            })
+            running(ana)
+            var fb = openFreeBooks(ana)
+            var up = ana.shelf.uploadPanel
+
+            fb.bookSearchInput.text = "twice"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 2 }, 3000, "2 Gutenberg rows found")
+            mouseClick(findChild(fb, "shelf.free.check.401"))
+            mouseClick(findChild(fb, "shelf.free.check.402"))
+            waitForRendering(fb.getSelectedButton)
+            mouseClick(fb.getSelectedButton)
+            tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 2 }, 10000,
+                      "review list with both books")
+
+            waitForRendering(up.batchShareButton)
+            mouseClick(up.batchShareButton)
+            tryVerify(function () { return !up.batchSharing && up.batchItems[1].status !== "ready"
+                                    && up.batchItems[1].status !== "sharing" }, 15000, "batch share ends")
+            compare(up.batchItems[0].status, "shared")
+            compare(up.batchItems[1].status, "already",
+                    "the same book again is already on the shelf: done, not failed")
+            compare(ana.shelf.library.works.length, 1)
+            compare(findChild(up, "shelf.add.batchStatus.1").text, "Already on your shelf")
+            compare(up.batchShareButton.visible, false, "no Share or Try again left")
+            compare(up.batchCancelButton.text, "Done")
+            verify(up.batchNoteLabel.text.indexOf("1 was already on your shelf.") >= 0, up.batchNoteLabel.text)
+            verify(up.batchNoteLabel.text.indexOf("Try again") < 0, "no Try again in the note")
+
+            var dup = up.batchItems[1].path
+            var discardsBefore = ana.basecamp.discardCalls.length
+            waitForRendering(up.batchCancelButton)
+            mouseClick(up.batchCancelButton)
+            tryVerify(function () { return ana.basecamp.discardCalls.length > discardsBefore }, 3000,
+                      "Done deletes the duplicate download")
+            verify(ana.basecamp.discardCalls.indexOf(dup) >= 0, "the duplicate is what gets deleted")
+            compare(ana.shelf.library.works.length, 1, "the shared book stays shared")
+        }
+
         function test_share_uploads_while_stuck_downloadManifest_never_answers() {
             var rows = [
                 { id: 401, title: "Pride Behind Stuck Lookup", authors: "Austen, Jane", language: "en", issued: "1998-06-01" }

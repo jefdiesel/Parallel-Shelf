@@ -752,7 +752,7 @@ Item {
             saving = null
         } else if (adding && upload.picking) {
             if (upload.picker) upload.picker.close()
-        } else if (adding && !library.sharing && !library.fetchingChain) adding = false
+        } else if (adding && !library.shareActive && !library.fetchingChain) adding = false
     }
 
     // Basecamp PluginLoader used to call this. ui_qml Mac 0.3.2 delivers
@@ -2055,10 +2055,12 @@ Item {
         }
 
         onChainFetchFailed: function (why) {
+            if (library.batchFreeBookGetting) return
             upload.note = why
         }
 
         onFreeBookReady: function (stagedPath, size, title, author, sourceLabel) {
+            if (library.batchFreeBookGetting) return
             root.addingFromSearch = false
             if (upload.picker && upload.picker.picking) upload.picker.close()
             upload.applyChainFile(stagedPath, size, "", "", sourceLabel)
@@ -2071,6 +2073,33 @@ Item {
             upload.titleAuto = false
             upload.authorAuto = false
             upload.autoFilled = false
+        }
+
+        onBatchRowStarted: function (rowIndex, stepNum, total) {
+            upload.updateBatchRow(rowIndex, "sharing", "")
+        }
+
+        onBatchRowFinished: function (rowIndex, ok, error) {
+            upload.updateBatchRow(rowIndex, ok ? "shared" : "failed", ok ? "" : error)
+        }
+
+        onBatchShareFinished: function (sharedCount, failedCount, announced) {
+            if (failedCount === 0 && sharedCount > 0) {
+                upload.batchNote = sharedCount === 1 ? "1 book shared." : (sharedCount + " books shared.")
+                root.notice = announced
+                    ? (sharedCount === 1 ? "1 book is on the shelf." : (sharedCount + " books are on the shelf."))
+                    : (sharedCount === 1
+                       ? "1 book is on your shelf. Other people will see it once Logos Delivery is running and the list has been sent."
+                       : (sharedCount + " books are on your shelf. Other people will see them once Logos Delivery is running and the list has been sent."))
+            } else if (failedCount > 0) {
+                var failMsg = failedCount === 1
+                    ? "1 book could not be shared. Press Try again to retry it."
+                    : (failedCount + " books could not be shared. Press Try again to retry them.")
+                upload.batchNote = sharedCount > 0 ? (sharedCount + " shared. " + failMsg) : failMsg
+                if (sharedCount > 0) {
+                    root.notice = sharedCount === 1 ? "1 book is on the shelf." : (sharedCount + " books are on the shelf.")
+                }
+            }
         }
 
         onIncomingItemReady: function (source, title) {
@@ -2651,7 +2680,7 @@ Item {
                 else if (saveBrowse.picking) {
                     saveBrowse.close()
                     root.saving = null
-                } else if (!library.sharing && !library.fetchingChain) root.adding = false
+                } else if (!library.shareActive && !library.fetchingChain) root.adding = false
             }
         }
     }
@@ -2661,7 +2690,8 @@ Item {
         onPickingChanged: {
             if (picking || !root.addingFromSearch) return
             root.addingFromSearch = false
-            if (!chosen && !library.sharing && !library.fetchingChain) {
+            // A batch of free books opens its review list here: keep the Add form open for it.
+            if (!chosen && !batchMode && !library.sharing && !library.fetchingChain) {
                 library.discardFetchedForAdd()
                 root.adding = false
                 reset()
@@ -2676,6 +2706,9 @@ Item {
         busy: library.sharing
         shareStage: library.shareStage
         progress: library.shareProgress
+        batchSharing: library.batchSharing
+        batchShareIndex: library.batchShareIndex
+        batchShareTotal: library.batchShareTotal
         fetchingChain: library.fetchingChain
         chainStatus: library.chainFetchStatus
         chainProgress: library.chainFetchProgress
@@ -2690,9 +2723,18 @@ Item {
                 : null
             library.share(title, author, source, meta)
         }
+        onShareBatch: function (jobs) {
+            library.startBatchShare(jobs)
+        }
+        onRemoveBatchItem: function (stagedPath) {
+            library.discardStagedPath(stagedPath)
+        }
         onCancel: {
+            if (library.batchSharing) library.cancelBatchShare()
             if (library.sharing) library.cancelShare()
             if (library.fetchingChain) library.cancelChainFetch()
+            if (upload.batchMode)
+                library.discardStagedPaths(Catalog.unsharedStagedPaths(upload.batchItems))
             library.discardFetchedForAdd()
             root.addingFromSearch = false
             root.adding = false

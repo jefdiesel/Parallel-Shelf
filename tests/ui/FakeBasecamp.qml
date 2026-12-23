@@ -74,6 +74,11 @@ Item {
     property bool hangUploadDone: false             // uploadUrl opens session, storageUploadDone never arrives
     property bool holdUploadDone: false             // hold storageUploadDone until flushUploadDone()
     property var heldUploadDoneSteps: []
+    property bool holdUploadUrl: false              // hold uploadUrl RPC reply until flushUploadUrl()
+    property var heldUploadUrlSteps: []
+    property int failNextUploadUrls: 0              // fail next N uploadUrl calls with timeout
+    property bool hangDownloadManifest: false       // downloadManifest returns ok but never emits done
+    property bool timeoutDownloadManifest: false    // downloadManifest RPC fails with timeout
     property bool hangCatalogInit: false            // catalog uploadInit never replies
     property bool hangRemoveDone: false             // remove() never emits storageRemoveDone
     property bool failRemoveDone: false             // remove() emits storageRemoveDone { success: false }
@@ -194,6 +199,18 @@ Item {
         }
         var take = heldUploadDoneSteps.slice(0, count)
         heldUploadDoneSteps = heldUploadDoneSteps.slice(count)
+        pending = pending.concat(take)
+    }
+
+    function flushUploadUrl(count) {
+        if (count === undefined || count <= 0 || count >= heldUploadUrlSteps.length) {
+            var all = heldUploadUrlSteps
+            heldUploadUrlSteps = []
+            pending = pending.concat(all)
+            return
+        }
+        var take = heldUploadUrlSteps.slice(0, count)
+        heldUploadUrlSteps = heldUploadUrlSteps.slice(count)
         pending = pending.concat(take)
     }
 
@@ -322,6 +339,16 @@ Item {
         }
         if (module === "storage_module" && method === "uploadInit" && fake.hangCatalogInit)
             return
+        if (module === "storage_module" && method === "uploadUrl" && fake.holdUploadUrl && storageInstalled) {
+            heldUploadUrlSteps = heldUploadUrlSteps.concat([function () {
+                var uEvents = []
+                var uAns = storage(method, args, uEvents)
+                var uSteps = [function () { callback(JSON.stringify(uAns)) }]
+                uSteps = resultBeforeAnswer ? uEvents.concat(uSteps) : uSteps.concat(uEvents)
+                pending = pending.concat(uSteps)
+            }])
+            return
+        }
         var events = []
         var answer
         if (module === "parallel_shelf")
@@ -881,7 +908,13 @@ Item {
             network.mistake(method + " before the node is running")
             return failed("node is not running")
         }
-        if (method === "uploadUrl") return uploadUrl(method, args, events)
+        if (method === "uploadUrl") {
+            if (fake.failNextUploadUrls > 0) {
+                fake.failNextUploadUrls--
+                return failed("timeout")
+            }
+            return uploadUrl(method, args, events)
+        }
         if (method === "manifests") {
             if (wrong(method, args, [])) return failed("bad arguments")
             return ok(JSON.stringify(listedManifests()))
@@ -915,6 +948,8 @@ Item {
         if (method === "downloadManifest") {
             if (wrong(method, args, ["string", "boolean", "boolean"])) return failed("bad arguments")
             if (fake.contextAlreadyInitialized) return failed("Context already initialized")
+            if (fake.timeoutDownloadManifest) return failed("timeout")
+            if (fake.hangDownloadManifest) return ok()
             return downloadManifest(args[0], events)
         }
         if (method === "downloadChunks") {

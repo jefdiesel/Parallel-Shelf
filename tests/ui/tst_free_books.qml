@@ -437,5 +437,404 @@ Item {
                 fb.close()
             }
         }
+
+        function countCalls(person, module, method) {
+            var n = 0
+            var i
+            for (i = 0; i < person.basecamp.calls.length; i++) {
+                var c = person.basecamp.calls[i]
+                if (c.module === module && c.method === method) n++
+            }
+            return n
+        }
+
+        function running(person) {
+            tryVerify(function () {
+                return person.shelf.library.storageState === "running"
+                    && person.shelf.library.deliveryState === "running"
+            }, 5000, "Storage and Delivery start")
+        }
+
+        function test_select_three_get_review_and_share_three() {
+            var rows = [
+                { id: 101, title: "Alpha Tale", authors: "Author One", language: "en", issued: "2001-01-01" },
+                { id: 102, title: "Beta Tale", authors: "Author Two", language: "en", issued: "2002-01-01" },
+                { id: 103, title: "Gamma Tale", authors: "Author Three", language: "fr", issued: "2003-01-01" }
+            ]
+            var pgFiles = {
+                "101": { base64: Qt.btoa("Alpha book text content 101"), filename: "alpha-101.txt", contentType: "text/plain", source: "Project Gutenberg" },
+                "102": { base64: Qt.btoa("Beta book text content 102"), filename: "beta-102.txt", contentType: "text/plain", source: "Project Gutenberg" },
+                "103": { base64: Qt.btoa("Gamma book text content 103"), filename: "gamma-103.txt", contentType: "text/plain", source: "Project Gutenberg" }
+            }
+            var ana = install({
+                sandboxImagesEnabled: true,
+                freeCatalogRows: rows,
+                freeCatalogUpdateResult: { rows: 3, fetchedAt: 1734600000 },
+                gutenbergFiles: pgFiles
+            })
+            running(ana)
+            var fb = openFreeBooks(ana)
+            var up = ana.shelf.uploadPanel
+
+            fb.bookSearchInput.text = "tale"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 3 }, 3000, "3 Gutenberg rows found")
+
+            var fetchesBefore = countCalls(ana, "parallel_shelf_core", "fetchGutenbergToDir")
+            var c1 = findChild(fb, "shelf.free.check.101")
+            var c2 = findChild(fb, "shelf.free.check.102")
+            var c3 = findChild(fb, "shelf.free.check.103")
+            verify(c1 && c2 && c3, "checkboxes rendered for all 3 rows")
+            waitForRendering(c1)
+            mouseClick(c1)
+            mouseClick(c2)
+            mouseClick(c3)
+            compare(fb.selectedBooks.length, 3)
+            compare(fb.selectedCountLabel.text, "3 selected")
+            compare(fb.getSelectedButton.text, "Get 3 books")
+            compare(countCalls(ana, "parallel_shelf_core", "fetchGutenbergToDir"), fetchesBefore,
+                    "ticking rows never downloads anything")
+
+            // Hold core calls to verify immediate click feedback & step progress text
+            ana.basecamp.holdFreeBookCalls = true
+            waitForRendering(fb.getSelectedButton)
+            mouseClick(fb.getSelectedButton)
+            compare(fb.batchGetting, true)
+            compare(fb.getSelectedButton.enabled, false)
+            compare(fb.getSelectedButton.text, "Getting…")
+            compare(fb.bookStatusLabel.text, "Getting 1 of 3: Alpha Tale…")
+
+            flushFree(ana, 1)
+            tryVerify(function () { return fb.bookStatusLabel.text === "Getting 2 of 3: Beta Tale…" }, 5000,
+                      "step 2 progress shown")
+            flushFree(ana, 1)
+            tryVerify(function () { return fb.bookStatusLabel.text === "Getting 3 of 3: Gamma Tale…" }, 5000,
+                      "step 3 progress shown")
+            ana.basecamp.holdFreeBookCalls = false
+            ana.basecamp.flushFreeBookCalls()
+
+            // Review list opens with all 3 books; nothing shared yet
+            tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 3 }, 8000,
+                      "Add window switches to Review list with 3 books")
+            compare(ana.shelf.library.works.length, 0, "nothing shared before pressing Share 3 books")
+            var warn = findChild(up, "shelf.add.batchWarning")
+            verify(warn && warn.visible && warn.text.indexOf("Only add a work you have the right to share") >= 0,
+                   "rights note stays visible in review mode")
+            var meta0 = findChild(up, "shelf.add.batchMeta.0")
+            verify(meta0 && meta0.text.indexOf("from Project Gutenberg") >= 0, "row shows Project Gutenberg credit")
+            compare(up.batchShareButton.text, "Share 3 books")
+            compare(up.batchShareButton.enabled, true)
+
+            // Edit row 0 title before sharing
+            var title0 = findChild(up, "shelf.add.batchTitle.0")
+            verify(title0 !== null)
+            title0.text = "Alpha Tale Edited"
+
+            // Press Share 3 books -> immediate feedback, then all 3 share sequentially
+            waitForRendering(up.batchShareButton)
+            mouseClick(up.batchShareButton)
+            compare(up.batchSharing, true)
+            compare(up.batchShareButton.enabled, false)
+            compare(up.batchShareButton.text, "Sharing…")
+
+            tryVerify(function () { return !up.batchSharing && ana.shelf.library.works.length === 3 }, 15000,
+                      "all 3 books shared sequentially")
+            compare(up.batchItems[0].status, "shared")
+            compare(up.batchItems[1].status, "shared")
+            compare(up.batchItems[2].status, "shared")
+            var foundEdited = false
+            var wi
+            for (wi = 0; wi < ana.shelf.library.works.length; wi++) {
+                if (ana.shelf.library.works[wi].title === "Alpha Tale Edited") foundEdited = true
+            }
+            verify(foundEdited, "edited title from review list was shared")
+        }
+
+        function test_batch_failed_get_skipped_remove_retry_failed_and_cancel_discards_unshared() {
+            var rows = [
+                { id: 201, title: "Good One", authors: "Auth A", language: "en", issued: "2001-01-01" },
+                { id: 202, title: "Broken Two", authors: "Auth B", language: "en", issued: "2002-01-01" },
+                { id: 203, title: "Good Three", authors: "Auth C", language: "en", issued: "2003-01-01" },
+                { id: 204, title: "Remove Four", authors: "Auth D", language: "en", issued: "2004-01-01" }
+            ]
+            var pgFiles = {
+                "201": { base64: Qt.btoa("Good book one content 201"), filename: "good-201.txt", contentType: "text/plain", source: "Project Gutenberg" },
+                "202": { error: "Could not reach Project Gutenberg." },
+                "203": { base64: Qt.btoa("Good book three content 203"), filename: "good-203.txt", contentType: "text/plain", source: "Project Gutenberg" },
+                "204": { base64: Qt.btoa("Remove book four content 204"), filename: "remove-204.txt", contentType: "text/plain", source: "Project Gutenberg" }
+            }
+            var ana = install({
+                sandboxImagesEnabled: true,
+                freeCatalogRows: rows,
+                freeCatalogUpdateResult: { rows: 4, fetchedAt: 1734600000 },
+                gutenbergFiles: pgFiles
+            })
+            running(ana)
+            var fb = openFreeBooks(ana)
+            var up = ana.shelf.uploadPanel
+
+            fb.bookSearchInput.text = "auth"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 4 }, 3000)
+
+            mouseClick(findChild(fb, "shelf.free.check.201"))
+            mouseClick(findChild(fb, "shelf.free.check.202"))
+            mouseClick(findChild(fb, "shelf.free.check.203"))
+            mouseClick(findChild(fb, "shelf.free.check.204"))
+            compare(fb.selectedBooks.length, 4)
+
+            waitForRendering(fb.getSelectedButton)
+            mouseClick(fb.getSelectedButton)
+            // Failed #202 is skipped; 3 good books reach Review list
+            tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 3 }, 10000,
+                      "failed book skipped and 3 good books reach Review")
+            compare(fb.rowErrors["202"], "Could not reach Project Gutenberg.")
+
+            // Remove row 2 (#204) via ✕ -> discards its staged download
+            var removedPath = up.batchItems[2].path
+            var rmBtn = findChild(up, "shelf.add.batchRemove.2")
+            verify(rmBtn !== null)
+            waitForRendering(rmBtn)
+            mouseClick(rmBtn)
+            tryVerify(function () { return ana.basecamp.discardCalls.indexOf(removedPath) >= 0 }, 3000,
+                      "removing row discards its staged download")
+            compare(up.batchItems.length, 2)
+            compare(up.batchShareButton.text, "Share 2 books")
+
+            // Share 2 books where first fails upload and second succeeds
+            var path0 = up.batchItems[0].path
+            var path1 = up.batchItems[1].path
+            ana.basecamp.failNextUploadUrls = 1
+            waitForRendering(up.batchShareButton)
+            mouseClick(up.batchShareButton)
+            tryVerify(function () { return !up.batchSharing }, 12000, "first share pass completes")
+            compare(up.batchItems[0].status, "failed")
+            compare(up.batchItems[1].status, "shared")
+            compare(ana.shelf.library.works.length, 1)
+            compare(up.batchShareButton.text, "Try again")
+
+            // Retry failed only: zero new Gutenberg downloads, reuses staged file
+            var fetchCountBeforeRetry = countCalls(ana, "parallel_shelf_core", "fetchGutenbergToDir")
+            ana.basecamp.failNextUploadUrls = 1 // fail again so we can test Cancel discarding only unshared
+            waitForRendering(up.batchShareButton)
+            mouseClick(up.batchShareButton)
+            tryVerify(function () { return !up.batchSharing }, 12000, "retry pass completes")
+            compare(countCalls(ana, "parallel_shelf_core", "fetchGutenbergToDir"), fetchCountBeforeRetry,
+                    "Try again never downloads again")
+            compare(up.batchItems[0].status, "failed")
+            compare(up.batchItems[1].status, "shared")
+
+            // Cancel discards ONLY unshared path0, never shared path1, and keeps shared book on shelf
+            waitForRendering(up.batchCancelButton)
+            mouseClick(up.batchCancelButton)
+            tryVerify(function () { return !up.visible && ana.basecamp.discardCalls.indexOf(path0) >= 0 }, 3000,
+                      "Cancel discards unshared staged download")
+            compare(ana.basecamp.discardCalls.indexOf(path1), -1, "Cancel never discards shared book's file")
+            compare(ana.shelf.library.works.length, 1, "shared book stays shared after Cancel")
+        }
+
+        function test_cancel_discards_all_unshared_books_in_review() {
+            var rows = [
+                { id: 301, title: "Unsent One", authors: "Writer", language: "en", issued: "2001-01-01" },
+                { id: 302, title: "Unsent Two", authors: "Writer", language: "en", issued: "2002-01-01" },
+                { id: 303, title: "Unsent Three", authors: "Writer", language: "en", issued: "2003-01-01" }
+            ]
+            var pgFiles = {
+                "301": { base64: Qt.btoa("Unsent 301"), filename: "u301.txt", contentType: "text/plain", source: "Project Gutenberg" },
+                "302": { base64: Qt.btoa("Unsent 302"), filename: "u302.txt", contentType: "text/plain", source: "Project Gutenberg" },
+                "303": { base64: Qt.btoa("Unsent 303"), filename: "u303.txt", contentType: "text/plain", source: "Project Gutenberg" }
+            }
+            var ana = install({
+                sandboxImagesEnabled: true,
+                freeCatalogRows: rows,
+                freeCatalogUpdateResult: { rows: 3, fetchedAt: 1734600000 },
+                gutenbergFiles: pgFiles
+            })
+            running(ana)
+            var fb = openFreeBooks(ana)
+            var up = ana.shelf.uploadPanel
+
+            fb.bookSearchInput.text = "unsent"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 3 }, 3000)
+
+            mouseClick(findChild(fb, "shelf.free.check.301"))
+            mouseClick(findChild(fb, "shelf.free.check.302"))
+            mouseClick(findChild(fb, "shelf.free.check.303"))
+            waitForRendering(fb.getSelectedButton)
+            mouseClick(fb.getSelectedButton)
+            tryVerify(function () { return !up.picking && up.batchItems.length === 3 }, 10000)
+
+            var paths = [up.batchItems[0].path, up.batchItems[1].path, up.batchItems[2].path]
+            compare(ana.basecamp.discardCalls.length, 0)
+            waitForRendering(up.batchCancelButton)
+            mouseClick(up.batchCancelButton)
+            tryVerify(function () { return ana.basecamp.discardCalls.length === 3 }, 3000,
+                      "Cancel discards all 3 unshared staged downloads")
+            verify(ana.basecamp.discardCalls.indexOf(paths[0]) >= 0)
+            verify(ana.basecamp.discardCalls.indexOf(paths[1]) >= 0)
+            verify(ana.basecamp.discardCalls.indexOf(paths[2]) >= 0)
+            compare(ana.shelf.library.fetchedBatchForAdd.length, 0)
+        }
+
+        function test_share_uploads_while_stuck_downloadManifest_never_answers() {
+            var rows = [
+                { id: 401, title: "Pride Behind Stuck Lookup", authors: "Austen, Jane", language: "en", issued: "1998-06-01" }
+            ]
+            var pgFiles = {
+                "401": { base64: Qt.btoa("Pride text payload for stuck lookup test"), filename: "pride-401.txt", contentType: "text/plain", source: "Project Gutenberg" }
+            }
+            var ana = install({
+                sandboxImagesEnabled: true,
+                hangDownloadManifest: true,
+                freeCatalogRows: rows,
+                freeCatalogUpdateResult: { rows: 1, fetchedAt: 1734600000 },
+                gutenbergFiles: pgFiles
+            })
+            running(ana)
+            var lib = ana.shelf.library
+            var up = ana.shelf.uploadPanel
+
+            // Kick off a background manifest lookup that never answers, plus a second queued work
+            lib.scheduleRetryWork({ id: "stuck-1", cid: "zDvStuckManifestCid1111111111111111111111", title: "Stuck 1", filename: "s1.pdf" })
+            lib.scheduleRetryWork({ id: "stuck-2", cid: "zDvStuckManifestCid2222222222222222222222", title: "Stuck 2", filename: "s2.pdf" })
+            lib.runBgRetry()
+            tryVerify(function () { return countCalls(ana, "storage_module", "downloadManifest") === 1 }, 3000,
+                      "first background downloadManifest sent")
+            // Calling runBgRetry again must NOT pile up a second downloadManifest while first is in flight
+            lib.runBgRetry()
+            wait(50)
+            compare(countCalls(ana, "storage_module", "downloadManifest"), 1,
+                    "never more than one background lookup in flight")
+
+            // Get a free book and share it while the stuck manifest lookup still never answers
+            var fb = openFreeBooks(ana)
+            fb.bookSearchInput.text = "pride"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 1 }, 3000)
+            mouseClick(findChild(fb, "shelf.free.get.401"))
+            tryVerify(function () { return !up.picking && up.pathInput.text.length > 0 }, 8000)
+            var staged = up.pathInput.text
+
+            // Hold uploadUrl acceptance briefly to prove "Waiting for Logos Storage…" is shown
+            ana.basecamp.holdUploadUrl = true
+            waitForRendering(up.shareButton)
+            mouseClick(up.shareButton)
+            tryVerify(function () { return lib.sharing && lib.shareStage === "waiting" }, 5000,
+                      "share enters waiting stage before Storage accepts uploadUrl")
+            compare(up.noteLabel.text, "Waiting for Logos Storage…")
+
+            // While sharing, runBgRetry and background checks must not start any Storage calls
+            var manifestsBefore = countCalls(ana, "storage_module", "downloadManifest")
+            var downloadsBefore = countCalls(ana, "storage_module", "downloadToUrl")
+            lib.bgStorageSlot = null
+            lib.bgManifestCid = ""
+            lib.runBgRetry()
+            lib.fetchCatalogCover("zDvCoverCidDuringShare1111111111111111111", function () {})
+            wait(50)
+            compare(countCalls(ana, "storage_module", "downloadManifest"), manifestsBefore,
+                    "no background downloadManifest starts during share")
+            compare(countCalls(ana, "storage_module", "downloadToUrl"), downloadsBefore,
+                    "no background cover downloadToUrl starts during share")
+
+            // Let Storage accept uploadUrl -> share succeeds even though manifest never answered
+            ana.basecamp.holdUploadUrl = false
+            ana.basecamp.flushUploadUrl()
+            tryVerify(function () { return !lib.sharing && lib.works.length === 1 }, 10000,
+                      "share uploads and finishes while stuck manifest lookup never answered")
+            compare(lib.works[0].title, "Pride Behind Stuck Lookup")
+            compare(ana.basecamp.discardCalls.indexOf(staged), -1, "shared staged file was kept")
+        }
+
+        function test_multi_doi_lines_go_to_review_and_failed_share_keeps_staged_file() {
+            var dois = {
+                "10.1038/oa1": {
+                    doi: "10.1038/oa1", title: "Paper One", authors: "Alice", year: 2024, isOa: true,
+                    pdfUrls: ["https://repo.example.org/p1.pdf"], landingUrl: "https://doi.org/10.1038/oa1"
+                },
+                "10.1038/closed2": {
+                    doi: "10.1038/closed2", title: "Closed Two", authors: "Bob", year: 2023, isOa: false,
+                    pdfUrls: [], landingUrl: "https://doi.org/10.1038/closed2"
+                },
+                "10.1038/oa3": {
+                    doi: "10.1038/oa3", title: "Paper Three", authors: "Carol", year: 2025, isOa: true,
+                    pdfUrls: ["https://repo.example.org/p3.pdf"], landingUrl: "https://doi.org/10.1038/oa3"
+                }
+            }
+            var pdfs = {
+                "https://repo.example.org/p1.pdf": {
+                    base64: Qt.btoa("%PDF-1.4\n% Paper One\n/Type /Page\n%%EOF\n"),
+                    filename: "paper-one.pdf", source: "OpenAlex (open access)"
+                },
+                "https://repo.example.org/p3.pdf": {
+                    base64: Qt.btoa("%PDF-1.4\n% Paper Three\n/Type /Page\n%%EOF\n"),
+                    filename: "paper-three.pdf", source: "OpenAlex (open access)"
+                }
+            }
+            var ana = install({
+                sandboxImagesEnabled: true,
+                openAccessDois: dois,
+                pdfUrlFiles: pdfs
+            })
+            running(ana)
+            var fb = openFreeBooks(ana)
+            var up = ana.shelf.uploadPanel
+
+            mouseClick(fb.doiTabButton)
+            compare(fb.tab, "doi")
+            fb.doiInput.text = "10.1038/oa1\n10.1038/closed2\n10.1038/oa3"
+            compare(fb.doiFindButton.text, "Get 3 papers")
+            waitForRendering(fb.doiFindButton)
+            mouseClick(fb.doiFindButton)
+            tryVerify(function () { return !up.picking && up.batchMode && up.batchItems.length === 2 }, 10000,
+                      "2 open-access DOIs enter the Review list while closed DOI is skipped")
+            compare(up.batchItems[0].title, "Paper One")
+            compare(up.batchItems[1].title, "Paper Three")
+            var meta0 = findChild(up, "shelf.add.batchMeta.0")
+            verify(meta0 && meta0.text.indexOf("from OpenAlex") >= 0)
+
+            // Cancel batch review and verify single-share failure keeps staged file for immediate retry
+            waitForRendering(up.batchCancelButton)
+            mouseClick(up.batchCancelButton)
+            tryVerify(function () { return !up.visible }, 3000)
+
+            ana.basecamp.gutenbergFiles = {
+                "501": { base64: Qt.btoa("Retry single share payload 501"), filename: "r501.txt", contentType: "text/plain", source: "Project Gutenberg" }
+            }
+            ana.basecamp.freeCatalogRows = [
+                { id: 501, title: "Retry Single", authors: "Jane", language: "en", issued: "2000-01-01" }
+            ]
+            fb = openFreeBooks(ana)
+            mouseClick(findChild(fb, "shelf.free.tabBooks"))
+            fb.bookSearchInput.text = "retry"
+            waitForRendering(fb.bookSearchButton)
+            mouseClick(fb.bookSearchButton)
+            tryVerify(function () { return !fb.busy && fb.bookRows.length === 1 }, 3000)
+            mouseClick(findChild(fb, "shelf.free.get.501"))
+            tryVerify(function () { return !up.picking && up.pathInput.text.length > 0 }, 8000)
+            var staged = up.pathInput.text
+            var fetchBefore = countCalls(ana, "parallel_shelf_core", "fetchGutenbergToDir")
+
+            // First Share fails with timeout -> staged file MUST stay intact
+            ana.basecamp.failNextUploadUrls = 1
+            waitForRendering(up.shareButton)
+            mouseClick(up.shareButton)
+            tryVerify(function () { return !ana.shelf.library.sharing && up.note.length > 0 }, 5000,
+                      "failed share reports error")
+            compare(ana.basecamp.discardCalls.indexOf(staged), -1, "staged file kept on failure")
+            compare(up.pathInput.text, staged)
+
+            // Pressing Share again works without downloading again
+            waitForRendering(up.shareButton)
+            mouseClick(up.shareButton)
+            tryVerify(function () { return !ana.shelf.library.sharing && ana.shelf.library.works.length === 1 }, 10000,
+                      "second Share succeeds reusing staged file")
+            compare(countCalls(ana, "parallel_shelf_core", "fetchGutenbergToDir"), fetchBefore,
+                    "no second Gutenberg download on retry")
+        }
     }
 }

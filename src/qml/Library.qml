@@ -110,6 +110,9 @@ Item {
     signal chainFetchFailed(string why)
     signal freeBookReady(string stagedPath, int size, string title, string author, string sourceLabel)
     signal freeBookFailed(string why, string landingUrl)
+    signal batchRowStarted(int rowIndex, int stepNum, int total)
+    signal batchRowFinished(int rowIndex, bool ok, string error)
+    signal batchShareFinished(int sharedCount, int failedCount, bool announced)
     signal incomingItemReady(string source, string title)
     signal catalogCoverReady(string coverCid)
     // A cover was saved to disk for this book CID (cards still showing a
@@ -308,6 +311,17 @@ Item {
     property bool bgCoverFilesDeferred: false
     property bool bgClaimDeferred: false
     property bool batchSharing: false
+    property bool batchFreeBookGetting: false
+    property int batchShareIndex: 0
+    property int batchShareTotal: 0
+    property var _batchShareQueue: []
+    property int _batchSharePos: 0
+    property int _batchShareCurrentRow: -1
+    property string _batchShareCurrentPath: ""
+    property int _batchSharedCount: 0
+    property int _batchFailedCount: 0
+    property bool _batchAnyAnnounced: false
+    property var fetchedBatchForAdd: []
     readonly property bool shareActive: sharing || batchSharing
     onShareActiveChanged: {
         if (!shareActive) Qt.callLater(resumeBackgroundWork)
@@ -7379,13 +7393,58 @@ Item {
     }
 
     // Cancel (or a newer download) drops the previous one. Once shared, the file is the book's source.
-    function discardFetchedForAdd() {
-        var p = fetchedForAdd
-        fetchedForAdd = ""
-        if (!p) return // the core deletes only its own staged downloads
+    function discardStagedPath(path) {
+        var p = Catalog.pathOf(path)
+        if (!p) return
+        if (fetchedForAdd === p) fetchedForAdd = ""
+        if (fetchedBatchForAdd && fetchedBatchForAdd.length) {
+            var kept = []
+            var i
+            for (i = 0; i < fetchedBatchForAdd.length; i++) {
+                if (fetchedBatchForAdd[i] !== p) kept.push(fetchedBatchForAdd[i])
+            }
+            fetchedBatchForAdd = kept
+        }
         call("parallel_shelf_core", "discardStaged", [p], function (r) {
             log("discard staged download: " + (r && r.ok ? "removed" : "kept") + " " + Catalog.fileNameOf(p))
         }, 15000)
+    }
+
+    function discardStagedPaths(paths) {
+        var list = Array.isArray(paths) ? paths : []
+        var seen = {}
+        var i
+        for (i = 0; i < list.length; i++) {
+            var p = Catalog.pathOf(list[i])
+            if (!p || seen[p]) continue
+            seen[p] = true
+            discardStagedPath(p)
+        }
+    }
+
+    function forgetBatchStagedPath(path) {
+        var p = Catalog.pathOf(path)
+        if (!p) return
+        if (fetchedForAdd === p) fetchedForAdd = ""
+        if (!fetchedBatchForAdd || !fetchedBatchForAdd.length) return
+        var kept = []
+        var i
+        for (i = 0; i < fetchedBatchForAdd.length; i++) {
+            if (fetchedBatchForAdd[i] !== p) kept.push(fetchedBatchForAdd[i])
+        }
+        fetchedBatchForAdd = kept
+    }
+
+    function discardFetchedForAdd() {
+        var todo = []
+        if (fetchedForAdd) todo.push(fetchedForAdd)
+        var i
+        for (i = 0; i < (fetchedBatchForAdd || []).length; i++) {
+            if (fetchedBatchForAdd[i]) todo.push(fetchedBatchForAdd[i])
+        }
+        fetchedForAdd = ""
+        fetchedBatchForAdd = []
+        discardStagedPaths(todo)
     }
 
     function failFreeBookFetch(why, landingUrl) {
@@ -7394,19 +7453,20 @@ Item {
         freeBookFailed(msg, String(landingUrl || ""))
     }
 
-    function startFreeBookFetch(kind, idOrUrls, title, authors, landingUrl) {
+    function startFreeBookFetch(kind, idOrUrls, title, authors, landingUrl, batchMode) {
         if (sharing || fetchingChain) return
         var gen = ++chainFetchGen
         fetchingChain = true
         chainFetchProgress = 0.05
-        fetchFreeBookForAdd(gen, kind, idOrUrls, title, authors, landingUrl)
+        fetchFreeBookForAdd(gen, kind, idOrUrls, title, authors, landingUrl, !!batchMode)
     }
 
-    function fetchFreeBookForAdd(gen, kind, idOrUrls, title, authors, landingUrl) {
+    function fetchFreeBookForAdd(gen, kind, idOrUrls, title, authors, landingUrl, batchMode) {
         if (gen !== chainFetchGen || !fetchingChain) return
         var cleanTitle = String(title || "")
         var cleanAuthors = String(authors || "")
         var fallbackLanding = String(landingUrl || "")
+        var isBatch = !!batchMode
 
         function commitDownloaded(f, defaultSource) {
             if (gen !== chainFetchGen || !fetchingChain) return
@@ -7442,8 +7502,12 @@ Item {
                 fetchingChain = false
                 chainFetchStatus = ""
                 chainFetchProgress = 1
-                discardFetchedForAdd()
-                fetchedForAdd = verifiedPath
+                if (isBatch) {
+                    fetchedBatchForAdd = (fetchedBatchForAdd || []).concat([verifiedPath])
+                } else {
+                    discardFetchedForAdd()
+                    fetchedForAdd = verifiedPath
+                }
                 freeBookReady(verifiedPath, f.size, cleanTitle, cleanAuthors, f.source || defaultSource)
             })
         }
@@ -7616,6 +7680,10 @@ Item {
         else if (storageState === "starting") problem = "Logos Storage is still starting. Try again in a moment."
         else if (storageState !== "running") problem = "Logos Storage is not running, so nothing can be added."
         if (problem) {
+            if (batchSharing) {
+                _completeBatchStep(false, problem)
+                return
+            }
             shareFailed(problem)
             return
         }
@@ -7941,11 +8009,86 @@ Item {
         endShare()
     }
 
+    function startBatchShare(jobs) {
+        if (sharing || batchSharing || !Array.isArray(jobs) || !jobs.length)
+            return false
+        batchSharing = true
+        _batchShareQueue = jobs.slice()
+        _batchSharePos = 0
+        _batchShareCurrentRow = -1
+        _batchShareCurrentPath = ""
+        batchShareTotal = jobs.length
+        batchShareIndex = 1
+        _batchSharedCount = 0
+        _batchFailedCount = 0
+        _batchAnyAnnounced = false
+        _runNextBatchShare()
+        return true
+    }
+
+    function _runNextBatchShare() {
+        if (!batchSharing) return
+        if (_batchSharePos >= _batchShareQueue.length) {
+            var sc = _batchSharedCount
+            var fc = _batchFailedCount
+            var ann = _batchAnyAnnounced
+            _batchShareQueue = []
+            _batchSharePos = 0
+            _batchShareCurrentRow = -1
+            _batchShareCurrentPath = ""
+            batchShareIndex = 0
+            batchShareTotal = 0
+            batchSharing = false
+            batchShareFinished(sc, fc, ann)
+            return
+        }
+        var cur = _batchShareQueue[_batchSharePos]
+        _batchShareCurrentRow = cur.rowIndex
+        _batchShareCurrentPath = String(cur.path || "")
+        batchShareIndex = _batchSharePos + 1
+        batchRowStarted(cur.rowIndex, _batchSharePos + 1, batchShareTotal)
+        share(cur.title, cur.author, cur.path, null)
+    }
+
+    function _completeBatchStep(ok, err) {
+        if (!batchSharing) return
+        var rowIdx = _batchShareCurrentRow
+        var curPath = _batchShareCurrentPath
+        _batchShareCurrentRow = -1
+        _batchShareCurrentPath = ""
+        if (ok) {
+            forgetBatchStagedPath(curPath)
+            _batchSharedCount++
+            if (deliveryState === "running") _batchAnyAnnounced = true
+        } else {
+            _batchFailedCount++
+        }
+        batchRowFinished(rowIdx, !!ok, ok ? "" : String(err || "The upload failed."))
+        _batchSharePos++
+        Qt.callLater(_runNextBatchShare)
+    }
+
+    function cancelBatchShare() {
+        batchSharing = false
+        _batchShareQueue = []
+        _batchSharePos = 0
+        _batchShareCurrentRow = -1
+        _batchShareCurrentPath = ""
+        batchShareIndex = 0
+        batchShareTotal = 0
+        if (sharing) cancelShare()
+    }
+
     function failShare(why) {
         if (!sharing) return
+        var msg = plainShareError(why)
         shareProgress = 0
         endShare()
-        shareFailed(plainShareError(why))
+        if (batchSharing) {
+            _completeBatchStep(false, msg)
+            return
+        }
+        shareFailed(msg)
     }
 
     function endShare() {
@@ -8486,8 +8629,12 @@ Item {
         if (forThisShare) {
             var title = draft ? draft.title : ""
             endShare()
-            fetchedForAdd = ""
-            shared(title, deliveryState === "running")
+            if (batchSharing) {
+                _completeBatchStep(true, "")
+            } else {
+                fetchedForAdd = ""
+                shared(title, deliveryState === "running")
+            }
         }
         if (catalogStale) {
             var allow = catalogStaleAllowEmpty
@@ -8522,8 +8669,12 @@ Item {
             } else {
                 var title = draft ? draft.title : ""
                 endShare()
-                fetchedForAdd = ""
-                shared(title, false)
+                if (batchSharing) {
+                    _completeBatchStep(true, "")
+                } else {
+                    fetchedForAdd = ""
+                    shared(title, false)
+                }
             }
         } else if (retryForShare) {
             publishCatalog(retryAllow)

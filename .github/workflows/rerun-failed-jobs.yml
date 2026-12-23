@@ -2,15 +2,23 @@ name: Rerun failed jobs
 
 # PAT used by automation often has Contents but not Actions write.
 # This workflow uses GITHUB_TOKEN to re-run failed jobs on a prior release run.
+#
+# It also tries a release again by itself when a build got no machine. GitHub
+# is often short of Macs: it gives up after 15 minutes, and the app is then
+# not published at all.
 on:
   repository_dispatch:
     types: [rerun-failed-jobs]
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
 
 permissions:
   actions: write
 
 jobs:
   rerun:
+    if: github.event_name == 'repository_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Re-run failed jobs
@@ -24,3 +32,44 @@ jobs:
             exit 1
           fi
           gh run rerun "${RUN_ID}" --failed --repo "${GITHUB_REPOSITORY}"
+
+  retry-release:
+    # From the first try only: this job stays for the later ones.
+    if: >-
+      github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Try the release again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          get() { gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}$1" --jq "$2"; }
+          for try in 1 2 3 4 5; do
+            jobs="$(get '/jobs?per_page=100' '[.jobs[] | if .conclusion == "failure" then "failed" elif .conclusion == "cancelled" and (.runner_name // "") == "" then "no machine" else empty end] | unique | join(", ")')"
+            if [[ "$jobs" != "no machine" ]]; then
+              echo "::notice::Not tried again, a build machine was not what was missing."
+              exit 0
+            fi
+            attempt="$(get '' .run_attempt)"
+            echo "A build got no machine. Try ${try} of 5 starts in 10 minutes."
+            sleep 600
+            # Someone may have started it by hand meanwhile.
+            if [[ "$(get '' .run_attempt)" == "$attempt" ]]; then
+              gh run rerun "$RUN_ID" --failed --repo "$GITHUB_REPOSITORY"
+            fi
+            while sleep 60; do
+              read -r now status result <<< "$(get '' '"\(.run_attempt) \(.status) \(.conclusion)"' || true)"
+              if [[ "$now" != "$attempt" && "$status" == completed ]]; then break; fi
+            done
+            if [[ "$result" != failure ]]; then
+              echo "The release ended with: ${result}"
+              exit 0
+            fi
+          done
+          echo "::error::Still no machine after 5 tries. Re-run the failed jobs of the release by hand."
+          exit 1

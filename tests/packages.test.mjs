@@ -3,7 +3,10 @@
 // inside the view .lgx.
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { readdirSync, readFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 const view = JSON.parse(readFileSync(new URL("../metadata.json", import.meta.url), "utf8"))
 const core = JSON.parse(readFileSync(new URL("../core/metadata.json", import.meta.url), "utf8"))
@@ -602,6 +605,41 @@ test("release publishes core as its own module_path, then the view", () => {
   assert.doesNotMatch(release, /"darwin-arm64":"macos-15"/)
   assert.match(release, /skip_if_published: true/)
   assert.match(release, /skip_if_published/)
+})
+
+test("a release that got no build machine is tried again, a broken one is not", () => {
+  const yml = readFileSync(new URL("../.github/workflows/rerun-failed-jobs.yml", import.meta.url), "utf8")
+  const script = yml.split("name: Try the release again")[1].split("run: |\n")[1].replace(/^ {10}/gm, "")
+  // A made-up GitHub: `ends` says how the release ends at each try.
+  function retry(ends) {
+    const dir = mkdtempSync(join(tmpdir(), "release-retry-"))
+    try {
+      writeFileSync(join(dir, "sleep"), "#!/bin/sh\n")
+      writeFileSync(join(dir, "gh"), `#!/bin/bash
+ends=(${ends.join(" ")}); n=$(cat "${dir}/n" 2>/dev/null || echo 0); end=\${ends[$n]}
+case "$*" in
+  "run rerun 7 --failed"*) echo $((n + 1)) > "${dir}/n" ;;
+  *jobs*) [ $end = broken ] && echo "failed, no machine" || echo "no machine" ;;
+  *status*) [ $end = success ] && echo "$((n + 1)) completed success" || echo "$((n + 1)) completed failure" ;;
+  *) echo $((n + 1)) ;;
+esac
+`)
+      chmodSync(join(dir, "gh"), 0o755)
+      chmodSync(join(dir, "sleep"), 0o755)
+      const run = spawnSync("bash", ["-c", script], { encoding: "utf8", timeout: 20000,
+        env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", RUN_ID: "7" } })
+      let tries = 0
+      try { tries = Number(readFileSync(join(dir, "n"), "utf8")) } catch {}
+      return `${tries} tries, exit ${run.status}`
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  assert.equal(retry(["none", "success"]), "1 tries, exit 0")
+  assert.equal(retry(["none", "none", "none", "success"]), "3 tries, exit 0")
+  assert.equal(retry(["broken"]), "0 tries, exit 0")
+  assert.equal(retry(["none", "broken"]), "1 tries, exit 0")
+  assert.equal(retry(["none", "none", "none", "none", "none", "none"]), "5 tries, exit 1")
 })
 
 test("one logos-repo.json index lists every package this repo releases", () => {

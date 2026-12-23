@@ -86,6 +86,11 @@ Item {
     property int chainReadGen: 0
     property int chainFallbackMs: 20000
     property bool freeCatalogChecked: false
+    // Internet Archive: the identifier of each staged IA download (by path) for its cover at
+    // Share, and covers the core fetched this session (identifier -> data URL, at most 60).
+    property var archiveIdByPath: ({})
+    property var iaCoverCache: ({})
+    property var iaCoverOrder: []
     property bool viewVisible: true
     property bool addFormOpen: false
     property int incomingPollMs: Catalog.INCOMING_POLL_MS
@@ -7407,11 +7412,53 @@ Item {
         }, 45000)
     }
 
+    // ---- Free books from the Internet Archive ------------------------------
+
+    // One archive.org search per call; the rows carry the identifier as a string id.
+    function iaSearch(query, limit, done) {
+        if (typeof done !== "function") return
+        var lim = limit ? String(limit) : String(Catalog.FREE_IA_ROWS)
+        call("parallel_shelf_core", "iaSearch", [String(query || ""), lim], function (r) {
+            done(Catalog.readIaSearch(r))
+        }, 45000)
+    }
+
+    // The small cover JPEG archive.org keeps for a book, as a data URL ("" when there is none).
+    function iaCover(id, done) {
+        if (typeof done !== "function") return
+        var key = String(id || "")
+        if (!Catalog.isArchiveId(key)) {
+            done("")
+            return
+        }
+        if (Object.prototype.hasOwnProperty.call(iaCoverCache, key)) {
+            done(iaCoverCache[key])
+            return
+        }
+        call("parallel_shelf_core", "iaCover", [key], function (r) {
+            var url = Catalog.readIaCover(r)
+            if (url) rememberIaCover(key, url)
+            done(url)
+        }, 35000)
+    }
+
+    function rememberIaCover(key, url) {
+        if (!Object.prototype.hasOwnProperty.call(iaCoverCache, key))
+            iaCoverOrder = iaCoverOrder.concat([key])
+        iaCoverCache[key] = url
+        // Copied, not deleted from (see Catalog.without).
+        if (iaCoverOrder.length > 60) {
+            iaCoverCache = Catalog.lastKeys(iaCoverCache, iaCoverOrder, 60)
+            iaCoverOrder = iaCoverOrder.slice(-60)
+        }
+    }
+
     // Cancel (or a newer download) drops the previous one. Once shared, the file is the book's source.
     function discardStagedPath(path) {
         var p = Catalog.pathOf(path)
         if (!p) return
         if (fetchedForAdd === p) fetchedForAdd = ""
+        if (archiveIdByPath[p]) archiveIdByPath = Catalog.without(archiveIdByPath, p)
         if (fetchedBatchForAdd && fetchedBatchForAdd.length) {
             var kept = []
             var i
@@ -7468,15 +7515,17 @@ Item {
         freeBookFailed(msg, String(landingUrl || ""))
     }
 
-    function startFreeBookFetch(kind, idOrUrls, title, authors, landingUrl, batchMode) {
+    // kind: "gutenberg" (idOrUrls = book number), "archive" (idOrUrls = archive.org identifier,
+    // format = "epub" or "pdf") or "doi" (idOrUrls = PDF links).
+    function startFreeBookFetch(kind, idOrUrls, title, authors, landingUrl, batchMode, format) {
         if (sharing || fetchingChain) return
         var gen = ++chainFetchGen
         fetchingChain = true
         chainFetchProgress = 0.05
-        fetchFreeBookForAdd(gen, kind, idOrUrls, title, authors, landingUrl, !!batchMode)
+        fetchFreeBookForAdd(gen, kind, idOrUrls, title, authors, landingUrl, !!batchMode, format)
     }
 
-    function fetchFreeBookForAdd(gen, kind, idOrUrls, title, authors, landingUrl, batchMode) {
+    function fetchFreeBookForAdd(gen, kind, idOrUrls, title, authors, landingUrl, batchMode, format) {
         if (gen !== chainFetchGen || !fetchingChain) return
         var cleanTitle = String(title || "")
         var cleanAuthors = String(authors || "")
@@ -7514,6 +7563,8 @@ Item {
                 if (typeof files.rememberCoreDataDir === "function")
                     files.rememberCoreDataDir(verifiedPath)
                 files.remember(verifiedPath, f.size)
+                if (kind === "archive")
+                    archiveIdByPath[verifiedPath] = String(idOrUrls || "")
                 fetchingChain = false
                 chainFetchStatus = ""
                 chainFetchProgress = 1
@@ -7539,6 +7590,25 @@ Item {
                 }
                 commitDownloaded(f, "Project Gutenberg")
             }, 180000)
+            return
+        }
+
+        if (kind === "archive") {
+            var iaId = String(idOrUrls || "")
+            var iaFormat = String(format || "") === "pdf" ? "pdf" : "epub"
+            chainFetchStatus = "Downloading from the Internet Archive…"
+            chainFetchProgress = 0.2
+            // The core reads the book's details (30 s), then downloads with a 180 s idle timeout
+            // that restarts as bytes arrive; 10 minutes covers a 30 MB PDF on a slow line.
+            call("parallel_shelf_core", "fetchArchiveToDir", [iaId, iaFormat], function (r) {
+                if (gen !== chainFetchGen || !fetchingChain) return
+                var f = Catalog.readFreeBookFile(r, Catalog.FREE_IA_SOURCE)
+                if (!f.ok) {
+                    failFreeBookFetch(f.error, "")
+                    return
+                }
+                commitDownloaded(f, Catalog.FREE_IA_SOURCE)
+            }, 600000)
             return
         }
 
@@ -7712,7 +7782,8 @@ Item {
             filename: filename,
             size: 0,
             chain: chainCid,
-            name: lnsName
+            name: lnsName,
+            archiveId: archiveIdByPath[path] || ""
         }
         republish.stop()
         sharing = true
@@ -8255,22 +8326,41 @@ Item {
             writeThenUpload()
         }
 
-        if (ext === "pdf" && typeof files.renderPageDataUrl === "function") {
-            files.renderPageDataUrl(bookCid, 0, 400, function (dataUrl) {
+        function coverFromBook() {
+            if (ext === "pdf" && typeof files.renderPageDataUrl === "function") {
+                files.renderPageDataUrl(bookCid, 0, 400, function (dataUrl) {
+                    if (gen !== shareGen || !sharing) return
+                    uploadCover(Catalog.pngFromDataUrl(dataUrl))
+                })
+                return
+            }
+            if (ext === "epub" && typeof files.epubInfo === "function") {
+                files.epubInfo(bookCid, function (info) {
+                    if (gen !== shareGen || !sharing) return
+                    var dataUrl = (info && info.coverDataUrl) ? String(info.coverDataUrl) : ""
+                    uploadCover(Catalog.rasterFromDataUrl(dataUrl))
+                })
+                return
+            }
+            finish("")
+        }
+
+        // An Internet Archive book shares the cover JPEG archive.org keeps for it; the book's own
+        // first page or EPUB cover is the fallback.
+        var archiveId = (draft && draft.archiveId) ? String(draft.archiveId) : ""
+        if (archiveId) {
+            iaCover(archiveId, function (dataUrl) {
                 if (gen !== shareGen || !sharing) return
-                uploadCover(Catalog.pngFromDataUrl(dataUrl))
+                var iaBytes = Catalog.rasterFromDataUrl(dataUrl)
+                if (iaBytes && iaBytes.length >= 24 && iaBytes.length <= 400000) {
+                    uploadCover(iaBytes)
+                    return
+                }
+                coverFromBook()
             })
             return
         }
-        if (ext === "epub" && typeof files.epubInfo === "function") {
-            files.epubInfo(bookCid, function (info) {
-                if (gen !== shareGen || !sharing) return
-                var dataUrl = (info && info.coverDataUrl) ? String(info.coverDataUrl) : ""
-                uploadCover(Catalog.rasterFromDataUrl(dataUrl))
-            })
-            return
-        }
-        finish("")
+        coverFromBook()
     }
 
     // Real sizes by CID, as Storage gives them. A cover file of another size

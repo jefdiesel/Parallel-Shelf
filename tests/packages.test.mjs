@@ -882,6 +882,49 @@ test("no kept table uses delete: Qt 6.8 and 6.9 crash on it", () => {
     assert.doesNotMatch(readFileSync(f, "utf8"), /^[^/\n]*\bdelete [\w.]+\[/m, String(f))
 })
 
+test("free books wires the Internet Archive core methods, string args, host policy and FreeBooks tab", () => {
+  const coreH = readFileSync(new URL("../core/src/parallel_shelf_core_impl.h", import.meta.url), "utf8")
+  const coreCpp = readFileSync(new URL("../core/src/parallel_shelf_core_impl.cpp", import.meta.url), "utf8")
+  const freeH = readFileSync(new URL("../core/src/free_books.h", import.meta.url), "utf8")
+  const freeQml = readFileSync(new URL("../src/qml/FreeBooks.qml", import.meta.url), "utf8")
+  const lib = readFileSync(new URL("../src/qml/Library.qml", import.meta.url), "utf8")
+
+  // Core methods take strings only (Basecamp refuses numbers from QML).
+  assert.match(coreH, /iaSearch\(const std::string& query, const std::string& limit\)/)
+  assert.match(coreH, /iaFiles\(const std::string& identifier\)/)
+  assert.match(coreH, /fetchArchiveToDir\(const std::string& identifier, const std::string& format\)/)
+  assert.match(coreH, /iaCover\(const std::string& identifier\)/)
+  for (const m of ["iaSearch", "iaFiles", "fetchArchiveToDir", "iaCover"])
+    assert.match(coreCpp, new RegExp("ParallelShelfCoreImpl::" + m + "\\("))
+
+  // archive.org and its storage hosts only, every hop, with the fixed User-Agent.
+  assert.match(freeH, /ArchiveOnly/)
+  assert.match(freeH, /host != QLatin1String\("archive\.org"\) && !host\.endsWith\(QLatin1String\("\.archive\.org"\)\)/)
+  assert.match(freeH, /https:\/\/archive\.org\/advancedsearch\.php/)
+  assert.match(freeH, /https:\/\/archive\.org\/metadata\//)
+  assert.match(freeH, /https:\/\/archive\.org\/download\//)
+  assert.match(freeH, /https:\/\/archive\.org\/services\/img\//)
+  assert.match(freeH, /QCryptographicHash::Sha1/)
+  assert.match(freeH, /access-restricted-item/)
+  assert.match(freeH, /is_dark/)
+  const archiveGets = freeH.slice(freeH.indexOf("// ── Internet Archive entry points"))
+  assert.equal((archiveGets.match(/parallelShelfFreeBooksHttpGet\(/g) || []).length, 4)
+  assert.equal((archiveGets.match(/ParallelShelfFreeBooksHostPolicy::ArchiveOnly/g) || []).length, 4)
+
+  // The view: its own tab, no network of its own, only the imports the sandbox allows.
+  assert.match(freeQml, /objectName: "shelf\.free\.tabIa"/)
+  assert.doesNotMatch(freeQml, /XMLHttpRequest/)
+  assert.doesNotMatch(freeQml, /https?:\/\//)
+  assert.deepEqual(freeQml.match(/^import .*$/gm), ["import QtQuick 2.15", 'import "catalog.js" as Catalog'])
+  assert.match(lib, /call\("parallel_shelf_core", "iaSearch", \[String\(query \|\| ""\), lim\]/)
+  assert.match(lib, /call\("parallel_shelf_core", "fetchArchiveToDir", \[iaId, iaFormat\]/)
+  assert.match(lib, /call\("parallel_shelf_core", "iaCover", \[key\]/)
+  assert.match(lib, /Catalog\.readFreeBookFile\(r, Catalog\.FREE_IA_SOURCE\)/)
+  // A shared Internet Archive book takes the archive.org cover first.
+  assert.match(lib, /archiveId: archiveIdByPath\[path\] \|\| ""/)
+  assert.match(lib, /if \(archiveId\) \{\s*iaCover\(archiveId,/)
+})
+
 test("a share holds cover book downloads, and the cover wait starts with the first books", () => {
   const library = readFileSync(new URL("../src/qml/Library.qml", import.meta.url), "utf8")
   const bookcase = readFileSync(new URL("../src/qml/Bookcase.qml", import.meta.url), "utf8")

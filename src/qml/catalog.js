@@ -3859,6 +3859,102 @@ function readFreeBookFile(result, defaultSource) {
     }
 }
 
+// ---- Free books from the Internet Archive ---------------------------------
+
+var FREE_IA_SOURCE = "Internet Archive"
+var FREE_IA_EMPTY = "No free book on the Internet Archive matches that."
+var FREE_IA_ROWS = 30
+var FREE_IA_FORMAT_EPUB_NOTE = "EPUB: 1–4 MB. The text was read by machine from a scan, so small slips happen."
+var FREE_IA_FORMAT_PDF_NOTE = "PDF: the scanned pages, 15–30 MB."
+
+// Books are public domain in the USA from 1 January of the 96th year after publication
+// (1930 and earlier in 2026). The core searches with the same year.
+function iaCutoffYear(now) {
+    var d = (now && typeof now.getFullYear === "function") ? now : new Date()
+    return d.getFullYear() - 96
+}
+
+function iaCreditLine(cutoff) {
+    var y = Math.floor(Number(cutoff) || 0)
+    if (!(y > 0)) y = iaCutoffYear()
+    return "Books from the Internet Archive (archive.org). Only books published " + y
+        + " or earlier that are free to download."
+}
+
+function isArchiveId(raw) {
+    var s = typeof raw === "string" ? raw : ""
+    return /^[A-Za-z0-9._-]{1,100}$/.test(s) && s !== "." && s !== ".."
+}
+
+function iaFormatNote(format) {
+    return format === "pdf" ? FREE_IA_FORMAT_PDF_NOTE : FREE_IA_FORMAT_EPUB_NOTE
+}
+
+// Rows keep the archive.org identifier as a string id.
+function readIaSearch(result) {
+    if (!result || !result.ok) {
+        var err = result && result.error ? String(result.error) : ""
+        if (isNoAnswerError(err))
+            return { ok: false, rows: [], error: "The Internet Archive did not answer in time. Try again." }
+        return { ok: false, rows: [], error: err || "Could not search the Internet Archive." }
+    }
+    var val = unwrapJson(result.value)
+    if (!Array.isArray(val)) {
+        return { ok: false, rows: [], error: "Could not read search results." }
+    }
+    var out = []
+    var seen = {}
+    var i
+    for (i = 0; i < val.length; i++) {
+        var item = val[i]
+        if (!item || typeof item !== "object") continue
+        var id = typeof item.id === "string" ? item.id : ""
+        if (!isArchiveId(id) || seen[id]) continue
+        var title = cleanText(item.title, 200)
+        if (!title) continue
+        var year = Number(item.year)
+        var downloads = Number(item.downloads)
+        seen[id] = true
+        out.push({
+            id: id,
+            title: title,
+            authors: cleanText(item.authors, 200),
+            year: (isFinite(year) && year >= 1000 && year <= 9999) ? Math.floor(year) : 0,
+            language: cleanText(item.language, 24),
+            downloads: (isFinite(downloads) && downloads > 0) ? Math.floor(downloads) : 0
+        })
+    }
+    return { ok: true, rows: out, error: "" }
+}
+
+// A cover from iaCover: a JPEG or PNG data URL, or "".
+function readIaCover(result) {
+    if (!result || !result.ok) return ""
+    var val = unwrapJson(result.value)
+    var url = (val && typeof val === "object") ? String(val.dataUrl || "") : String(val || "")
+    if (!url || url.length > 600000) return ""
+    if (!/^data:image\/(jpeg|png);base64,[A-Za-z0-9+\/]+=*$/.test(url)) return ""
+    return url
+}
+
+// archive.org writes English as "eng" or "English"; like Gutenberg rows, only other languages get a tag.
+function iaLanguageTag(lang) {
+    var s = cleanText(lang, 24)
+    var low = s.toLowerCase()
+    if (!s || low === "en" || low === "eng" || low === "english") return ""
+    return s
+}
+
+function iaRowMeta(row) {
+    if (!row) return ""
+    var parts = []
+    var authors = cleanText(row.authors, 200)
+    if (authors) parts.push(authors)
+    var year = Number(row.year)
+    if (isFinite(year) && year > 0) parts.push(String(Math.floor(year)))
+    return parts.join(" · ")
+}
+
 // ---- Multi-book free batch (Gutenberg + OpenAlex DOI) ---------------------
 
 var FREE_BATCH_MAX = 20

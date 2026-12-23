@@ -36,6 +36,10 @@ Item {
     property var gutenbergFiles: ({})
     property var openAccessDois: ({})
     property var pdfUrlFiles: ({})
+    property var iaSearchRows: []                   // Internet Archive rows iaSearch answers (all words must match)
+    property string iaSearchError: ""               // iaSearch fails with this error
+    property var archiveFiles: ({})                 // id -> { title?, error?, epub?: { path|base64, filename?, sha256?, error? }, pdf?: {...} }
+    property string iaCoverBase64: ""               // iaCover answers this JPEG; fails when empty
     readonly property string defaultPdfChainCid: "zz3MgqSM57Y167qWgdmpmtomg2zAiBd3uhVXBfaiUNC3NKHyZLjC2"
     readonly property string defaultEpubChainCid: Catalog.cidFromLezChunkHash("cb0d439ee71c4a14f18249759ad5bf1f753b201a298ccb0b10b53536bf5818b6")
     property bool resultBeforeAnswer: false   // events overtake the answer to the call
@@ -310,7 +314,8 @@ Item {
         if (module === "parallel_shelf_core"
                 && (method === "freeCatalogStatus" || method === "freeCatalogUpdate"
                     || method === "freeCatalogSearch" || method === "fetchGutenbergToDir"
-                    || method === "openAccessByDoi" || method === "fetchPdfUrlToDir")
+                    || method === "openAccessByDoi" || method === "fetchPdfUrlToDir"
+                    || method === "iaSearch" || method === "iaFiles" || method === "fetchArchiveToDir")
                 && fake.holdFreeBookCalls) {
             heldFreeBookSteps = heldFreeBookSteps.concat([function () {
                 var ans = shelfCore(method, args)
@@ -860,6 +865,86 @@ Item {
                 contentType: "application/pdf",
                 source: String(pdfEntry.source || "OpenAlex (open access)")
             })
+        }
+        if (method === "iaSearch") {
+            if (wrong(method, args, ["string", "string"])) return failed("bad arguments")
+            if (fake.iaSearchError) return failed(String(fake.iaSearchError))
+            var iq = String(args[0] || "").toLowerCase().replace(/^\s+|\s+$/g, "")
+            var ilim = Math.min(50, Math.max(1, parseInt(args[1], 10) || 30))
+            var iwords = iq ? iq.split(/\s+/) : []
+            var ipool = fake.iaSearchRows || []
+            var ihits = []
+            var ii, iw
+            for (ii = 0; ii < ipool.length && ihits.length < ilim; ii++) {
+                var irow = ipool[ii]
+                var ihay = (String(irow.title || "") + " " + String(irow.authors || "")).toLowerCase()
+                var imatched = iwords.length > 0
+                for (iw = 0; imatched && iw < iwords.length; iw++) {
+                    if (ihay.indexOf(iwords[iw]) < 0) imatched = false
+                }
+                if (imatched) ihits.push(irow)
+            }
+            return ok(ihits)
+        }
+        if (method === "iaFiles") {
+            if (wrong(method, args, ["string"])) return failed("bad arguments")
+            var fid = String(args[0] || "")
+            if (!Catalog.isArchiveId(fid)) return failed("That is not a valid Internet Archive identifier.")
+            var fentry = fake.archiveFiles ? fake.archiveFiles[fid] : null
+            if (!fentry) return failed("No book with this identifier was found on the Internet Archive.")
+            if (fentry.error) return failed(String(fentry.error))
+            var finfo = { id: fid, title: String(fentry.title || fid), authors: String(fentry.authors || ""), year: Number(fentry.year || 0), note: "" }
+            if (fentry.epub) finfo.epub = { name: fid + ".epub", size: 1, md5: "", sha1: "" }
+            if (fentry.pdf) finfo.pdf = { name: fid + ".pdf", size: 1, md5: "", sha1: "" }
+            return ok(finfo)
+        }
+        if (method === "fetchArchiveToDir") {
+            if (wrong(method, args, ["string", "string"])) return failed("bad arguments")
+            var aid = String(args[0] || "")
+            var afmt = String(args[1] || "")
+            if (!Catalog.isArchiveId(aid)) return failed("That is not a valid Internet Archive identifier.")
+            if (afmt !== "epub" && afmt !== "pdf") return failed("Choose EPUB or PDF.")
+            var aentry = fake.archiveFiles ? fake.archiveFiles[aid] : null
+            if (!aentry) return failed("No book with this identifier was found on the Internet Archive.")
+            if (aentry.error) return failed(String(aentry.error))
+            var afile = aentry[afmt]
+            if (!afile) {
+                return failed(afmt === "epub"
+                    ? "This book has no EPUB copy on the Internet Archive. Try PDF."
+                    : "This book has no PDF copy on the Internet Archive. Try EPUB.")
+            }
+            if (afile.error) return failed(String(afile.error))
+            var aName = String(afile.filename || (String(aentry.title || aid) + " - " + aid + "." + afmt))
+            var aStaged = TestFileBytes.stageDest(aName)
+            if (!aStaged || aStaged.charAt(0) !== "/") return failed("Could not prepare a staging file.")
+            if (typeof afile.base64 === "string") {
+                if (!(TestFileBytes.writeBase64Piece(aStaged, 0, afile.base64) > 0))
+                    return failed("Could not write the downloaded file.")
+            } else if (afile.path) {
+                if (!TestFileBytes.copyFile(afile.path, aStaged))
+                    return failed("Could not stage test Internet Archive file.")
+            } else {
+                return failed("No test file configured for " + aid + " " + afmt)
+            }
+            var aSize = TestFileBytes.fileSize(aStaged)
+            var aSha = afile.sha256 ? String(afile.sha256).toLowerCase() : TestFileBytes.sha256File(aStaged)
+            return ok({
+                path: aStaged,
+                size: aSize,
+                bytes: aSize,
+                sha256: aSha,
+                filename: aName,
+                contentType: afmt === "pdf" ? "application/pdf" : "application/epub+zip",
+                source: "Internet Archive",
+                id: aid,
+                format: afmt
+            })
+        }
+        if (method === "iaCover") {
+            if (wrong(method, args, ["string"])) return failed("bad arguments")
+            if (!Catalog.isArchiveId(String(args[0] || ""))) return failed("That is not a valid Internet Archive identifier.")
+            if (!fake.iaCoverBase64) return failed("The Internet Archive sent no cover picture.")
+            return ok({ dataUrl: "data:image/jpeg;base64," + fake.iaCoverBase64 })
         }
         network.mistake("parallel_shelf_core has no method " + method)
         return failed("no such method")

@@ -2667,3 +2667,82 @@ test("background Storage pacing: no lookups while sharing, single in-flight slot
   assert.equal(c.shareWatchIntervalMs("waiting", 400, 180000), 180000)
   assert.equal(c.shareWatchIntervalMs("upload", 400, 180000), 400)
 })
+
+test("Internet Archive rows, covers, cutoff and credit line", () => {
+  assert.equal(c.iaCutoffYear(new Date(2026, 5, 1)), 1930)
+  assert.equal(c.iaCutoffYear(new Date(2031, 0, 1)), 1935)
+  assert.equal(c.iaCreditLine(1930),
+    "Books from the Internet Archive (archive.org). Only books published 1930 or earlier that are free to download.")
+  assert.match(c.iaCreditLine(), /published \d{4} or earlier/)
+  assert.equal(c.FREE_IA_SOURCE, "Internet Archive")
+
+  assert.equal(c.isArchiveId("prideprejudice00aust"), true)
+  assert.equal(c.isArchiveId("bwb_KS-179-237"), true)
+  assert.equal(c.isArchiveId("a".repeat(100)), true)
+  assert.equal(c.isArchiveId("a".repeat(101)), false)
+  assert.equal(c.isArchiveId("../etc"), false)
+  assert.equal(c.isArchiveId(".."), false)
+  assert.equal(c.isArchiveId("a b"), false)
+  assert.equal(c.isArchiveId(1342), false)
+
+  // The core answer for the saved "pride and prejudice" search (tests/fixtures/ia/search-pride.json).
+  const sr = c.readIaSearch({
+    ok: true,
+    value: [
+      { id: "prideprejudice00aust", title: "Pride and prejudice", authors: "Austen, Jane, 1775-1817; Thomson, Hugh, 1860-1920, ill", year: 1894, language: "eng", downloads: 322410 },
+      { id: "../etc", title: "Bad id" },
+      { id: 1342, title: "Number id" },
+      { id: "prideprejudice00aust", title: "Duplicate" },
+      { id: "notitle", title: "" },
+      { id: "prideprejudiceno00austuoft", title: "Pride and prejudice : a novel", authors: "Austen, Jane, 1775-1817", year: "1833", language: "eng", downloads: 28510 },
+    ],
+  })
+  assert.equal(sr.ok, true)
+  assert.equal(sr.rows.length, 2)
+  assert.equal(sr.rows[0].id, "prideprejudice00aust")
+  assert.equal(sr.rows[0].year, 1894)
+  assert.equal(sr.rows[1].year, 1833)
+  assert.equal(c.iaRowMeta(sr.rows[1]), "Austen, Jane, 1775-1817 · 1833")
+  assert.equal(c.iaRowMeta({ authors: "", year: 0 }), "")
+  assert.equal(c.iaLanguageTag("eng"), "")
+  assert.equal(c.iaLanguageTag("English"), "")
+  assert.equal(c.iaLanguageTag("fre"), "fre")
+
+  // Errors pass through plainly; a timeout says so.
+  assert.equal(c.readIaSearch({ ok: false, error: "The Internet Archive is busy; try again in a minute." }).error,
+    "The Internet Archive is busy; try again in a minute.")
+  assert.match(c.readIaSearch({ ok: false, error: "timeout" }).error, /did not answer in time/)
+  assert.equal(c.readIaSearch({ ok: true, value: { nope: 1 } }).ok, false)
+
+  const jpeg = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ=="
+  assert.equal(c.readIaCover({ ok: true, value: { dataUrl: jpeg } }), jpeg)
+  assert.equal(c.readIaCover({ ok: true, value: { dataUrl: "data:text/html;base64,PGh0bWw+" } }), "")
+  assert.equal(c.readIaCover({ ok: true, value: { dataUrl: "https://archive.org/services/img/x" } }), "")
+  assert.equal(c.readIaCover({ ok: false, error: "boom" }), "")
+  assert.match(c.iaFormatNote("epub"), /read by machine/)
+  assert.match(c.iaFormatNote("pdf"), /scanned pages/)
+
+  // An IA download goes through the same file reader as Gutenberg's, with its own source label.
+  const fb = c.readFreeBookFile({
+    ok: true,
+    value: {
+      path: "/Users/x/Library/parallel-shelf-stage-1/Pride and prejudice - prideprejudice00aust.epub",
+      size: 2252529,
+      sha256: "6814f64427f035faaf789ebe6e7754cd6d06f9b61cf250c4649b1d53036ae58a",
+      filename: "Pride and prejudice - prideprejudice00aust.epub",
+      contentType: "application/epub+zip",
+      source: "Internet Archive",
+    },
+  }, "Internet Archive")
+  assert.equal(fb.ok, true)
+  assert.equal(fb.source, "Internet Archive")
+
+  // String ids work in the batch selection and plan.
+  const sel = c.toggleBatchSelection([], sr.rows[0], c.FREE_BATCH_MAX)
+  assert.equal(c.isBatchSelected(sel.selected, "prideprejudice00aust"), true)
+  const plan = c.createBatchGetPlan(sel.selected, c.FREE_BATCH_MAX)
+  assert.equal(plan.items[0].id, "prideprejudice00aust")
+  const st = c.recordBatchGetResult(c.createBatchGetState(plan.items), true,
+    { path: "/a/b.epub", size: 10, title: "Pride and prejudice", author: "Austen", sourceLabel: "Internet Archive" })
+  assert.equal(st.fetched[0].sourceLabel, "Internet Archive")
+})

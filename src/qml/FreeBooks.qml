@@ -1,8 +1,9 @@
 import QtQuick 2.15
 import "catalog.js" as Catalog
 
-// Search Project Gutenberg public-domain books or look up legal open-access
-// papers by DOI through OpenAlex. All network calls run inside parallel_shelf_core.
+// Search Project Gutenberg public-domain books, public-domain scans on the Internet
+// Archive, or look up legal open-access papers by DOI through OpenAlex. All network
+// calls run inside parallel_shelf_core.
 Item {
     id: box
 
@@ -10,7 +11,7 @@ Item {
                          mute: "#5c675f", teal: "#6a838b", tealDeep: "#4f686f", paperDeep: "#e7dfd0" })
     property var library: null
     property bool picking: false
-    property string tab: "books" // "books" or "doi"
+    property string tab: "books" // "books", "ia" or "doi"
 
     property bool updatingCatalog: false
     property bool searchingBooks: false
@@ -19,7 +20,7 @@ Item {
     property string downloadingId: ""
     property bool downloadingDoi: false
     property bool batchGetting: false
-    property string batchKind: "" // "gutenberg" or "doi"
+    property string batchKind: "" // "gutenberg", "archive" or "doi"
     property var batchState: null
     property int opGen: 0
 
@@ -34,9 +35,22 @@ Item {
     property string doiStatus: ""
     property string failedLandingUrl: ""
 
+    // Internet Archive tab
+    property bool searchingIa: false
+    property var iaRows: []
+    property var iaSelected: []
+    property var iaRowErrors: ({})
+    property string iaStatus: ""
+    property string iaFormat: "epub" // "epub" or "pdf", for every picked book
+    readonly property int iaCutoff: Catalog.iaCutoffYear()
+    // Covers shown in the rows: identifier -> image source ("" = asked, none yet).
+    property var iaCoverSrc: ({})
+    property var iaCoverMapped: []
+    property int iaCoverGen: 0
+
     signal batchReady(var items, int failedCount)
 
-    readonly property bool busy: updatingCatalog || searchingBooks || findingDoi
+    readonly property bool busy: updatingCatalog || searchingBooks || findingDoi || searchingIa
                                  || downloading || batchGetting || !!(library && library.fetchingChain)
     readonly property int doiLineCount: Catalog.parseDoiLines(doiField.text, Catalog.FREE_BATCH_MAX + 1).entries.length
 
@@ -53,12 +67,30 @@ Item {
     property alias getPdfButton: getPdfBtn
     property alias landingUrlInput: landingUrlEdit
     property alias closeButton: closeBtn
+    property alias iaTabButton: iaTabBtn
+    property alias iaSearchInput: iaSearchField
+    property alias iaSearchButton: iaSearchBtn
+    property alias iaStatusLabel: iaStatusText
+    property alias iaListView: iaList
+    property alias iaSelectedCountLabel: iaSelectedCountText
+    property alias iaGetSelectedButton: iaGetSelectedBtn
+    property alias iaClearSelectedButton: iaClearSelectedBtn
+    property alias iaEpubButton: iaEpubBtn
+    property alias iaPdfButton: iaPdfBtn
+    property alias iaFormatNoteLabel: iaFormatNoteText
+    property alias iaCreditLabel: iaCreditText
 
     function open() {
         picking = true
         failedLandingUrl = ""
+        focusTab()
+    }
+
+    function focusTab() {
         if (tab === "books")
             focusBookSearch()
+        else if (tab === "ia")
+            focusIaSearch()
         else
             focusDoiField()
     }
@@ -78,6 +110,7 @@ Item {
             library.discardStagedPaths(partialPaths)
         updatingCatalog = false
         searchingBooks = false
+        searchingIa = false
         findingDoi = false
         downloading = false
         downloadingId = ""
@@ -87,6 +120,7 @@ Item {
         batchState = null
         picking = false
         bookSearchField.focus = false
+        iaSearchField.focus = false
         doiField.focus = false
     }
 
@@ -95,6 +129,14 @@ Item {
         Qt.callLater(function () {
             if (box.picking && box.tab === "books")
                 bookSearchField.focusInput()
+        })
+    }
+
+    function focusIaSearch() {
+        iaSearchField.focusInput()
+        Qt.callLater(function () {
+            if (box.picking && box.tab === "ia")
+                iaSearchField.focusInput()
         })
     }
 
@@ -109,10 +151,7 @@ Item {
     function switchTab(nextTab) {
         if (box.busy) return
         tab = nextTab
-        if (tab === "books")
-            focusBookSearch()
-        else
-            focusDoiField()
+        focusTab()
     }
 
     function runBookSearch(gen, query) {
@@ -221,15 +260,25 @@ Item {
         var failCount = Object.keys(errs).length
         if (kind === "gutenberg")
             box.rowErrors = errs
+        else if (kind === "archive")
+            box.iaRowErrors = errs
         if (!fetched.length) {
-            if (kind === "doi")
+            if (kind === "doi") {
                 box.doiStatus = "None of those DOIs had a free PDF that could be downloaded."
-            else
+            } else if (kind === "archive") {
+                var errKeys = Object.keys(errs)
+                box.iaStatus = errKeys.length === 1
+                    ? String(errs[errKeys[0]])
+                    : "None of the selected books could be downloaded."
+            } else {
                 box.bookStatus = "None of the selected books could be downloaded."
+            }
             return
         }
         if (kind === "gutenberg")
             box.selectedBooks = []
+        else if (kind === "archive")
+            box.iaSelected = []
         // Fill the review list before the search closes, so whoever watches picking (Main, after
         // Gutenberg Shelf) already sees the batch and keeps the Add form open.
         box.batchReady(fetched, failCount)
@@ -271,6 +320,142 @@ Item {
             box.library.batchFreeBookGetting = true
         box.stepBatchGutenberg(gen)
     }
+
+    // ---- Internet Archive --------------------------------------------------
+
+    function setIaCover(key, url) {
+        var next = {}
+        var k
+        for (k in box.iaCoverSrc) next[k] = box.iaCoverSrc[k]
+        next[key] = url
+        box.iaCoverSrc = next
+    }
+
+    // Covers load one row at a time as rows are drawn (never for rows off screen), through
+    // the core; SandboxImages urls are let go when the rows change.
+    function requestIaCover(id) {
+        var key = String(id || "")
+        if (!key || !box.library || typeof box.library.iaCover !== "function") return
+        if (Object.prototype.hasOwnProperty.call(box.iaCoverSrc, key)) return
+        var gen = box.iaCoverGen
+        box.setIaCover(key, "")
+        box.library.iaCover(key, function (dataUrl) {
+            if (gen !== box.iaCoverGen || !dataUrl) return
+            var shown = dataUrl
+            if (typeof box.library.sandboxSourceFor === "function") {
+                try { shown = String(box.library.sandboxSourceFor(dataUrl) || dataUrl) } catch (e) { shown = dataUrl }
+            }
+            if (shown !== dataUrl)
+                box.iaCoverMapped = box.iaCoverMapped.concat([shown])
+            box.setIaCover(key, shown)
+        })
+    }
+
+    function releaseIaCovers() {
+        var mapped = box.iaCoverMapped || []
+        box.iaCoverGen++
+        box.iaCoverMapped = []
+        box.iaCoverSrc = ({})
+        if (!mapped.length || !box.library || typeof box.library.sandboxRelease !== "function") return
+        var i
+        for (i = 0; i < mapped.length; i++) {
+            try { box.library.sandboxRelease(mapped[i]) } catch (e) {}
+        }
+    }
+
+    function startIaSearch() {
+        if (box.busy) return
+        var query = String(iaSearchField.text || "").replace(/^\s+|\s+$/g, "")
+        if (!query) {
+            box.iaStatus = "Type a title or author to search."
+            return
+        }
+        if (!box.library || typeof box.library.iaSearch !== "function") {
+            box.iaStatus = "Internet Archive search is not available right now."
+            return
+        }
+        var gen = ++box.opGen
+        box.searchingIa = true
+        box.iaStatus = "Searching…"
+        box.library.iaSearch(query, Catalog.FREE_IA_ROWS, function (res) {
+            if (gen !== box.opGen || !box.picking) return
+            box.searchingIa = false
+            box.releaseIaCovers()
+            box.iaRowErrors = ({})
+            if (!res.ok) {
+                box.iaRows = []
+                box.iaStatus = res.error || "Could not search the Internet Archive."
+                return
+            }
+            box.iaRows = res.rows || []
+            if (box.iaRows.length === 0)
+                box.iaStatus = Catalog.FREE_IA_EMPTY
+            else
+                box.iaStatus = box.iaRows.length === 1 ? "1 book found." : (box.iaRows.length + " books found.")
+        })
+    }
+
+    function toggleIaSelection(row) {
+        if (box.busy || !row || !row.id) return
+        var res = Catalog.toggleBatchSelection(box.iaSelected, row, Catalog.FREE_BATCH_MAX)
+        box.iaSelected = res.selected
+        if (res.capped && res.message) {
+            box.iaStatus = res.message
+        } else if (box.iaStatus === Catalog.FREE_BATCH_CAP_MSG) {
+            box.iaStatus = ""
+        }
+    }
+
+    function clearIaSelection() {
+        if (box.busy) return
+        box.iaSelected = []
+        box.iaRowErrors = ({})
+        if (box.iaStatus === Catalog.FREE_BATCH_CAP_MSG)
+            box.iaStatus = ""
+    }
+
+    function setIaFormat(format) {
+        if (box.busy) return
+        box.iaFormat = format === "pdf" ? "pdf" : "epub"
+    }
+
+    function stepBatchArchive(gen) {
+        if (gen !== box.opGen || !box.picking || !box.batchGetting || box.batchKind !== "archive")
+            return
+        var st = box.batchState
+        if (!st || st.index >= st.queue.length) {
+            box.finishBatchGet()
+            return
+        }
+        var cur = st.queue[st.index]
+        box.downloading = true
+        box.downloadingId = String(cur.id)
+        box.downloadingDoi = false
+        box.iaStatus = Catalog.batchProgressText("Getting", st.index + 1, st.queue.length, cur.title || String(cur.id))
+        box.library.startFreeBookFetch("archive", String(cur.id), cur.title || "", cur.authors || "", "", true, box.iaFormat)
+    }
+
+    function startBatchArchiveGet() {
+        if (box.busy || !box.iaSelected.length) return
+        if (!box.library || typeof box.library.startFreeBookFetch !== "function") {
+            box.iaStatus = "Download is not available right now."
+            return
+        }
+        var plan = Catalog.createBatchGetPlan(box.iaSelected, Catalog.FREE_BATCH_MAX)
+        if (!plan.items.length) return
+        var gen = ++box.opGen
+        box.iaRowErrors = ({})
+        box.batchKind = "archive"
+        box.batchState = Catalog.createBatchGetState(plan.items)
+        box.batchGetting = true
+        box.downloading = true
+        box.downloadingDoi = false
+        if (box.library.batchFreeBookGetting !== undefined)
+            box.library.batchFreeBookGetting = true
+        box.stepBatchArchive(gen)
+    }
+
+    Component.onDestruction: releaseIaCovers()
 
     function stepBatchDoi(gen) {
         if (gen !== box.opGen || !box.picking || !box.batchGetting || box.batchKind !== "doi")
@@ -441,6 +626,8 @@ Item {
                 })
                 if (box.batchKind === "gutenberg")
                     Qt.callLater(function () { box.stepBatchGutenberg(gen) })
+                else if (box.batchKind === "archive")
+                    Qt.callLater(function () { box.stepBatchArchive(gen) })
                 else
                     Qt.callLater(function () { box.stepBatchDoi(gen) })
                 return
@@ -461,6 +648,9 @@ Item {
                 if (box.batchKind === "gutenberg") {
                     box.rowErrors = box.batchState.errors
                     Qt.callLater(function () { box.stepBatchGutenberg(gen) })
+                } else if (box.batchKind === "archive") {
+                    box.iaRowErrors = box.batchState.errors
+                    Qt.callLater(function () { box.stepBatchArchive(gen) })
                 } else {
                     box.doiBatchErrors = box.doiBatchErrors.concat([{
                         doi: cur ? (cur.doi || cur.raw) : "Paper",
@@ -477,6 +667,8 @@ Item {
             if (wasDoi) {
                 box.doiStatus = why || "Could not download a PDF for this paper."
                 box.failedLandingUrl = landingUrl || (box.doiPaper ? (box.doiPaper.landingUrl || "") : "")
+            } else if (box.tab === "ia") {
+                box.iaStatus = why || "Could not download this book."
             } else {
                 box.bookStatus = why || "Could not download this book."
             }
@@ -535,6 +727,17 @@ Item {
                     enabled: !box.busy
                     text: "Books (Project Gutenberg)"
                     onClicked: box.switchTab("books")
+                }
+
+                ShelfButton {
+                    id: iaTabBtn
+                    objectName: "shelf.free.tabIa"
+                    pal: box.pal
+                    compact: true
+                    active: box.tab === "ia"
+                    enabled: !box.busy
+                    text: "Internet Archive"
+                    onClicked: box.switchTab("ia")
                 }
 
                 ShelfButton {
@@ -850,7 +1053,363 @@ Item {
             }
         }
 
-        // ---- Part 2: Paper by DOI (OpenAlex) ------------------------------
+        // ---- Part 2: Books (Internet Archive) -----------------------------
+        Item {
+            id: iaPane
+            visible: box.tab === "ia"
+            anchors.top: topRule.bottom
+            anchors.topMargin: 10
+            anchors.bottom: bottomRule.top
+            anchors.bottomMargin: 8
+            anchors.left: parent.left
+            anchors.right: parent.right
+
+            Row {
+                id: iaSearchRow
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                spacing: 8
+
+                ShelfField {
+                    id: iaSearchField
+                    objectName: "shelf.free.ia.search"
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(80, parent.width - iaSearchBtn.width - 8)
+                    pal: box.pal
+                    enabled: !box.busy
+                    placeholder: "Title or author"
+                    onAccepted: box.startIaSearch()
+                }
+
+                ShelfButton {
+                    id: iaSearchBtn
+                    objectName: "shelf.free.ia.searchBtn"
+                    anchors.verticalCenter: parent.verticalCenter
+                    pal: box.pal
+                    primary: true
+                    enabled: !box.busy
+                    text: box.searchingIa ? "Searching…" : "Search"
+                    onClicked: box.startIaSearch()
+                }
+            }
+
+            Item {
+                id: iaStatusBox
+                anchors.top: iaSearchRow.bottom
+                anchors.topMargin: box.iaStatus.length > 0 ? 6 : 0
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: box.iaStatus.length > 0 ? iaStatusText.implicitHeight : 0
+
+                Text {
+                    id: iaStatusText
+                    objectName: "shelf.free.ia.status"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    visible: text.length > 0
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
+                    color: box.pal ? box.pal.tealDeep : "#4f686f"
+                    font.pixelSize: 12
+                    text: box.iaStatus
+                }
+            }
+
+            ListView {
+                id: iaList
+                objectName: "shelf.free.ia.list"
+                anchors.top: iaStatusBox.bottom
+                anchors.topMargin: 6
+                anchors.bottom: iaSelectionBar.visible ? iaSelectionBar.top : iaCreditText.top
+                anchors.bottomMargin: 8
+                anchors.left: parent.left
+                anchors.right: parent.right
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                spacing: 4
+                model: box.iaRows
+
+                delegate: Rectangle {
+                    id: iaRowItem
+                    required property var modelData
+                    required property int index
+
+                    readonly property string rowIdStr: modelData ? String(modelData.id) : ""
+                    readonly property string langTag: Catalog.iaLanguageTag(modelData ? modelData.language : "")
+                    readonly property bool isChecked: Catalog.isBatchSelected(box.iaSelected, rowIdStr)
+                    readonly property bool thisDownloading: box.downloading && box.batchKind === "archive"
+                                                            && box.downloadingId === rowIdStr
+                    readonly property string rowError: (box.iaRowErrors && rowIdStr && box.iaRowErrors[rowIdStr]) ? String(box.iaRowErrors[rowIdStr]) : ""
+                    readonly property string coverSource: (box.iaCoverSrc && rowIdStr && box.iaCoverSrc[rowIdStr]) ? String(box.iaCoverSrc[rowIdStr]) : ""
+
+                    width: iaList.width
+                    height: Math.max(64, iaInfoCol.implicitHeight + 14)
+                    radius: 6
+                    color: (index % 2 === 0)
+                        ? (box.pal ? box.pal.paper : "#f3eee4")
+                        : "transparent"
+
+                    Component.onCompleted: box.requestIaCover(rowIdStr)
+
+                    MouseArea {
+                        objectName: "shelf.free.ia.row." + iaRowItem.rowIdStr
+                        anchors.fill: parent
+                        enabled: !box.busy
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: box.toggleIaSelection(iaRowItem.modelData)
+                    }
+
+                    Item {
+                        id: iaRowCheck
+                        objectName: "shelf.free.ia.check." + iaRowItem.rowIdStr
+                        anchors.left: parent.left
+                        anchors.leftMargin: 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 34
+                        height: parent.height
+                        opacity: box.busy ? 0.45 : 1
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 20
+                            height: 20
+                            radius: 4
+                            color: iaRowItem.isChecked
+                                ? (box.pal ? box.pal.teal : "#6a838b")
+                                : (box.pal ? box.pal.white : "#fffcf7")
+                            border.width: 1
+                            border.color: iaRowItem.isChecked
+                                ? (box.pal ? box.pal.teal : "#6a838b")
+                                : (box.pal ? box.pal.line : "#d5cec0")
+
+                            Text {
+                                anchors.centerIn: parent
+                                visible: iaRowItem.isChecked
+                                textFormat: Text.PlainText
+                                text: "✓"
+                                color: box.pal ? box.pal.white : "#fffcf7"
+                                font.pixelSize: 13
+                                font.bold: true
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        id: iaCoverFrame
+                        anchors.left: iaRowCheck.right
+                        anchors.leftMargin: 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 36
+                        height: 52
+                        radius: 3
+                        color: box.pal ? box.pal.paperDeep : "#e7dfd0"
+                        border.width: 1
+                        border.color: box.pal ? box.pal.line : "#d5cec0"
+                        clip: true
+
+                        Image {
+                            objectName: "shelf.free.ia.cover." + iaRowItem.rowIdStr
+                            anchors.fill: parent
+                            anchors.margins: 1
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                            cache: false
+                            sourceSize.height: 104
+                            visible: status === Image.Ready
+                            source: iaRowItem.coverSource
+                        }
+                    }
+
+                    Column {
+                        id: iaInfoCol
+                        anchors.left: iaCoverFrame.right
+                        anchors.leftMargin: 10
+                        anchors.right: parent.right
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 2
+
+                        Text {
+                            width: parent.width
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                            color: box.pal ? box.pal.ink : "#1c2321"
+                            font.pixelSize: 13
+                            text: iaRowItem.modelData ? (iaRowItem.modelData.title || "") : ""
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: 6
+                            clip: true
+
+                            Rectangle {
+                                visible: iaRowItem.langTag.length > 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: iaLangText.implicitWidth + 8
+                                height: 16
+                                radius: 3
+                                color: box.pal ? box.pal.white : "#fffcf7"
+                                border.width: 1
+                                border.color: box.pal ? box.pal.line : "#d5cec0"
+
+                                Text {
+                                    id: iaLangText
+                                    anchors.centerIn: parent
+                                    textFormat: Text.PlainText
+                                    color: box.pal ? box.pal.tealDeep : "#4f686f"
+                                    font.pixelSize: 10
+                                    text: iaRowItem.langTag
+                                }
+                            }
+
+                            Text {
+                                objectName: "shelf.free.ia.meta." + iaRowItem.rowIdStr
+                                width: Math.max(0, parent.width - (iaRowItem.langTag.length > 0 ? (iaLangText.implicitWidth + 14) : 0))
+                                anchors.verticalCenter: parent.verticalCenter
+                                elide: Text.ElideRight
+                                textFormat: Text.PlainText
+                                color: box.pal ? box.pal.mute : "#5c675f"
+                                font.pixelSize: 11
+                                text: Catalog.iaRowMeta(iaRowItem.modelData)
+                            }
+                        }
+
+                        Text {
+                            visible: iaRowItem.thisDownloading
+                            width: parent.width
+                            textFormat: Text.PlainText
+                            color: box.pal ? box.pal.tealDeep : "#4f686f"
+                            font.pixelSize: 11
+                            text: "Getting…"
+                        }
+
+                        Text {
+                            objectName: "shelf.free.ia.rowError." + iaRowItem.rowIdStr
+                            visible: iaRowItem.rowError.length > 0
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            textFormat: Text.PlainText
+                            color: "#8f3224"
+                            font.pixelSize: 11
+                            text: iaRowItem.rowError
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                id: iaSelectionBar
+                objectName: "shelf.free.ia.selectionBar"
+                visible: box.iaSelected.length > 0 || (box.batchGetting && box.batchKind === "archive")
+                anchors.bottom: iaCreditText.top
+                anchors.bottomMargin: 6
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: visible ? (iaSelectionCol.implicitHeight + 12) : 0
+                radius: 6
+                color: box.pal ? box.pal.paper : "#f3eee4"
+                border.width: 1
+                border.color: box.pal ? box.pal.line : "#d5cec0"
+
+                Column {
+                    id: iaSelectionCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.margins: 8
+                    spacing: 4
+
+                    Flow {
+                        width: parent.width
+                        spacing: 8
+
+                        Text {
+                            id: iaSelectedCountText
+                            objectName: "shelf.free.ia.selectedCount"
+                            height: 44
+                            verticalAlignment: Text.AlignVCenter
+                            textFormat: Text.PlainText
+                            color: box.pal ? box.pal.ink : "#1c2321"
+                            font.pixelSize: 13
+                            text: box.iaSelected.length + " selected"
+                        }
+
+                        ShelfButton {
+                            id: iaEpubBtn
+                            objectName: "shelf.free.ia.formatEpub"
+                            pal: box.pal
+                            compact: true
+                            active: box.iaFormat === "epub"
+                            enabled: !box.busy
+                            text: "EPUB"
+                            onClicked: box.setIaFormat("epub")
+                        }
+
+                        ShelfButton {
+                            id: iaPdfBtn
+                            objectName: "shelf.free.ia.formatPdf"
+                            pal: box.pal
+                            compact: true
+                            active: box.iaFormat === "pdf"
+                            enabled: !box.busy
+                            text: "PDF"
+                            onClicked: box.setIaFormat("pdf")
+                        }
+
+                        ShelfButton {
+                            id: iaGetSelectedBtn
+                            objectName: "shelf.free.ia.getSelected"
+                            pal: box.pal
+                            primary: true
+                            compact: true
+                            enabled: !box.busy && box.iaSelected.length > 0
+                            text: (box.batchGetting && box.batchKind === "archive")
+                                ? "Getting…"
+                                : Catalog.batchGetButtonLabel(box.iaSelected.length)
+                            onClicked: box.startBatchArchiveGet()
+                        }
+
+                        ShelfButton {
+                            id: iaClearSelectedBtn
+                            objectName: "shelf.free.ia.clearSelected"
+                            pal: box.pal
+                            compact: true
+                            enabled: !box.busy && box.iaSelected.length > 0
+                            text: "Clear"
+                            onClicked: box.clearIaSelection()
+                        }
+                    }
+
+                    Text {
+                        id: iaFormatNoteText
+                        objectName: "shelf.free.ia.formatNote"
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        textFormat: Text.PlainText
+                        color: box.pal ? box.pal.mute : "#5c675f"
+                        font.pixelSize: 11
+                        text: Catalog.iaFormatNote(box.iaFormat)
+                    }
+                }
+            }
+
+            Text {
+                id: iaCreditText
+                objectName: "shelf.free.ia.credit"
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                wrapMode: Text.WordWrap
+                textFormat: Text.PlainText
+                color: box.pal ? box.pal.mute : "#5c675f"
+                font.pixelSize: 11
+                text: Catalog.iaCreditLine(box.iaCutoff)
+            }
+        }
+
+        // ---- Part 3: Paper by DOI (OpenAlex) ------------------------------
         Item {
             id: doiPane
             visible: box.tab === "doi"

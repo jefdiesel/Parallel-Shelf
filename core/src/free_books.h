@@ -7,6 +7,7 @@
 #include <QAbstractSocket>
 #include <QByteArray>
 #include <QCryptographicHash>
+#include <QDate>
 #include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
@@ -53,6 +54,8 @@
 // - Project Gutenberg public-domain catalog (cached TSV in core's app data dir)
 //   with fast in-memory case/accent-insensitive prefix search and EPUB/TXT fetch.
 // - OpenAlex legal open-access paper lookup by DOI and verified PDF fetch.
+// - Internet Archive (archive.org) search of public-domain scanned books and
+//   EPUB / PDF fetch, checked against the SHA-1 in the item's metadata.
 //
 // All network calls are HTTPS-only with manual redirect checks (<= 5 hops),
 // host/IP validation on every hop, transfer timeouts, size caps, and a fixed
@@ -77,11 +80,22 @@ inline constexpr int kParallelShelfFreeBooksSearchLimitDefault = 30;
 inline constexpr int kParallelShelfFreeBooksSearchLimitMax = 100;
 inline constexpr int kParallelShelfFreeBooksApiTimeoutMs = 30000;
 inline constexpr int kParallelShelfFreeBooksDownloadTimeoutMs = 60000;
+inline constexpr char kParallelShelfFreeBooksArchiveSource[] = "Internet Archive";
+inline constexpr int kParallelShelfFreeBooksArchiveRowsDefault = 30;
+inline constexpr int kParallelShelfFreeBooksArchiveRowsMax = 50;
+inline constexpr int kParallelShelfFreeBooksArchiveMaxIdChars = 100;
+inline constexpr int kParallelShelfFreeBooksArchiveMaxQueryChars = 200;
+// A 30 MB scanned PDF on a slow line. Like every transfer timeout here it is an idle
+// timeout: it restarts each time bytes arrive.
+inline constexpr int kParallelShelfFreeBooksArchiveDownloadTimeoutMs = 180000;
+// The view's cover upload takes at most 400000 bytes.
+inline constexpr uint64_t kParallelShelfFreeBooksArchiveMaxCoverBytes = 400000ULL;
 
 enum class ParallelShelfFreeBooksHostPolicy {
     AnyPublicHttps,
     GutenbergOnly,
-    OpenAlexOnly
+    OpenAlexOnly,
+    ArchiveOnly
 };
 
 struct ParallelShelfFreeBooksEntry {
@@ -270,6 +284,13 @@ inline bool parallelShelfFreeBooksValidateUrlHost(const QUrl &url,
     } else if (policy == ParallelShelfFreeBooksHostPolicy::OpenAlexOnly) {
         if (host != QLatin1String("api.openalex.org") && !host.endsWith(QLatin1String(".openalex.org"))) {
             if (errOut) *errOut = QStringLiteral("Only OpenAlex hosts are allowed.");
+            return false;
+        }
+    } else if (policy == ParallelShelfFreeBooksHostPolicy::ArchiveOnly) {
+        // archive.org itself and its storage hosts (ia600609.us.archive.org,
+        // dn790002.ca.archive.org, ...) that downloads redirect to.
+        if (host != QLatin1String("archive.org") && !host.endsWith(QLatin1String(".archive.org"))) {
+            if (errOut) *errOut = QStringLiteral("Only Internet Archive hosts are allowed.");
             return false;
         }
     }
@@ -1821,6 +1842,415 @@ inline QJsonObject parallelShelfFreeBooksParseOpenAlexWork(const QString &normal
     return res;
 }
 
+// ── Internet Archive helpers (pure, offline-testable) ───────────────────────
+
+// IA identifiers: ASCII letters, digits, '.', '_' and '-', 1-100 characters. Checked before any
+// request, because the identifier becomes a URL path segment ("." and ".." are refused too).
+inline bool parallelShelfFreeBooksValidateArchiveId(const QString &raw)
+{
+    if (raw.isEmpty() || raw.size() > kParallelShelfFreeBooksArchiveMaxIdChars)
+        return false;
+    for (int i = 0; i < raw.size(); ++i) {
+        const ushort u = raw.at(i).unicode();
+        const bool fine = (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9')
+            || u == '.' || u == '_' || u == '-';
+        if (!fine)
+            return false;
+    }
+    return raw != QLatin1String(".") && raw != QLatin1String("..");
+}
+
+// Newest publication year searched. A book is public domain in the USA from 1 January of the
+// 96th year after it was published, so this is the current year - 96 (1930 in 2026).
+// Known limit: the Internet Archive's `year` field is catalogue data and sometimes wrong (the
+// year of a reprint or of the scan, or a typo), so a listed book can be newer than this, and an
+// old book with a wrong year is missed.
+inline int parallelShelfFreeBooksArchiveCutoffYear(int currentYear = 0)
+{
+    if (currentYear <= 0)
+        currentYear = QDate::currentDate().year();
+    return currentYear - 96;
+}
+
+// The user's words for the Lucene query: control characters dropped, spaces collapsed, at most
+// 200 characters, each Lucene special character (+ - & | ! ( ) { } [ ] ^ " ~ * ? : \ /) escaped
+// with a backslash, and the bare operators AND / OR / NOT lowercased so they stay plain words.
+inline QString parallelShelfFreeBooksArchiveEscapeWords(const QString &raw)
+{
+    QString clean = parallelShelfFreeBooksCleanField(raw);
+    if (clean.size() > kParallelShelfFreeBooksArchiveMaxQueryChars)
+        clean = clean.left(kParallelShelfFreeBooksArchiveMaxQueryChars).trimmed();
+    static const QString kSpecials = QStringLiteral("+-&|!(){}[]^\"~*?:\\/");
+    QStringList words;
+    const QStringList parts = clean.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        if (part == QLatin1String("AND") || part == QLatin1String("OR") || part == QLatin1String("NOT")) {
+            words.append(part.toLower());
+            continue;
+        }
+        QString w;
+        w.reserve(part.size() * 2);
+        for (int i = 0; i < part.size(); ++i) {
+            const QChar c = part.at(i);
+            if (kSpecials.contains(c))
+                w.append(QLatin1Char('\\'));
+            w.append(c);
+        }
+        words.append(w);
+    }
+    return words.join(QLatin1Char(' '));
+}
+
+// q for advancedsearch.php: the user's words, scanned books only, published in or before the
+// cutoff year, and no lending-only items. Empty when there are no words to search.
+inline QString parallelShelfFreeBooksArchiveSearchQuery(const QString &userWords, int cutoffYear)
+{
+    const QString words = parallelShelfFreeBooksArchiveEscapeWords(userWords);
+    if (words.isEmpty())
+        return QString();
+    return QStringLiteral("(") + words
+        + QStringLiteral(") AND mediatype:texts AND year:[1000 TO ")
+        + QString::number(cutoffYear)
+        + QStringLiteral("] AND NOT access-restricted-item:true");
+}
+
+inline int parallelShelfFreeBooksArchiveRows(const QString &limitStr)
+{
+    int rows = kParallelShelfFreeBooksArchiveRowsDefault;
+    bool okInt = false;
+    const int parsed = limitStr.trimmed().toInt(&okInt);
+    if (okInt && parsed > 0)
+        rows = qMin(parsed, kParallelShelfFreeBooksArchiveRowsMax);
+    return rows;
+}
+
+// The search URL. Every key and value is percent-encoded here (QUrlQuery would leave '+' bare,
+// which the server reads as a space), so a '&', '#' or '+' typed by the user cannot split or
+// change the query.
+inline QUrl parallelShelfFreeBooksArchiveSearchUrl(const QString &q, int rows)
+{
+    auto enc = [](const QString &s) { return QString::fromLatin1(QUrl::toPercentEncoding(s)); };
+    QStringList parts;
+    parts.append(QStringLiteral("q=") + enc(q));
+    static const char *const kFields[] = { "identifier", "title", "creator", "year", "language", "downloads" };
+    for (const char *f : kFields)
+        parts.append(enc(QStringLiteral("fl[]")) + QLatin1Char('=') + enc(QString::fromLatin1(f)));
+    parts.append(enc(QStringLiteral("sort[]")) + QLatin1Char('=') + enc(QStringLiteral("downloads desc")));
+    parts.append(QStringLiteral("rows=")
+                 + QString::number(qBound(1, rows, kParallelShelfFreeBooksArchiveRowsMax)));
+    parts.append(QStringLiteral("output=json"));
+    QUrl url(QStringLiteral("https://archive.org/advancedsearch.php"));
+    url.setQuery(parts.join(QLatin1Char('&')), QUrl::StrictMode);
+    return url;
+}
+
+// IA metadata fields can be a string, a number or an array of strings.
+inline QStringList parallelShelfFreeBooksJsonTextList(const QJsonValue &v)
+{
+    QStringList out;
+    if (v.isString()) {
+        out.append(v.toString());
+    } else if (v.isDouble()) {
+        out.append(QString::number(v.toDouble(), 'g', 15));
+    } else if (v.isArray()) {
+        const QJsonArray arr = v.toArray();
+        for (const QJsonValue &item : arr) {
+            if (item.isString())
+                out.append(item.toString());
+        }
+    }
+    return out;
+}
+
+inline QString parallelShelfFreeBooksJsonText(const QJsonValue &v)
+{
+    const QStringList list = parallelShelfFreeBooksJsonTextList(v);
+    return list.isEmpty() ? QString() : list.first();
+}
+
+// A year from a number (1894) or the first four digits in a string ("1894", "c1909", "1922-01-01").
+inline int parallelShelfFreeBooksJsonYear(const QJsonValue &v)
+{
+    if (v.isDouble()) {
+        const double d = v.toDouble();
+        return (d >= 1000 && d <= 9999) ? int(d) : 0;
+    }
+    static const QRegularExpression kYearRe(QStringLiteral("(?<![0-9])([0-9]{4})(?![0-9])"));
+    const QRegularExpressionMatch m = kYearRe.match(parallelShelfFreeBooksJsonText(v));
+    if (!m.hasMatch())
+        return 0;
+    const int y = m.captured(1).toInt();
+    return (y >= 1000 && y <= 9999) ? y : 0;
+}
+
+inline qint64 parallelShelfFreeBooksJsonInt64(const QJsonValue &v)
+{
+    if (v.isDouble()) {
+        const double d = v.toDouble();
+        return (d >= 0 && d < 9.0e15) ? qint64(d) : -1;
+    }
+    if (v.isString()) {
+        bool okNum = false;
+        const qint64 n = v.toString().trimmed().toLongLong(&okNum);
+        return (okNum && n >= 0) ? n : -1;
+    }
+    return -1;
+}
+
+// true, "true", "yes", "1" or a non-zero number.
+inline bool parallelShelfFreeBooksJsonTruthy(const QJsonValue &v)
+{
+    if (v.isBool())
+        return v.toBool();
+    if (v.isDouble())
+        return v.toDouble() != 0;
+    if (v.isString()) {
+        const QString s = v.toString().trimmed().toLower();
+        return s == QLatin1String("true") || s == QLatin1String("yes") || s == QLatin1String("1");
+    }
+    if (v.isArray())
+        return parallelShelfFreeBooksJsonTruthy(QJsonValue(parallelShelfFreeBooksJsonText(v)));
+    return false;
+}
+
+inline bool parallelShelfFreeBooksIsLowerHex(const QString &s, int len)
+{
+    if (s.size() != len)
+        return false;
+    for (int i = 0; i < s.size(); ++i) {
+        const ushort u = s.at(i).unicode();
+        if (!((u >= '0' && u <= '9') || (u >= 'a' && u <= 'f')))
+            return false;
+    }
+    return true;
+}
+
+inline QString parallelShelfFreeBooksArchiveAuthors(const QJsonValue &creator)
+{
+    QStringList names;
+    const QStringList raw = parallelShelfFreeBooksJsonTextList(creator);
+    for (const QString &r : raw) {
+        const QString name = parallelShelfFreeBooksCleanField(r);
+        if (!name.isEmpty() && !names.contains(name))
+            names.append(name);
+    }
+    return names.join(QStringLiteral("; "));
+}
+
+// Rows from an advancedsearch.php answer: {id, title, authors, year, language, downloads}.
+// Rows with a bad identifier, no title or a year after the cutoff are dropped.
+inline QJsonArray parallelShelfFreeBooksParseArchiveSearch(const QByteArray &jsonBytes,
+                                                           int cutoffYear,
+                                                           bool *okOut = nullptr,
+                                                           QString *errOut = nullptr)
+{
+    if (okOut) *okOut = false;
+    QJsonParseError jerr;
+    const QJsonDocument doc = QJsonDocument::fromJson(jsonBytes, &jerr);
+    const QJsonValue docs = doc.object().value(QStringLiteral("response"))
+        .toObject().value(QStringLiteral("docs"));
+    if (jerr.error != QJsonParseError::NoError || !doc.isObject() || !docs.isArray()) {
+        if (errOut) *errOut = QStringLiteral("Could not read the answer from the Internet Archive.");
+        return QJsonArray();
+    }
+
+    QJsonArray out;
+    QSet<QString> seen;
+    const QJsonArray list = docs.toArray();
+    for (const QJsonValue &dv : list) {
+        if (!dv.isObject())
+            continue;
+        const QJsonObject d = dv.toObject();
+        const QString id = d.value(QStringLiteral("identifier")).toString();
+        if (!parallelShelfFreeBooksValidateArchiveId(id) || seen.contains(id))
+            continue;
+        const QString title = parallelShelfFreeBooksCleanDisplayTitle(
+            parallelShelfFreeBooksJsonText(d.value(QStringLiteral("title"))));
+        if (title.isEmpty())
+            continue;
+        const int year = parallelShelfFreeBooksJsonYear(d.value(QStringLiteral("year")));
+        if (year > cutoffYear)
+            continue; // the query already asks for this; never list a newer book
+        const qint64 downloads = parallelShelfFreeBooksJsonInt64(d.value(QStringLiteral("downloads")));
+
+        QJsonObject row;
+        row.insert(QStringLiteral("id"), id);
+        row.insert(QStringLiteral("title"), title);
+        row.insert(QStringLiteral("authors"),
+                   parallelShelfFreeBooksArchiveAuthors(d.value(QStringLiteral("creator"))));
+        row.insert(QStringLiteral("year"), year);
+        row.insert(QStringLiteral("language"), parallelShelfFreeBooksCleanField(
+            parallelShelfFreeBooksJsonText(d.value(QStringLiteral("language")))).left(24));
+        row.insert(QStringLiteral("downloads"), static_cast<double>(downloads > 0 ? downloads : 0));
+        out.append(row);
+        seen.insert(id);
+        if (out.size() >= kParallelShelfFreeBooksArchiveRowsMax)
+            break;
+    }
+    if (okOut) *okOut = true;
+    return out;
+}
+
+inline QJsonObject parallelShelfFreeBooksArchiveFileInfo(const QJsonObject &f)
+{
+    QString md5 = f.value(QStringLiteral("md5")).toString().trimmed().toLower();
+    QString sha1 = f.value(QStringLiteral("sha1")).toString().trimmed().toLower();
+    if (!parallelShelfFreeBooksIsLowerHex(md5, 32)) md5.clear();
+    if (!parallelShelfFreeBooksIsLowerHex(sha1, 40)) sha1.clear();
+    QJsonObject o;
+    o.insert(QStringLiteral("name"), f.value(QStringLiteral("name")).toString());
+    o.insert(QStringLiteral("size"),
+             static_cast<double>(parallelShelfFreeBooksJsonInt64(f.value(QStringLiteral("size")))));
+    o.insert(QStringLiteral("md5"), md5);
+    o.insert(QStringLiteral("sha1"), sha1);
+    return o;
+}
+
+// Book details and its two files from an archive.org/metadata/<id> answer:
+// {id, title, authors, year, epub?: {name, size, md5, sha1}, pdf?: {...}, note}.
+// The EPUB is "<id>.epub" (format EPUB); the PDF is "<id>.pdf" (format Text PDF), never the
+// grayscale "<id>_bw.pdf". Refuses lending-only (access-restricted-item) and dark items.
+inline QJsonObject parallelShelfFreeBooksParseArchiveMetadata(const QString &id,
+                                                              const QByteArray &jsonBytes,
+                                                              QString *errOut = nullptr)
+{
+    if (!parallelShelfFreeBooksValidateArchiveId(id)) {
+        if (errOut) *errOut = QStringLiteral("That is not a valid Internet Archive identifier.");
+        return QJsonObject();
+    }
+    QJsonParseError jerr;
+    const QJsonDocument doc = QJsonDocument::fromJson(jsonBytes, &jerr);
+    if (jerr.error != QJsonParseError::NoError || !doc.isObject()) {
+        if (errOut) *errOut = QStringLiteral("Could not read the answer from the Internet Archive.");
+        return QJsonObject();
+    }
+    const QJsonObject root = doc.object();
+    if (parallelShelfFreeBooksJsonTruthy(root.value(QStringLiteral("is_dark")))) {
+        if (errOut) *errOut = QStringLiteral("This book is not available on the Internet Archive.");
+        return QJsonObject();
+    }
+    const QJsonObject meta = root.value(QStringLiteral("metadata")).toObject();
+    const QJsonValue filesValue = root.value(QStringLiteral("files"));
+    if (meta.isEmpty() || !filesValue.isArray()) {
+        // archive.org answers {} for an identifier it does not have.
+        if (errOut) *errOut = QStringLiteral("No book with this identifier was found on the Internet Archive.");
+        return QJsonObject();
+    }
+    const QString metaId = parallelShelfFreeBooksJsonText(meta.value(QStringLiteral("identifier")));
+    if (!metaId.isEmpty() && metaId != id) {
+        if (errOut) *errOut = QStringLiteral("The Internet Archive answered with a different book.");
+        return QJsonObject();
+    }
+    if (parallelShelfFreeBooksJsonTruthy(meta.value(QStringLiteral("access-restricted-item")))) {
+        if (errOut) *errOut = QStringLiteral("This book is lending-only on the Internet Archive, so it cannot be downloaded.");
+        return QJsonObject();
+    }
+
+    QString title = parallelShelfFreeBooksCleanDisplayTitle(
+        parallelShelfFreeBooksJsonText(meta.value(QStringLiteral("title"))));
+    if (title.isEmpty())
+        title = id;
+    int year = parallelShelfFreeBooksJsonYear(meta.value(QStringLiteral("year")));
+    if (year == 0)
+        year = parallelShelfFreeBooksJsonYear(meta.value(QStringLiteral("date")));
+
+    const QString epubName = id + QStringLiteral(".epub");
+    const QString pdfName = id + QStringLiteral(".pdf");
+    QJsonObject epub;
+    QJsonObject pdf;
+    const QJsonArray files = filesValue.toArray();
+    for (const QJsonValue &fv : files) {
+        if (!fv.isObject())
+            continue;
+        const QJsonObject f = fv.toObject();
+        const QString name = f.value(QStringLiteral("name")).toString();
+        const QString format = f.value(QStringLiteral("format")).toString();
+        if (epub.isEmpty() && name == epubName && format == QLatin1String("EPUB"))
+            epub = parallelShelfFreeBooksArchiveFileInfo(f);
+        else if (pdf.isEmpty() && name == pdfName && format == QLatin1String("Text PDF"))
+            pdf = parallelShelfFreeBooksArchiveFileInfo(f);
+    }
+
+    QString note;
+    if (epub.isEmpty() && pdf.isEmpty())
+        note = QStringLiteral("This book has no EPUB or PDF copy on the Internet Archive.");
+    else if (epub.isEmpty())
+        note = QStringLiteral("This book has no EPUB copy on the Internet Archive.");
+    else if (pdf.isEmpty())
+        note = QStringLiteral("This book has no PDF copy on the Internet Archive.");
+
+    QJsonObject out;
+    out.insert(QStringLiteral("id"), id);
+    out.insert(QStringLiteral("title"), title);
+    out.insert(QStringLiteral("authors"),
+               parallelShelfFreeBooksArchiveAuthors(meta.value(QStringLiteral("creator"))));
+    out.insert(QStringLiteral("year"), year);
+    if (!epub.isEmpty())
+        out.insert(QStringLiteral("epub"), epub);
+    if (!pdf.isEmpty())
+        out.insert(QStringLiteral("pdf"), pdf);
+    out.insert(QStringLiteral("note"), note);
+    return out;
+}
+
+inline QString parallelShelfFreeBooksFileSha1Hex(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return QString();
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    if (!hash.addData(&f))
+        return QString();
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+// A downloaded Internet Archive file must match the SHA-1 in the item's metadata, then pass the
+// same EPUB / PDF checks the other free-book downloads get.
+inline bool parallelShelfFreeBooksCheckArchiveFile(const QString &path,
+                                                   const QJsonObject &fileInfo,
+                                                   bool isEpub,
+                                                   QString *errOut = nullptr)
+{
+    const QString want = fileInfo.value(QStringLiteral("sha1")).toString().trimmed().toLower();
+    if (!parallelShelfFreeBooksIsLowerHex(want, 40)) {
+        if (errOut) *errOut = QStringLiteral("The Internet Archive lists no checksum for this file, so it was not kept.");
+        return false;
+    }
+    const QString got = parallelShelfFreeBooksFileSha1Hex(path);
+    if (got.isEmpty() || got != want) {
+        if (errOut) *errOut = QStringLiteral("The downloaded file did not match the Internet Archive's checksum, so it was not kept.");
+        return false;
+    }
+    if (isEpub) {
+        if (!parallelShelfFreeBooksValidateEpubFile(path)) {
+            if (errOut) *errOut = QStringLiteral("The downloaded EPUB was not valid.");
+            return false;
+        }
+        return true;
+    }
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly) || !parallelShelfFreeBooksIsPdfHead(f.read(1024))) {
+        if (errOut) *errOut = QStringLiteral("The downloaded PDF was not valid.");
+        return false;
+    }
+    return true;
+}
+
+// A cover picture as a data URL the view can show and share: JPEG (what archive.org/services/img
+// sends) or PNG, 24 bytes to 400000 bytes. Anything else gives "".
+inline QString parallelShelfFreeBooksImageDataUrl(const QByteArray &bytes,
+                                                  uint64_t maxBytes = kParallelShelfFreeBooksArchiveMaxCoverBytes)
+{
+    if (bytes.size() < 24 || static_cast<uint64_t>(bytes.size()) > maxBytes)
+        return QString();
+    const uchar *p = reinterpret_cast<const uchar *>(bytes.constData());
+    if (p[0] == 0xFF && p[1] == 0xD8 && p[2] == 0xFF)
+        return QStringLiteral("data:image/jpeg;base64,") + QString::fromLatin1(bytes.toBase64());
+    if (bytes.startsWith(QByteArray("\x89PNG\r\n\x1a\n", 8)))
+        return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(bytes.toBase64());
+    return QString();
+}
+
 // ── Public core entry points ────────────────────────────────────────────────
 
 inline QJsonObject parallelShelfFreeCatalogStatus()
@@ -2138,5 +2568,233 @@ inline QJsonObject parallelShelfFetchPdfUrlToDir(const QString &rawUrl,
     out.insert(QStringLiteral("filename"), safeName);
     out.insert(QStringLiteral("contentType"), QStringLiteral("application/pdf"));
     out.insert(QStringLiteral("source"), QStringLiteral("OpenAlex (open access)"));
+    return out;
+}
+
+// ── Internet Archive entry points ───────────────────────────────────────────
+
+inline QString parallelShelfFreeBooksArchiveHttpError(const ParallelShelfFreeBooksHttpResult &http,
+                                                     const QString &fallback)
+{
+    if (http.httpStatus == 429 || http.httpStatus == 503)
+        return QStringLiteral("The Internet Archive is busy; try again in a minute.");
+    return http.error.isEmpty() ? fallback : (fallback + QStringLiteral(" ") + http.error);
+}
+
+// One advancedsearch.php request per call; nothing else is fetched for the rows.
+inline QJsonArray parallelShelfIaSearch(const QString &query,
+                                        const QString &limitStr,
+                                        bool *okOut = nullptr,
+                                        QString *errOut = nullptr)
+{
+    if (okOut) *okOut = false;
+    const int cutoff = parallelShelfFreeBooksArchiveCutoffYear();
+    const QString q = parallelShelfFreeBooksArchiveSearchQuery(query, cutoff);
+    if (q.isEmpty()) {
+        if (errOut) *errOut = QStringLiteral("Type a title or author to search.");
+        return QJsonArray();
+    }
+    const ParallelShelfFreeBooksHttpResult http = parallelShelfFreeBooksHttpGet(
+        parallelShelfFreeBooksArchiveSearchUrl(q, parallelShelfFreeBooksArchiveRows(limitStr)),
+        ParallelShelfFreeBooksHostPolicy::ArchiveOnly,
+        kParallelShelfFreeBooksMaxApiBytes,
+        kParallelShelfFreeBooksApiTimeoutMs,
+        QString(),
+        false,
+        QByteArrayLiteral("application/json"));
+    if (!http.ok) {
+        if (errOut)
+            *errOut = parallelShelfFreeBooksArchiveHttpError(
+                http, QStringLiteral("Could not search the Internet Archive."));
+        return QJsonArray();
+    }
+    return parallelShelfFreeBooksParseArchiveSearch(http.body, cutoff, okOut, errOut);
+}
+
+inline QJsonObject parallelShelfIaFiles(const QString &rawId, QString *errOut = nullptr)
+{
+    if (!parallelShelfFreeBooksValidateArchiveId(rawId)) {
+        if (errOut) *errOut = QStringLiteral("That is not a valid Internet Archive identifier.");
+        return QJsonObject();
+    }
+    const ParallelShelfFreeBooksHttpResult http = parallelShelfFreeBooksHttpGet(
+        QUrl(QStringLiteral("https://archive.org/metadata/") + rawId),
+        ParallelShelfFreeBooksHostPolicy::ArchiveOnly,
+        kParallelShelfFreeBooksMaxApiBytes,
+        kParallelShelfFreeBooksApiTimeoutMs,
+        QString(),
+        false,
+        QByteArrayLiteral("application/json"));
+    if (!http.ok) {
+        if (errOut) {
+            *errOut = http.httpStatus == 404
+                ? QStringLiteral("No book with this identifier was found on the Internet Archive.")
+                : parallelShelfFreeBooksArchiveHttpError(
+                      http, QStringLiteral("Could not read this book's details from the Internet Archive."));
+        }
+        return QJsonObject();
+    }
+    return parallelShelfFreeBooksParseArchiveMetadata(rawId, http.body, errOut);
+}
+
+// Why a book with this Internet Archive year may not be fetched (empty when it may). The search
+// only lists books with a year from 1000 to the cutoff, so a book with no year (0) is refused
+// too: nothing says it is old enough to be free to share.
+inline QString parallelShelfFreeBooksArchiveYearRefusal(int year, int cutoff)
+{
+    if (year < 1000) {
+        return QStringLiteral("The Internet Archive gives no year for this book, so it cannot be "
+                              "checked as free to share (only books from ")
+            + QString::number(cutoff) + QStringLiteral(" or earlier).");
+    }
+    if (year > cutoff) {
+        return QStringLiteral("This book is from ") + QString::number(year)
+            + QStringLiteral(", so it may not be free to share yet (only books from ")
+            + QString::number(cutoff) + QStringLiteral(" or earlier).");
+    }
+    return QString();
+}
+
+// format: "epub" (text read by machine from the scan) or "pdf" (the scanned pages).
+// Staged like parallelShelfFetchGutenbergToDir, with the same result shape.
+inline QJsonObject parallelShelfFetchArchiveToDir(const QString &rawId,
+                                                  const QString &rawFormat,
+                                                  QString *errOut = nullptr)
+{
+    if (!parallelShelfFreeBooksValidateArchiveId(rawId)) {
+        if (errOut) *errOut = QStringLiteral("That is not a valid Internet Archive identifier.");
+        return QJsonObject();
+    }
+    const QString format = rawFormat.trimmed().toLower();
+    const bool isEpub = (format == QLatin1String("epub"));
+    if (!isEpub && format != QLatin1String("pdf")) {
+        if (errOut) *errOut = QStringLiteral("Choose EPUB or PDF.");
+        return QJsonObject();
+    }
+
+    const QJsonObject item = parallelShelfIaFiles(rawId, errOut);
+    if (item.isEmpty())
+        return QJsonObject();
+    // The search only lists books from the cutoff year or earlier; check again here, because the
+    // identifier reaches this call from the view, not from a search answer.
+    const QString yearRefusal = parallelShelfFreeBooksArchiveYearRefusal(
+        item.value(QStringLiteral("year")).toInt(), parallelShelfFreeBooksArchiveCutoffYear());
+    if (!yearRefusal.isEmpty()) {
+        if (errOut) *errOut = yearRefusal;
+        return QJsonObject();
+    }
+    const QJsonObject file = item.value(isEpub ? QStringLiteral("epub") : QStringLiteral("pdf")).toObject();
+    if (file.isEmpty()) {
+        if (errOut) {
+            *errOut = isEpub
+                ? QStringLiteral("This book has no EPUB copy on the Internet Archive. Try PDF.")
+                : QStringLiteral("This book has no PDF copy on the Internet Archive. Try EPUB.");
+        }
+        return QJsonObject();
+    }
+    const QString ext = isEpub ? QStringLiteral("epub") : QStringLiteral("pdf");
+    const QString remoteName = file.value(QStringLiteral("name")).toString();
+    if (remoteName != rawId + QLatin1Char('.') + ext) {
+        if (errOut) *errOut = QStringLiteral("Could not read this book's details from the Internet Archive.");
+        return QJsonObject();
+    }
+    if (file.value(QStringLiteral("size")).toDouble() > double(kParallelShelfFreeBooksMaxFileBytes)) {
+        if (errOut) *errOut = QStringLiteral("This book is larger than 300 MB.");
+        return QJsonObject();
+    }
+    if (!parallelShelfFreeBooksIsLowerHex(file.value(QStringLiteral("sha1")).toString(), 40)) {
+        if (errOut) *errOut = QStringLiteral("The Internet Archive lists no checksum for this file, so it was not downloaded.");
+        return QJsonObject();
+    }
+
+    const QString title = item.value(QStringLiteral("title")).toString();
+    const QString safeName = parallelShelfFreeBooksSanitizeFilename(
+        title, QStringLiteral("- ") + rawId, ext, rawId);
+    const QString destPath = parallelShelfFreeBooksStagePath(safeName);
+    if (destPath.isEmpty()) {
+        if (errOut) *errOut = QStringLiteral("Could not prepare a staging file.");
+        return QJsonObject();
+    }
+
+    // archive.org/download/... redirects to a storage host (ia600609.us.archive.org, ...);
+    // every hop is checked against ArchiveOnly and the IP/DNS rules.
+    const ParallelShelfFreeBooksHttpResult http = parallelShelfFreeBooksHttpGet(
+        QUrl(QStringLiteral("https://archive.org/download/") + rawId + QLatin1Char('/') + remoteName),
+        ParallelShelfFreeBooksHostPolicy::ArchiveOnly,
+        kParallelShelfFreeBooksMaxFileBytes,
+        kParallelShelfFreeBooksArchiveDownloadTimeoutMs,
+        destPath,
+        !isEpub,
+        isEpub ? QByteArrayLiteral("application/epub+zip,*/*;q=0.5")
+               : QByteArrayLiteral("application/pdf,*/*;q=0.5"));
+    if (!http.ok) {
+        QFile::remove(destPath);
+        if (errOut) {
+            if (http.oversized)
+                *errOut = QStringLiteral("This book is larger than 300 MB.");
+            else if (http.notPdf)
+                *errOut = QStringLiteral("The Internet Archive sent a web page, not the PDF.");
+            else if (http.httpStatus == 404 || http.httpStatus == 410)
+                *errOut = QStringLiteral("The Internet Archive does not have this file right now.");
+            else if (http.httpStatus == 401 || http.httpStatus == 403)
+                *errOut = QStringLiteral("The Internet Archive refused this download. The book may be lending-only.");
+            else
+                *errOut = parallelShelfFreeBooksArchiveHttpError(
+                    http, QStringLiteral("Could not download this book from the Internet Archive."));
+        }
+        return QJsonObject();
+    }
+
+    QString checkErr;
+    if (!parallelShelfFreeBooksCheckArchiveFile(destPath, file, isEpub, &checkErr)) {
+        QFile::remove(destPath);
+        if (errOut) *errOut = checkErr;
+        return QJsonObject();
+    }
+
+    QJsonObject out;
+    out.insert(QStringLiteral("path"), destPath);
+    out.insert(QStringLiteral("size"), static_cast<double>(http.bytesWritten));
+    out.insert(QStringLiteral("bytes"), static_cast<double>(http.bytesWritten));
+    out.insert(QStringLiteral("sha256"), http.sha256Hex);
+    out.insert(QStringLiteral("filename"), safeName);
+    out.insert(QStringLiteral("contentType"), isEpub ? QStringLiteral("application/epub+zip")
+                                                     : QStringLiteral("application/pdf"));
+    out.insert(QStringLiteral("source"), QString::fromLatin1(kParallelShelfFreeBooksArchiveSource));
+    out.insert(QStringLiteral("id"), rawId);
+    out.insert(QStringLiteral("format"), ext);
+    out.insert(QStringLiteral("title"), title);
+    out.insert(QStringLiteral("authors"), item.value(QStringLiteral("authors")).toString());
+    return out;
+}
+
+// The small cover JPEG archive.org/services/img/<id> gives, as a data URL ({dataUrl}).
+inline QJsonObject parallelShelfIaCover(const QString &rawId, QString *errOut = nullptr)
+{
+    if (!parallelShelfFreeBooksValidateArchiveId(rawId)) {
+        if (errOut) *errOut = QStringLiteral("That is not a valid Internet Archive identifier.");
+        return QJsonObject();
+    }
+    const ParallelShelfFreeBooksHttpResult http = parallelShelfFreeBooksHttpGet(
+        QUrl(QStringLiteral("https://archive.org/services/img/") + rawId),
+        ParallelShelfFreeBooksHostPolicy::ArchiveOnly,
+        kParallelShelfFreeBooksArchiveMaxCoverBytes,
+        kParallelShelfFreeBooksApiTimeoutMs,
+        QString(),
+        false,
+        QByteArrayLiteral("image/jpeg,image/png;q=0.8"));
+    if (!http.ok) {
+        if (errOut)
+            *errOut = parallelShelfFreeBooksArchiveHttpError(
+                http, QStringLiteral("Could not get a cover from the Internet Archive."));
+        return QJsonObject();
+    }
+    const QString dataUrl = parallelShelfFreeBooksImageDataUrl(http.body);
+    if (dataUrl.isEmpty()) {
+        if (errOut) *errOut = QStringLiteral("The Internet Archive sent no cover picture.");
+        return QJsonObject();
+    }
+    QJsonObject out;
+    out.insert(QStringLiteral("dataUrl"), dataUrl);
     return out;
 }

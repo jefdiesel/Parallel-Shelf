@@ -34,7 +34,7 @@ Item {
         cloth: pal.cloth
     })
     property string query: ""
-    property string shelfView: library ? library.savedShelfView() : "covers"
+    property string shelfView: library ? library.savedViewMode : "covers"
     property var shown: []
     property var shownMine: []
     property var coverShown: ({})

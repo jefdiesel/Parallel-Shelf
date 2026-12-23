@@ -485,12 +485,20 @@ Item {
         saved.textFontSize = Catalog.clampFontSize(px)
     }
 
+    readonly property string savedViewMode: Catalog.normalizeShelfView(saved.shelfView)
+
     function savedShelfView() {
         return Catalog.normalizeShelfView(saved.shelfView)
     }
 
     function setSavedShelfView(mode) {
-        saved.shelfView = Catalog.normalizeShelfView(mode)
+        var next = Catalog.normalizeShelfView(mode)
+        saved.shelfView = next
+        try {
+            if (typeof saved.setValue === "function")
+                saved.setValue("shelfView", next)
+            saved.sync()
+        } catch (e) {}
     }
 
     function savedReadingPosition(cid) {

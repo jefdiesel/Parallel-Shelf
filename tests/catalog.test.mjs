@@ -2488,7 +2488,7 @@ test("pixel verdicts: a plain or dark cover the size rule calls blank is kept af
   // A flat red cover compresses as small as a white one.
   const plain = sizedJpeg(192, 284, 1400).toString("base64")
   assert.equal(k.inlineCoverLooksBlank(plain), true, "size alone calls it blank")
-  assert.equal(k.inlineCoverNeedsPixelLook(plain), false, "the size rule already decided")
+  assert.equal(k.inlineCoverNeedsPixelLook(plain), true, "size is only the first filter")
   k.rememberInlineCoverPixels(plain, k.coverPixelVerdict(pixels(48, 72, () => [176, 48, 40])))
   assert.equal(k.inlineCoverLooksBlank(plain), false, "its pixels say it is a picture")
   const dark = sizedJpeg(96, 142, 900).toString("base64")

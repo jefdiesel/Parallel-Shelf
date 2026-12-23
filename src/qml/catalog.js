@@ -1174,12 +1174,12 @@ function inlineCoverPixelVerdict(raw) {
 }
 
 // True when a small cover still needs a look at its pixels before it is kept
-// or sent: its size says it may be blank, the size rule alone did not call it
-// blank, and nobody has looked at its pixels yet.
+// or sent: its size says it may be blank (the size rule is only the first
+// filter: a plain or dark cover can be as small as a white one) and nobody has
+// looked at its pixels yet.
 function inlineCoverNeedsPixelLook(raw) {
     var b64 = cleanInlineCover(raw)
     if (!b64 || _pixelVerdicts[b64]) return false
-    if (inlineCoverLooksBlank(b64)) return false
     return inlineCoverMaybeBlank(b64)
 }
 

@@ -234,6 +234,9 @@ Item {
     property var coverFileChecked: ({})
     property int coverFileRev: 0
     property int announceCoverTurn: 0
+    // Tests only: stands in for the small-cover paint step (coverShrink.shrink),
+    // function (dataUrl, done) that calls done(smallDataUrl).
+    property var smallCoverStep: null
     readonly property bool hasOwnWorks: {
         var list = lib.works || []
         var owned = lib.shelfOwned || {}
@@ -3561,6 +3564,37 @@ Item {
         next()
     }
 
+    // Short and not a picture: a saved small cover that came out blank is
+    // overwritten with this (the core has no delete), so it is never read back
+    // as a cover. Under 24 bytes, so it is not even read: the cover is remade.
+    readonly property string droppedSmallCover: "blank cover dropped\n"
+
+    function dropSavedSmallCover(path, done) {
+        if (typeof done !== "function")
+            done = function () {}
+        if (!path || !files || typeof files.writeAll !== "function") {
+            done(false)
+            return
+        }
+        files.writeAll(path, droppedSmallCover, function (ok) { done(!!ok) })
+    }
+
+    // Draw a small cover and say what its pixels are: "blank", "picture" or
+    // "unknown" (it could not be drawn). The answer is remembered by Catalog.
+    function lookAtSmallCover(b64, done) {
+        if (typeof done !== "function")
+            done = function () {}
+        var url = Catalog.inlineCoverDataUrl(b64)
+        if (!url || typeof coverShrink.probe !== "function") {
+            done("unknown")
+            return
+        }
+        coverShrink.probe(url, function (verdict) {
+            Catalog.rememberInlineCoverPixels(b64, verdict)
+            done(verdict)
+        })
+    }
+
     function fillInlineCover(work, then) {
         if (typeof then !== "function")
             then = function () {}
@@ -3572,7 +3606,36 @@ Item {
         // later boots and announces reuse it instead of rendering again.
         var savedPath = smallCoverPath(work.cid)
         smallCoverTries[work.cid] = (smallCoverTries[work.cid] || 0) + 1
-        function acceptBytes(bytes, fromDisk) {
+        // A blank one is dropped and made again once per call; a second blank
+        // one is not kept either (the next announce tries again, as above).
+        var remade = false
+        function dropBlank(fromDisk) {
+            work.coverPng = ""
+            var current = workByCid(work.cid)
+            if (current && current !== work && Catalog.cleanInlineCover(current.coverPng)
+                    && Catalog.inlineCoverLooksBlank(current.coverPng))
+                current.coverPng = ""
+            function remake() {
+                if (remade) {
+                    stampLog("The small cover for " + bookPhrase(work) + " came out blank again; none attached.")
+                    then()
+                    return
+                }
+                remade = true
+                stampLog("The small cover for " + bookPhrase(work) + " was blank; making it again.")
+                renderFresh()
+            }
+            // A saved blank file is overwritten, so no later read takes it
+            // for a cover, even when the new one comes out blank too.
+            if (fromDisk) {
+                dropSavedSmallCover(savedPath, remake)
+                return
+            }
+            remake()
+        }
+        // `fromDisk`: read back from savedPath. Every small cover passes here
+        // before it is kept, saved or sent, whichever way it was made.
+        function acceptBytes(bytes, fromDisk, looked) {
             bytes = String(bytes || "")
             if ((!Catalog.isPng(bytes) && !Catalog.isJpeg(bytes))
                     || bytes.length < 24 || bytes.length > Catalog.COVER_PNG_MAX) {
@@ -3584,14 +3647,25 @@ Item {
                 then()
                 return
             }
-            if (Catalog.isJpeg(bytes) && Catalog.inlineCoverLooksBlank(Catalog.b64encode(bytes))) {
-                // Others would see a white card.
-                work.coverPng = ""
-                then()
+            var b64 = Catalog.b64encode(bytes)
+            // Small for its size: it may be white. Look at its pixels (once);
+            // a plain or dark cover can be as small as a white one.
+            if (!looked && Catalog.inlineCoverNeedsPixelLook(b64)) {
+                lookAtSmallCover(b64, function () { acceptBytes(bytes, fromDisk, true) })
                 return
             }
-            work.coverPng = Catalog.b64encode(bytes)
+            if (Catalog.inlineCoverLooksBlank(b64)) {
+                // Others would see a white card, and so would we.
+                dropBlank(fromDisk)
+                return
+            }
+            work.coverPng = b64
             smallCoverTries[work.cid] = 3
+            // The shelf list may have been rebuilt meanwhile (new card objects):
+            // the card shown now gets the cover too.
+            var now = workByCid(work.cid)
+            if (now && now !== work)
+                now.coverPng = b64
             if (!fromDisk && savedPath && files && typeof files.writeAll === "function")
                 files.writeAll(savedPath, bytes, function () {})
             stampLog("Cover ready for " + bookPhrase(work) + ".")
@@ -3613,15 +3687,20 @@ Item {
                 url = "data:image/png;base64," + Catalog.b64encode(bytes)
             else if (!url && bytes && Catalog.isJpeg(bytes))
                 url = "data:image/jpeg;base64," + Catalog.b64encode(bytes)
-            if (!url || typeof coverShrink.shrink !== "function") {
+            var step = typeof smallCoverStep === "function" ? smallCoverStep : null
+            if (!url || (!step && typeof coverShrink.shrink !== "function")) {
                 acceptBytes(bytes)
                 return
             }
-            coverShrink.shrink(url, function (smallUrl) {
+            var shrunk = function (smallUrl) {
                 var small = Catalog.rasterFromDataUrl(smallUrl)
                 stampLog("Made a small cover for " + bookPhrase(work) + ".")
                 acceptBytes(small)
-            })
+            }
+            if (step)
+                step(url, shrunk)
+            else
+                coverShrink.shrink(url, shrunk)
         }
         function renderFresh() {
             var coverCid = Catalog.cleanText(work.cover, 200)
@@ -3652,19 +3731,22 @@ Item {
             }
             then()
         }
-        if (savedPath && files && typeof files.probe === "function"
-                && typeof files.readAll === "function") {
-            files.probe(savedPath, function (n) {
-                if (n >= 24 && n <= Catalog.COVER_PNG_MAX)
-                    files.readAll(savedPath, n, function () {}, function (bytes) {
-                        acceptBytes(bytes, true)
-                    })
-                else
-                    renderFresh()
-            })
-            return
+        function start() {
+            if (savedPath && files && typeof files.probe === "function"
+                    && typeof files.readAll === "function") {
+                files.probe(savedPath, function (n) {
+                    if (n >= 24 && n <= Catalog.COVER_PNG_MAX)
+                        files.readAll(savedPath, n, function () {}, function (bytes) {
+                            acceptBytes(bytes, true)
+                        })
+                    else
+                        renderFresh()
+                })
+                return
+            }
+            renderFresh()
         }
-        renderFresh()
+        start()
     }
 
     function smallCoverPath(cid) {
@@ -4475,6 +4557,11 @@ Item {
     function checkCoverFile(work) {
         if (!Catalog.canStartBackgroundCheck({ shareActive: shareActive })) {
             bgCoverFilesDeferred = true
+            // Not checked: checkCoverFiles marked the book as settled before
+            // calling here, so the run after the share (resumeBackgroundWork)
+            // skipped it until its cover data changed.
+            var deferredCid = Catalog.cleanText(work && work.cid, 200)
+            if (deferredCid) coverCheckSeen[deferredCid] = ""
             return
         }
         var cid = Catalog.cleanText(work && work.cid, 200)
@@ -9136,7 +9223,13 @@ Item {
                 try { url = String(coverShrinkCanvas.toDataURL("image/png") || "") } catch (e2) { url = "" }
                 bytes = Catalog.rasterFromDataUrl(url)
             }
-            if (bytes && Catalog.isJpeg(bytes) && Catalog.inlineCoverLooksBlank(Catalog.b64encode(bytes))) {
+            var b64 = bytes ? Catalog.b64encode(bytes) : ""
+            // Small for its size: look at the pixels just drawn. The size rule
+            // alone missed small white ones (an 867-byte white JPEG at 1x) and
+            // cannot tell a plain cover from a white one.
+            if (b64 && Catalog.inlineCoverMaybeBlank(b64))
+                Catalog.rememberInlineCoverPixels(b64, canvasVerdict())
+            if (b64 && Catalog.inlineCoverLooksBlank(b64)) {
                 if (thumbJob.viaUrl) {
                     giveUpBlank()
                     return
@@ -9157,6 +9250,119 @@ Item {
             if (typeof cb === "function")
                 cb(bytes && bytes.length <= Catalog.COVER_PNG_MAX ? url : "")
             Qt.callLater(nextJob)
+        }
+
+        // What the shrink canvas holds now. It is filled white before the
+        // picture is drawn, so a picture that did not draw reads as blank too
+        // (and is tried once more through the URL route).
+        function canvasVerdict() {
+            try {
+                var ctx = coverShrinkCanvas.getContext("2d")
+                var img = ctx ? ctx.getImageData(0, 0, coverShrinkCanvas.width, coverShrinkCanvas.height) : null
+                return Catalog.coverPixelVerdict(img ? img.data : null)
+            } catch (e) {
+                return "unknown"
+            }
+        }
+
+        // ---- Pixel look at a finished small cover -----------------------
+        // probe(dataUrl, done): draws the picture on a small canvas filled
+        // magenta first and calls done("blank" | "picture" | "unknown").
+        // "unknown" when it did not draw (magenta left) or in time.
+        property var probeJobs: []
+        property var probeJob: null
+
+        Canvas {
+            id: coverProbeCanvas
+            width: 48
+            height: 72
+            renderTarget: Canvas.Image
+            renderStrategy: Canvas.Immediate
+            property bool armed: false
+            onImageLoaded: {
+                var job = coverShrink.probeJob
+                if (job && !armed && isImageLoaded(job.url)) {
+                    armed = true
+                    requestPaint()
+                }
+            }
+            onPaint: {
+                var job = coverShrink.probeJob
+                if (!armed || !job)
+                    return
+                var ctx = getContext("2d")
+                if (!ctx)
+                    return
+                ctx.reset()
+                ctx.fillStyle = "#ff00ff"
+                ctx.fillRect(0, 0, width, height)
+                ctx.drawImage(job.url, 0, 0, width, height)
+                job.drawn = true
+            }
+            onPainted: {
+                var job = coverShrink.probeJob
+                if (job && job.drawn)
+                    Qt.callLater(coverShrink.readProbe)
+            }
+        }
+
+        Timer {
+            id: probeGuard
+            interval: 3000
+            onTriggered: coverShrink.endProbe("unknown")
+        }
+
+        function probe(dataUrl, done) {
+            if (typeof done !== "function")
+                done = function () {}
+            var url = String(dataUrl || "")
+            if (!url) {
+                done("unknown")
+                return
+            }
+            probeJobs.push({ url: url, done: done, drawn: false })
+            if (!probeJob)
+                nextProbe()
+        }
+
+        function nextProbe() {
+            if (probeJob || !probeJobs.length)
+                return
+            probeJob = probeJobs.shift()
+            coverProbeCanvas.armed = false
+            probeGuard.restart()
+            coverProbeCanvas.loadImage(probeJob.url)
+            if (coverProbeCanvas.isImageLoaded(probeJob.url)) {
+                coverProbeCanvas.armed = true
+                coverProbeCanvas.requestPaint()
+            }
+        }
+
+        function readProbe() {
+            var job = probeJob
+            if (!job || !job.drawn)
+                return
+            var verdict = "unknown"
+            try {
+                var ctx = coverProbeCanvas.getContext("2d")
+                var img = ctx.getImageData(0, 0, coverProbeCanvas.width, coverProbeCanvas.height)
+                verdict = Catalog.coverPixelVerdict(img ? img.data : null, [255, 0, 255])
+            } catch (e) {
+                verdict = "unknown"
+            }
+            endProbe(verdict)
+        }
+
+        function endProbe(verdict) {
+            var job = probeJob
+            if (!job)
+                return
+            probeGuard.stop()
+            probeJob = null
+            coverProbeCanvas.armed = false
+            try { coverProbeCanvas.unloadImage(job.url) } catch (e) {}
+            try { job.done(verdict) } catch (e2) {}
+            Qt.callLater(nextProbe)
         }
     }
 

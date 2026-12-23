@@ -1260,7 +1260,9 @@ Item {
                                      && coverArt.status !== Image.Ready
                                      && !coverArt.everReady
                                      && !coverArt.coverWait
+                                     && !(bay.library && bay.library.shareActive)
                             onTriggered: {
+                                if (bay.library && bay.library.shareActive) return
                                 waits++
                                 coverArt.armCover()
                             }

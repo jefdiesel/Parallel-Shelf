@@ -298,6 +298,20 @@ Item {
     property var retryWorks: ({})
     property var retryCatalogs: ({})
     property string bgManifestCid: ""
+    property var bgStorageSlot: null
+    property int bgStorageHoldMs: Catalog.BG_STORAGE_HOLD_MS
+    property int bgRetryBaseMs: Catalog.BG_RETRY_BASE_MS
+    property int bgRetryMaxMs: Catalog.BG_RETRY_MAX_MS
+    property var pendingCoverQueue: []
+    property var pendingBgFetches: []
+    property bool bgReadvertiseDeferred: false
+    property bool bgCoverFilesDeferred: false
+    property bool bgClaimDeferred: false
+    property bool batchSharing: false
+    readonly property bool shareActive: sharing || batchSharing
+    onShareActiveChanged: {
+        if (!shareActive) Qt.callLater(resumeBackgroundWork)
+    }
     property string lastCall: ""
     property string lastCallError: ""
     property bool lastStorageNoise: false
@@ -357,6 +371,7 @@ Item {
     property int sharePublishGen: 0
     property string shareStage: ""
     property int shareTimeoutMs: 60000
+    property int shareWaitTimeoutMs: 180000
 
     // The logos.dev store nodes, copied from logos-delivery
     // logos_delivery/waku/factory/networks_config.nim, LogosDevConf.storeNodes,
@@ -1060,7 +1075,7 @@ Item {
     Timer { id: jobPoll; interval: Math.max(20, lib.fetchPollIntervalMs); repeat: true; onTriggered: lib.pollJob() }
     Timer { id: jobGrace; interval: 800; onTriggered: lib.jobStreamClosed() }
     Timer { id: bgRetry; interval: 20000; repeat: true; onTriggered: lib.runBgRetry() }
-    Timer { id: republish; onTriggered: if (!lib.sharing && !lib.stoppingShare && lib.works.length > lib.largestCatalog) lib.publishCatalog() }
+    Timer { id: republish; onTriggered: if (!lib.shareActive && !lib.stoppingShare && lib.works.length > lib.largestCatalog) lib.publishCatalog() }
     Timer { id: saveShelf; interval: 500; onTriggered: lib.persistShelf() }
     Timer { id: lastShelfSave; interval: 5000; onTriggered: lib.saveLastParallelShelf() }
     Timer { id: openWatch; interval: 1800; onTriggered: lib.openTimedOut() }
@@ -1649,6 +1664,10 @@ Item {
     // What Storage says about the files it has here: their real sizes, and
     // which of ours to offer to others again.
     function readvertiseLocalCids() {
+        if (shareActive) {
+            bgReadvertiseDeferred = true
+            return
+        }
         var wanted = {}
         wantedReadvertiseCids().forEach(function (cid) { wanted[cid] = true })
         if (!(works || []).length && !Object.keys(wanted).length) return
@@ -2292,6 +2311,11 @@ Item {
                 finishSharePull(sharePullBytes)
                 return
             }
+            var doneSid = Catalog.cleanText(p.sessionId, 200)
+            if (doneSid && bgStorageSlot && bgStorageSlot.kind === "cover" && bgStorageSlot.cid === doneSid) {
+                releaseBgStorageSlot(doneSid)
+                if (coverFetches[doneSid]) return
+            }
             onDownloadDone(p)
         } else if (event === "storageDownloadManifestDone") {
             onManifest(p)
@@ -2555,6 +2579,7 @@ Item {
     }
 
     function runCoverRetries() {
+        if (shareActive) return
         var now = Date.now()
         var due = coverRetryDue || {}
         var next = ({})
@@ -3330,6 +3355,11 @@ Item {
 
     function reannounceOwn() {
         if (deliveryState !== "running" || !hasAnnounceWorks) return
+        if (shareActive) {
+            announcePending = true
+            scheduleReannounceOwn()
+            return
+        }
         reannounceSoon.stop()
         if (!unannounced) {
             var cid = lastAnnounceCid || Catalog.cleanText(saved.catalog, 200)
@@ -4409,6 +4439,10 @@ Item {
     }
 
     function checkCoverFile(work) {
+        if (!Catalog.canStartBackgroundCheck({ shareActive: shareActive })) {
+            bgCoverFilesDeferred = true
+            return
+        }
         var cid = Catalog.cleanText(work && work.cid, 200)
         if (!cid || coverFileOk[cid] || coverFileChecked[cid]) return
         if (!hasFileRecord(work)) return
@@ -4473,6 +4507,10 @@ Item {
     }
 
     function claimDestFromDisk(work) {
+        if (!Catalog.canStartBackgroundCheck({ shareActive: shareActive })) {
+            bgClaimDeferred = true
+            return
+        }
         var cid = Catalog.cleanText(work && work.cid, 200)
         // isOpenReadyQuiet can ask core for a file size: bounded too.
         if (!cid || destClaim[cid] || destClaimCount >= destClaimMax || isOpenReadyQuiet(work))
@@ -6065,6 +6103,7 @@ Item {
 
     function next() {
         if (storageState !== "running") return
+        if (shareActive) return
         if (job && job.kind === "catalog")
             bumpOpenAheadOfCatalog()
         if (job) return
@@ -6072,6 +6111,9 @@ Item {
             shelfSettled()
             return
         }
+        var nextIsCatalogOnly = !queueHasOpenJob() && queue[0] && queue[0].kind === "catalog"
+        if (nextIsCatalogOnly && Catalog.isBgSlotBusy(bgStorageSlot, Date.now()))
+            return
         var started = takeQueuedJob()
         if (!started) {
             shelfSettled()
@@ -6228,7 +6270,7 @@ Item {
         if (!retryWorks[cid] && keys.length >= 20) return
         var next = Object.assign({}, retryWorks)
         var prev = next[cid]
-        next[cid] = { work: work, tries: prev ? prev.tries : 0 }
+        next[cid] = { work: work, tries: prev ? prev.tries : 0, nextAt: prev ? (prev.nextAt || 0) : 0 }
         retryWorks = next
         if (!bgRetry.running) bgRetry.start()
     }
@@ -6240,7 +6282,7 @@ Item {
         if (!retryCatalogs[cid] && keys.length >= 10) return
         var next = Object.assign({}, retryCatalogs)
         var prev = next[cid]
-        next[cid] = { deliveredAt: deliveredAt || 0, tries: prev ? prev.tries : 0 }
+        next[cid] = { deliveredAt: deliveredAt || 0, tries: prev ? prev.tries : 0, nextAt: prev ? (prev.nextAt || 0) : 0 }
         retryCatalogs = next
         if (!bgRetry.running) bgRetry.start()
     }
@@ -6262,55 +6304,180 @@ Item {
             bgRetry.stop()
     }
 
-    function runBgRetry() {
-        if (storageState !== "running" || job || bgManifestCid) return
-        var catKeys = Object.keys(retryCatalogs)
-        if (catKeys.length) {
-            var catCid = catKeys[0]
-            var catRec = retryCatalogs[catCid]
-            if (!catRec || catRec.tries >= 6) {
-                clearRetryCatalog(catCid)
+    function claimBgStorageSlot(kind, cid) {
+        var now = Date.now()
+        if (Catalog.isBgSlotBusy(bgStorageSlot, now)) return false
+        var hold = Math.max(200, Number(lib.bgStorageHoldMs) || Catalog.BG_STORAGE_HOLD_MS)
+        bgStorageSlot = {
+            kind: String(kind || ""),
+            cid: String(cid || ""),
+            startedAt: now,
+            timedOut: false,
+            holdUntil: now + hold
+        }
+        return true
+    }
+
+    function markBgStorageTimedOut(cid) {
+        var now = Date.now()
+        var hold = Math.max(200, Number(lib.bgStorageHoldMs) || Catalog.BG_STORAGE_HOLD_MS)
+        if (bgStorageSlot && (!cid || bgStorageSlot.cid === cid)) {
+            bgStorageSlot = {
+                kind: bgStorageSlot.kind,
+                cid: bgStorageSlot.cid,
+                startedAt: bgStorageSlot.startedAt || now,
+                timedOut: true,
+                holdUntil: Math.max(bgStorageSlot.holdUntil || 0, now + hold)
+            }
+        }
+    }
+
+    function releaseBgStorageSlot(cid) {
+        if (!bgStorageSlot) return
+        if (cid && bgStorageSlot.cid !== cid) return
+        bgStorageSlot = null
+        Qt.callLater(pumpBgStorage)
+    }
+
+    function pumpBgStorage() {
+        if (shareActive || storageState !== "running") return
+        var now = Date.now()
+        if (bgStorageSlot && !Catalog.isBgSlotBusy(bgStorageSlot, now))
+            bgStorageSlot = null
+        if (pendingBgFetches.length && Catalog.canStartBackgroundStorage({
+                storageRunning: storageState === "running",
+                shareActive: shareActive,
+                hasJob: !!job,
+                bgSlot: bgStorageSlot,
+                now: now
+            })) {
+            var nextFetch = pendingBgFetches[0]
+            pendingBgFetches = pendingBgFetches.slice(1)
+            if (nextFetch && nextFetch.cid) {
+                claimBgStorageSlot("fetch", nextFetch.cid)
+                call("storage_module", "fetch", [nextFetch.cid, false, true], function (r) {
+                    if (r && !r.ok && (Catalog.isTimeoutError(r.error) || Catalog.isNoAnswerError(r.error)))
+                        markBgStorageTimedOut(nextFetch.cid)
+                    else
+                        releaseBgStorageSlot(nextFetch.cid)
+                }, 35000)
                 return
             }
-            catRec.tries++
+        }
+        pumpCoverFetches()
+        if (!job && queue.length) next()
+    }
+
+    function resumeBackgroundWork() {
+        if (shareActive) return
+        if (bgReadvertiseDeferred) {
+            bgReadvertiseDeferred = false
+            if (storageState === "running") readvertiseLocalCids()
+        }
+        if (bgCoverFilesDeferred) {
+            bgCoverFilesDeferred = false
+            checkCoverFiles(works)
+        }
+        if (bgClaimDeferred) {
+            bgClaimDeferred = false
+            var i
+            for (i = 0; i < (works || []).length; i++)
+                claimDestFromDisk(works[i])
+        }
+        if (Object.keys(coverRetryDue || {}).length && !coverRetryWatch.running)
+            coverRetryWatch.start()
+        if ((Object.keys(retryWorks || {}).length || Object.keys(retryCatalogs || {}).length)
+                && !bgRetry.running)
+            bgRetry.start()
+        pumpBgStorage()
+        if (storageState === "running" && !job && !queue.length)
+            shelfSettled()
+    }
+
+    function runBgRetry() {
+        var now = Date.now()
+        if (bgStorageSlot && !Catalog.isBgSlotBusy(bgStorageSlot, now))
+            bgStorageSlot = null
+        if (!Catalog.canStartBackgroundStorage({
+                storageRunning: storageState === "running",
+                shareActive: shareActive,
+                hasJob: !!job,
+                bgSlot: bgStorageSlot,
+                now: now
+            }))
+            return
+        if (bgManifestCid) return
+        var catPick = Catalog.pickDueBgRetry(retryCatalogs, now, 6)
+        var ei
+        for (ei = 0; ei < catPick.expired.length; ei++)
+            clearRetryCatalog(catPick.expired[ei])
+        if (catPick.cid) {
+            var catCid = catPick.cid
+            var catRec = retryCatalogs[catCid]
+            catRec.tries = (catRec.tries || 0) + 1
+            catRec.nextAt = now + Catalog.bgRetryBackoffMs(catRec.tries, lib.bgRetryBaseMs, lib.bgRetryMaxMs)
             forgetFetchedCatalog(catCid)
             wantCatalog(catCid, catRec.deliveredAt)
             return
         }
-        var workKeys = Object.keys(retryWorks)
-        if (!workKeys.length) {
-            bgRetry.stop()
+        var workPick = Catalog.pickDueBgRetry(retryWorks, now, 12)
+        for (ei = 0; ei < workPick.expired.length; ei++)
+            clearRetryWork(workPick.expired[ei])
+        if (!Object.keys(retryWorks).length) {
+            maybeStopBgRetry()
             return
         }
-        var cid = workKeys[0]
+        if (!workPick.cid) return
+        var cid = workPick.cid
         var rec = retryWorks[cid]
-        if (!rec || rec.tries >= 12) {
-            clearRetryWork(cid)
-            return
-        }
-        rec.tries++
+        rec.tries = (rec.tries || 0) + 1
+        rec.nextAt = now + Catalog.bgRetryBackoffMs(rec.tries, lib.bgRetryBaseMs, lib.bgRetryMaxMs)
+        if (!claimBgStorageSlot("manifest", cid)) return
         bgManifestCid = cid
         log("bg retry downloadManifest cid=" + cid + " try=" + rec.tries)
         // storage_module_plugin.h:510 — downloadManifest(cid, isPrivate, advertise)
         call("storage_module", "downloadManifest", [cid, false, true], function (dispatched) {
             if (!dispatched || !dispatched.ok) {
                 if (bgManifestCid === cid) bgManifestCid = ""
+                var err = dispatched && dispatched.error ? String(dispatched.error) : ""
+                if (Catalog.isTimeoutError(err) || Catalog.isNoAnswerError(err)) {
+                    // Storage may still be running StorageDownloadManifestReq; keep the
+                    // single background Storage slot held until it answers or holdUntil elapses.
+                    markBgStorageTimedOut(cid)
+                } else {
+                    releaseBgStorageSlot(cid)
+                }
             }
         }, 15000)
     }
 
     function onManifest(p) {
-        if (bgManifestCid && p.cid === bgManifestCid) {
-            var cid = bgManifestCid
-            bgManifestCid = ""
+        var bgMatch = (bgManifestCid && p.cid === bgManifestCid)
+            || (bgStorageSlot && bgStorageSlot.kind === "manifest" && p.cid === bgStorageSlot.cid)
+        if (bgMatch) {
+            var cid = p.cid
+            if (bgManifestCid === cid) bgManifestCid = ""
+            releaseBgStorageSlot(cid)
             var rec = retryWorks[cid]
             if (p.success === true && rec) {
                 log("bg retry manifest found cid=" + cid + ", fetching in background")
                 clearRetryWork(cid)
-                // storage_module_plugin.h:405 — fetch(cid, isPrivate, advertise)
-                call("storage_module", "fetch", [cid, false, true], function () {}, 35000)
+                if (shareActive) {
+                    pendingBgFetches = pendingBgFetches.concat([{ cid: cid }])
+                } else {
+                    claimBgStorageSlot("fetch", cid)
+                    // storage_module_plugin.h:405 — fetch(cid, isPrivate, advertise)
+                    call("storage_module", "fetch", [cid, false, true], function (r) {
+                        if (r && !r.ok && (Catalog.isTimeoutError(r.error) || Catalog.isNoAnswerError(r.error)))
+                            markBgStorageTimedOut(cid)
+                        else
+                            releaseBgStorageSlot(cid)
+                    }, 35000)
+                }
                 rememberDownloaded(cid)
                 workAvailable(rec.work)
+            } else if (rec) {
+                rec.nextAt = Date.now() + Catalog.bgRetryBackoffMs(rec.tries || 1, lib.bgRetryBaseMs, lib.bgRetryMaxMs)
             }
             return
         }
@@ -6784,7 +6951,7 @@ Item {
     }
 
     function shelfSettled() {
-        if (!sharing && !stoppingShare && works.length > largestCatalog && !catalogBusy && !republish.running && catalogFailures < 5) {
+        if (!shareActive && !stoppingShare && works.length > largestCatalog && !catalogBusy && !republish.running && catalogFailures < 5) {
             republish.interval = 2000 + Math.floor(Math.random() * 4000)
             republish.start()
         }
@@ -7388,7 +7555,7 @@ Item {
     function armShareWatch(stage) {
         if (!sharing) return
         if (stage) shareStage = stage
-        shareWatch.interval = Math.max(200, lib.shareTimeoutMs)
+        shareWatch.interval = Catalog.shareWatchIntervalMs(shareStage, lib.shareTimeoutMs, lib.shareWaitTimeoutMs)
         shareWatch.restart()
     }
 
@@ -7560,7 +7727,8 @@ Item {
     function startUploadUrl(staged) {
         var gen = shareGen
         pendingUpload = null
-        armShareWatch("upload")
+        armShareWatch("waiting")
+        var waitMs = Catalog.shareWatchIntervalMs("waiting", lib.shareTimeoutMs, lib.shareWaitTimeoutMs)
         call("storage_module", "uploadUrl", [staged, Catalog.BLOCK, true], function (opened) {
             if (gen !== shareGen || !sharing) return
             if (!opened.ok || !opened.value) {
@@ -7574,7 +7742,7 @@ Item {
                 pendingUpload = null
                 onFileUploadDone(p)
             }
-        }, Math.max(200, lib.shareTimeoutMs))
+        }, waitMs)
     }
 
     function onFileUploadDone(p) {
@@ -7951,6 +8119,25 @@ Item {
         }
     }
 
+    function pumpCoverFetches() {
+        if (shareActive || !pendingCoverQueue.length) return
+        var now = Date.now()
+        if (bgStorageSlot && !Catalog.isBgSlotBusy(bgStorageSlot, now))
+            bgStorageSlot = null
+        if (!Catalog.canStartBackgroundStorage({
+                storageRunning: storageState === "running",
+                shareActive: shareActive,
+                hasJob: !!job,
+                bgSlot: bgStorageSlot,
+                now: now
+            }))
+            return
+        var nextCover = pendingCoverQueue[0]
+        pendingCoverQueue = pendingCoverQueue.slice(1)
+        if (nextCover && typeof nextCover.run === "function")
+            nextCover.run()
+    }
+
     function fetchCatalogCover(coverCid, done) {
         if (typeof done !== "function") return
         coverCid = Catalog.cleanText(coverCid, 200)
@@ -7981,17 +8168,26 @@ Item {
         next[coverCid] = rec
         coverFetches = next
         var coverSettled = false
+        var coverSlotClaimed = false
 
         // fresh: the cover was just downloaded. One already on disk is not
         // news: announcing it made every card ask again, find it again, and
-        // announce it again, without end.
-        function settle(path, fresh) {
+        // announce it again, without end. timedOut: Storage did not answer,
+        // so the one background Storage slot stays held for a while.
+        function settle(path, fresh, timedOut) {
             if (coverSettled)
                 return
             coverSettled = true
             var cur = coverFetches[coverCid]
             var waiters = (cur && cur.waiters) ? cur.waiters.slice(0) : []
             coverFetches = Catalog.without(coverFetches, coverCid)
+            if (coverSlotClaimed) {
+                coverSlotClaimed = false
+                if (timedOut)
+                    markBgStorageTimedOut(coverCid)
+                else
+                    releaseBgStorageSlot(coverCid)
+            }
             if (path) {
                 clearCoverRetry(coverCid)
                 if (fresh) {
@@ -8009,14 +8205,14 @@ Item {
 
         function ready(n, fresh) {
             if (coverWhole(coverCid, n)) {
-                settle(dest, !!fresh)
+                settle(dest, !!fresh, false)
                 return true
             }
             return false
         }
 
-        function failCover() {
-            settle("")
+        function failCover(timedOut) {
+            settle("", false, !!timedOut)
             scheduleCoverRetry(coverCid)
         }
 
@@ -8025,6 +8221,11 @@ Item {
         function pollUntil(t0, before) {
             if (coverSettled)
                 return
+            if (shareActive) {
+                // Pause disk polling while a share is active; resume via retry after share ends.
+                failCover(false)
+                return
+            }
             files.coreFileSize(dest, function (r) {
                 var n = Number(r && r.ok ? r.value : -1)
                 if ((storedSizes[coverCid] || n === before) && coverWhole(coverCid, n)) {
@@ -8035,7 +8236,7 @@ Item {
                 if (n > before)
                     t0 = Date.now()
                 if (Date.now() - t0 >= lib.coverTimeoutMs) {
-                    failCover()
+                    failCover(true)
                     return
                 }
                 afterMs(400, function () { pollUntil(t0, n) })
@@ -8062,14 +8263,38 @@ Item {
                 return
             }
             function go() {
+                if (coverSettled) return
+                if (!Catalog.canStartBackgroundStorage({
+                        storageRunning: storageState === "running",
+                        shareActive: shareActive,
+                        hasJob: !!job,
+                        bgSlot: bgStorageSlot,
+                        now: Date.now()
+                    })) {
+                    pendingCoverQueue = pendingCoverQueue.concat([{ cid: coverCid, run: go }])
+                    return
+                }
+                if (!claimBgStorageSlot("cover", coverCid)) {
+                    pendingCoverQueue = pendingCoverQueue.concat([{ cid: coverCid, run: go }])
+                    return
+                }
+                coverSlotClaimed = true
                 stampLog("Fetching a cover for " + bookPhraseForCid(coverCid) + ".")
                 call("storage_module", "downloadToUrl",
                      [coverCid, dest, false, Catalog.BLOCK, false, true], function (accepted) {
-                    if (accepted && (accepted.ok || Catalog.alreadyInitialized(accepted.error)))
+                    if (coverSettled)
+                        return
+                    if (accepted && (accepted.ok || Catalog.alreadyInitialized(accepted.error))) {
                         pollUntil(Date.now(), -1)
-                    else if (!coverSettled)
-                        failCover()
+                        return
+                    }
+                    var err = accepted && accepted.error ? String(accepted.error) : ""
+                    failCover(Catalog.isTimeoutError(err) || Catalog.isNoAnswerError(err))
                 }, Math.max(200, lib.coverTimeoutMs + 2000))
+            }
+            if (shareActive) {
+                pendingCoverQueue = pendingCoverQueue.concat([{ cid: coverCid, run: startDownload }])
+                return
             }
             if (typeof files.ensureDir === "function") {
                 files.ensureDir(dest, function () { go() })
@@ -8085,6 +8310,11 @@ Item {
         function checkDisk(t0) {
             if (coverSettled)
                 return
+            // A share is running: no background disk or Storage work until it ends.
+            if (shareActive) {
+                pendingCoverQueue = pendingCoverQueue.concat([{ cid: coverCid, run: function () { checkDisk(Date.now()) } }])
+                return
+            }
             if (ready(files.fileSize(dest))) return
             if (typeof files.coreFileSize !== "function") {
                 if (typeof files.probe === "function") {

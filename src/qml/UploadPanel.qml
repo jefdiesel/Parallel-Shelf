@@ -10,6 +10,7 @@ Rectangle {
     property var files: null
     property var library: null
     property bool busy: false
+    property string shareStage: ""
     property real progress: 0
     property bool fetchingChain: false
     property string chainStatus: ""
@@ -593,7 +594,11 @@ Rectangle {
             font.pixelSize: 12
             visible: text.length > 0
             text: panel.busy
-                  ? (panel.chainCid ? "Adding it to the shelf from LEZ…" : "Putting it on Logos Storage…")
+                  ? (panel.chainCid
+                     ? "Adding it to the shelf from LEZ…"
+                     : (panel.shareStage === "waiting"
+                        ? "Waiting for Logos Storage…"
+                        : "Putting it on Logos Storage…"))
                   : (panel.fetchingChain ? (panel.chainStatus || "Fetching…") : panel.note)
         }
 

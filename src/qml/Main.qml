@@ -451,6 +451,7 @@ Item {
     }
 
     function pumpShelfCovers() {
+        if (library && library.shareActive) return
         while (root.coverJobsActive < root.coverJobsMax && (root.coverJobs || []).length) {
             var jobs = root.coverJobs.slice()
             var pick = -1
@@ -2045,6 +2046,10 @@ Item {
             upload.note = why
         }
 
+        onShareActiveChanged: {
+            if (!library.shareActive) root.pumpShelfCovers()
+        }
+
         onChainFetchReady: function (stagedPath, size, chainCid, lnsName, sourceLabel) {
             upload.applyChainFile(stagedPath, size, chainCid, lnsName, sourceLabel)
         }
@@ -2669,6 +2674,7 @@ Item {
         files: disk
         library: library
         busy: library.sharing
+        shareStage: library.shareStage
         progress: library.shareProgress
         fetchingChain: library.fetchingChain
         chainStatus: library.chainFetchStatus

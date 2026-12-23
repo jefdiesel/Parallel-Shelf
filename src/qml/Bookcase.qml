@@ -166,6 +166,14 @@ Item {
         bay.workIndex = { byCid: map, order: order }
     }
 
+    function canDrawCover(work) {
+        if (!library || !work)
+            return false
+        if (typeof library.canDrawCover === "function")
+            return library.canDrawCover(work)
+        return typeof library.destLooksReady === "function" && library.destLooksReady(work)
+    }
+
     function workByCid(cid) {
         cid = String(cid || "")
         return cid ? (bay.workIndex.byCid[cid] || null) : null
@@ -331,7 +339,7 @@ Item {
             || (typeof lib.isMine === "function" && lib.isMine(work))
     }
 
-    // Dest raster only when the dest file is already on disk. Parallel cards
+    // Raster from a local copy (dest, hold or own shared file). Parallel cards
     // without a dest fetch work.cover from Storage; inline coverPng is last.
     function requestCoverUrl(work, done) {
         var app = bay.app
@@ -364,13 +372,15 @@ Item {
             return
         }
         if (isBook && (ext === "pdf" || ext === "epub")
-                && library && typeof library.destLooksReady === "function"
-                && (library.destLooksReady(work)
-                    // Your own book is here (core finds it by CID): draw its
-                    // cover from the file, not the small shared thumbnail.
-                    || (typeof library.isMine === "function" && library.isMine(work))
-                    || (ext === "epub" && typeof library.destKnownPath === "function"
-                        && String(library.destKnownPath(work) || "").charAt(0) === "/"))
+                && ((library && typeof library.destLooksReady === "function"
+                    && (library.destLooksReady(work)
+                        // Your own book is here (core finds it by CID): draw its
+                        // cover from the file, not the small shared thumbnail.
+                        || (typeof library.isMine === "function" && library.isMine(work))
+                        || (ext === "epub" && typeof library.destKnownPath === "function"
+                            && String(library.destKnownPath(work) || "").charAt(0) === "/")))
+                    // A kept or held copy found on disk (no shared cover) draws too.
+                    || bay.canDrawCover(work))
                 && typeof app.requestShelfCover === "function") {
             app.requestShelfCover(work, ext, function (res) {
                 var url = res && res.ok && res.source ? String(res.source) : ""
@@ -1160,19 +1170,21 @@ Item {
                                         })
                                         return
                                     }
-                                    // Dest raster only when the dest file is already here.
+                                    // Draw from the book's own file when one is here (dest, hold or shared copy).
                                     // Parallel cards without a dest fetch work.cover instead.
                                     // A book of your own is on disk (shared from here) even
                                     // without a downloaded copy: core finds it by CID.
                                     if ((isPdf || isEpub)
-                                            && library && typeof library.destLooksReady === "function"
-                                            && (library.destLooksReady(card.modelData)
-                                                || (typeof library.isMine === "function"
-                                                    && library.isMine(card.modelData))
-                                                // A known path is only a guess that the file is here:
-                                                // a book with its own shared cover uses that first.
-                                                || (isEpub && !catalogCover && typeof library.destKnownPath === "function"
-                                                    && String(library.destKnownPath(card.modelData) || "").charAt(0) === "/"))
+                                            && ((library && typeof library.destLooksReady === "function"
+                                                && (library.destLooksReady(card.modelData)
+                                                    || (typeof library.isMine === "function"
+                                                        && library.isMine(card.modelData))
+                                                    // A known path is only a guess that the file is here:
+                                                    // a book with its own shared cover uses that first.
+                                                    || (isEpub && !catalogCover && typeof library.destKnownPath === "function"
+                                                        && String(library.destKnownPath(card.modelData) || "").charAt(0) === "/")))
+                                                // A kept or held copy found on disk (no shared cover) draws too.
+                                                || bay.canDrawCover(card.modelData))
                                             && bay.app && typeof bay.app.requestShelfCover === "function") {
                                         coverWait = true
                                         bay.app.requestShelfCover(card.modelData, isPdf ? "pdf" : "epub", onCoverDone)

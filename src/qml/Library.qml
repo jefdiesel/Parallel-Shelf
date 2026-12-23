@@ -4412,6 +4412,18 @@ Item {
     function bigShelfTestCount() { return Number(saved.bigShelfTest) || 0 }
 
     property var coverCheckSeen: ({})
+    // The core draws a cover from any local copy it knows by CID: the dest
+    // file, a hold, or the user's own shared file. Besides the dest and your
+    // own books, a kept or held copy that checkCoverFile found on disk
+    // (coverFileOk) draws its cover from the file instead of downloading it.
+    function canDrawCover(work) {
+        if (!work) return false
+        if (destLooksReady(work) || isMine(work)) return true
+        var _ = coverFileRev
+        var cid = Catalog.cleanText(work.cid, 200)
+        return !!(cid && coverFileOk[cid])
+    }
+
     function checkCoverFiles(list) {
         var i
         for (i = 0; i < (list || []).length; i++) {

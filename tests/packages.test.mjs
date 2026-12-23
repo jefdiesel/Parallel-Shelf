@@ -734,6 +734,7 @@ test("release QML is 0.3.6 cover/load plus signed retract, Keep-seeder, AMS Stor
   assert.doesNotMatch(bookcase, /function destCoverLikely/)
   assert.match(bookcase, /library\.destLooksReady\(work\)/)
   assert.match(bookcase, /library\.destLooksReady\(card\.modelData\)/)
+  assert.match(bookcase, /bay\.canDrawCover\(card\.modelData\)/)
   assert.match(bookcase, /interval: Math.min\(300000, 20000 \* Math.pow\(2, Math.min\(4, waits\)\)\)/)
   assert.match(bookcase, /function useCatalogCover/)
   assert.doesNotMatch(bookcase, /function beginDestCover/)

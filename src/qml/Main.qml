@@ -44,7 +44,7 @@ Item {
     property string notice: ""
 
     property bool adding: false
-    // The Add form was opened by Gutenberg Shelf: closing the search without a book closes it too.
+    // The Add form was opened by Public Domain Books: closing the search without a book closes it too.
     property bool addingFromSearch: false
     // Below this width the two bookcases stack and the header wraps.
     readonly property bool narrow: width < 700
@@ -2724,7 +2724,7 @@ Item {
             y: add.y + add.height
             pal: root.roomPal
             primary: true
-            text: "Gutenberg Shelf (Online search)"
+            text: "Public Domain Books"
             onClicked: root.openGutenberg()
         }
 

@@ -367,7 +367,7 @@ Item {
         if (kind === "books")
             box.selectedBooks = []
         // Fill the review list before the search closes, so whoever watches picking (Main, after
-        // Gutenberg Shelf) already sees the batch and keeps the Add form open.
+        // Public Domain Books) already sees the batch and keeps the Add form open.
         box.batchReady(fetched, failCount)
         box.picking = false
     }

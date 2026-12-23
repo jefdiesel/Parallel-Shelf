@@ -363,7 +363,7 @@ Item {
             })
             var fb = openFreeBooks(ana)
             var up = ana.shelf.uploadPanel
-            verify(ana.shelf.adding, "Gutenberg Shelf opens the search over the Add form")
+            verify(ana.shelf.adding, "Public Domain Books opens the search over the Add form")
             mouseClick(fb.closeButton)
             compare(up.picking, false)
             tryVerify(function () { return !ana.shelf.adding }, 3000,

@@ -3230,3 +3230,116 @@ test("Round 4 IA helpers: size preview, >20 MB warning, selection totals, unusab
   assert.equal(c.reviewRowYearNote(pgEpubRow, 1930), "")
   assert.equal(c.reviewRowYearNote(doiPdfRow, 1930), "")
 })
+
+test("spine view: palette cloth colours, contrast ink, stable hash, width, height, author tag and row packing", () => {
+  const palSource = readFileSync(new URL("../src/qml/palette.js", import.meta.url), "utf8")
+  const pal = {}
+  vm.runInNewContext(palSource, pal)
+
+  // Named book-cloth palette (~10 muted colours) with readable contrast ink for every swatch.
+  assert.ok(Array.isArray(pal.SPINE_CLOTH) && pal.SPINE_CLOTH.length === 10)
+  const clothHex = pal.spineCloth()
+  assert.equal(clothHex.length, 10)
+  assert.deepEqual(pal.tokens().spineCloth, clothHex)
+  for (const entry of pal.SPINE_CLOTH) {
+    assert.ok(entry.name && /^#[0-9a-f]{6}$/i.test(entry.color), "valid swatch " + entry.name)
+    const ink = pal.contrastInk(entry.color)
+    assert.ok(ink === pal.SPINE_INK_LIGHT || ink === pal.SPINE_INK_DARK)
+    const ratio = pal.contrastRatio(entry.color, ink)
+    assert.ok(ratio >= 4.5, entry.name + " contrast ratio " + ratio.toFixed(2) + " >= 4.5")
+  }
+  assert.equal(pal.contrastInk("#6b272c"), pal.SPINE_INK_LIGHT, "oxblood gets light ink")
+  assert.equal(pal.contrastInk("#243850"), pal.SPINE_INK_LIGHT, "navy gets light ink")
+  assert.equal(pal.contrastInk("#c69f48"), pal.SPINE_INK_DARK, "mustard gets dark ink")
+  assert.equal(pal.contrastInk("#c4ab84"), pal.SPINE_INK_DARK, "tan gets dark ink")
+
+  // Shelf view mode normalization
+  assert.equal(c.normalizeShelfView(""), "covers")
+  assert.equal(c.normalizeShelfView(null), "covers")
+  assert.equal(c.normalizeShelfView("covers"), "covers")
+  assert.equal(c.normalizeShelfView("spines"), "spines")
+  assert.equal(c.normalizeShelfView(" SPINES "), "spines")
+  assert.equal(c.normalizeShelfView("unknown"), "covers")
+
+  // Stable hash, width (pageCount -> size -> cid hash), height ratio, cloth colour
+  const thinPages = { cid: "zSpineA", title: "Short Essay", author: "Ada", pageCount: 30, size: 9000000 }
+  const thickPages = { cid: "zSpineB", title: "Big Volume", author: "Bob", pageCount: 1100, size: 10000 }
+  assert.ok(c.spineWidth(thinPages) >= 30 && c.spineWidth(thinPages) <= 52)
+  assert.ok(c.spineWidth(thickPages) >= 30 && c.spineWidth(thickPages) <= 52)
+  assert.ok(c.spineWidth(thickPages) > c.spineWidth(thinPages), "page count drives spine width when present")
+
+  const smallFile = { cid: "zSpineC", title: "Note", author: "Cal", size: 12000 }
+  const largeFile = { cid: "zSpineD", title: "Atlas", author: "Dan", size: 45000000 }
+  assert.ok(c.spineWidth(smallFile) >= 30 && c.spineWidth(smallFile) <= 52)
+  assert.ok(c.spineWidth(largeFile) >= 30 && c.spineWidth(largeFile) <= 52)
+  assert.ok(c.spineWidth(largeFile) > c.spineWidth(smallFile), "file size drives spine width when page count absent")
+
+  // Stable fallback from cid hash when neither pageCount nor size is known
+  const hashOnly = { cid: "zSpineHashOnly12345", title: "Mystery", author: "Eve" }
+  const w1 = c.spineWidth(hashOnly)
+  const w2 = c.spineWidth({ cid: "zSpineHashOnly12345", title: "Other", author: "Other" })
+  assert.equal(w1, w2, "same cid always gets same width")
+  assert.ok(w1 >= 30 && w1 <= 52)
+
+  // Distribution across many CIDs stays strictly within bounds
+  const seenWidths = new Set()
+  const seenHeights = new Set()
+  const seenColors = new Set()
+  for (let i = 0; i < 60; i++) {
+    const work = { cid: "zSpineSampleCid-" + i, title: "Book " + i, author: "Author " + i }
+    const sw = c.spineWidth(work)
+    const sh = c.spineHeightRatio(work)
+    const sc = c.spineClothColor(work, clothHex)
+    assert.ok(sw >= 30 && sw <= 52, "width in 30..52: " + sw)
+    assert.ok(sh >= 0.88 && sh <= 1.0, "height ratio in 0.88..1.00: " + sh)
+    assert.ok(clothHex.includes(sc), "colour from spineCloth")
+    assert.equal(c.spineWidth(work), sw)
+    assert.equal(c.spineHeightRatio(work), sh)
+    assert.equal(c.spineClothColor(work, clothHex), sc)
+    seenWidths.add(sw)
+    seenHeights.add(sh)
+    seenColors.add(sc)
+  }
+  assert.ok(seenWidths.size >= 8, "hash fallback varies spine widths")
+  assert.ok(seenHeights.size >= 6, "hash varies spine heights")
+  assert.ok(seenColors.size >= 6, "hash varies spine cloth colours")
+
+  // Author surname / first author word extraction
+  assert.equal(c.spineAuthorLabel("Jane Austen"), "Austen")
+  assert.equal(c.spineAuthorLabel("Austen, Jane"), "Austen")
+  assert.equal(c.spineAuthorLabel("Jarrad Hope, Peter Ludlow"), "Hope")
+  assert.equal(c.spineAuthorLabel("J. R. R. Tolkien"), "Tolkien")
+  assert.equal(c.spineAuthorLabel("Homer"), "Homer")
+  assert.equal(c.spineAuthorLabel("Martin Luther King Jr."), "King")
+  assert.equal(c.spineAuthorLabel("Austen, Jane; Bronte, Charlotte"), "Austen")
+  assert.equal(c.spineAuthorLabel("Karl Marx and Friedrich Engels"), "Marx")
+  assert.equal(c.spineAuthorLabel(""), "")
+
+  // Accessible name
+  assert.equal(c.spineAccessibleName({ title: "Pride and Prejudice", author: "Jane Austen" }),
+               "Pride and Prejudice, Jane Austen")
+  assert.equal(c.spineAccessibleName({ title: "Beowulf", author: "" }), "Beowulf")
+
+  // Row packing: tight left-packed rows without overflowing rowWidth
+  const books = [
+    { cid: "zRow1", title: "One", size: 20000 },
+    { cid: "zRow2", title: "Two", size: 800000 },
+    { cid: "zRow3", title: "Three", size: 5000000 },
+    { cid: "zRow4", title: "Four", size: 30000000 },
+    { cid: "zRow5", title: "Five", size: 150000 },
+  ]
+  const rows = c.packSpineRows(books, 120, 2)
+  assert.ok(rows.length >= 2)
+  const flatCids = []
+  for (const row of rows) {
+    assert.ok(row.length >= 1)
+    let sum = 0
+    for (let j = 0; j < row.length; j++) {
+      sum += row[j].width + (j > 0 ? 2 : 0)
+      flatCids.push(row[j].cid)
+    }
+    assert.ok(sum <= 120 || row.length === 1, "row width " + sum + " fits 120")
+  }
+  assert.deepEqual(flatCids, books.map((b) => b.cid), "packing keeps exact order")
+  same(c.packSpineRows([], 400, 2), [])
+})

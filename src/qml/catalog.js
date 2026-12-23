@@ -4837,3 +4837,140 @@ function shareWatchIntervalMs(stage, shareTimeoutMs, shareWaitTimeoutMs) {
     }
     return base
 }
+
+var SHELF_VIEW_COVERS = "covers"
+var SHELF_VIEW_SPINES = "spines"
+var SPINE_WIDTH_MIN = 30
+var SPINE_WIDTH_MAX = 52
+var SPINE_HEIGHT_MIN = 0.88
+var SPINE_HEIGHT_MAX = 1.0
+
+function normalizeShelfView(mode) {
+    return String(mode || "").trim().toLowerCase() === SHELF_VIEW_SPINES
+        ? SHELF_VIEW_SPINES
+        : SHELF_VIEW_COVERS
+}
+
+// Deterministic 32-bit FNV-1a hash using exact 32-bit arithmetic so QML V4 and
+// Node V8 always produce identical results for the same CID.
+function spineHash(key) {
+    var s = String(key || "")
+    var h = 2166136261 >>> 0
+    for (var i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i)
+        var lo = (h & 0xffff) * 16777619
+        var hi = (((h >>> 16) * 16777619) & 0xffff) << 16
+        h = (lo + hi) >>> 0
+    }
+    return h >>> 0
+}
+
+function spineKey(work) {
+    if (!work || typeof work !== "object") return ""
+    var cid = cleanText(work.cid, 200)
+    if (cid) return cid
+    var id = cleanText(work.id, 200)
+    if (id) return id
+    return cleanText(work.title, TITLE_MAX) + "|" + cleanText(work.author, AUTHOR_MAX)
+}
+
+function spinePageCount(work) {
+    if (!work || typeof work !== "object") return 0
+    var n = Number(work.pageCount)
+    if (isFinite(n) && n > 0) return Math.floor(n)
+    if (typeof work.pages === "number" && isFinite(work.pages) && work.pages > 0)
+        return Math.floor(work.pages)
+    return 0
+}
+
+function spineWidth(work) {
+    var span = SPINE_WIDTH_MAX - SPINE_WIDTH_MIN
+    var pages = spinePageCount(work)
+    if (pages > 0) {
+        var tp = (Math.log(Math.max(10, pages)) - Math.log(30)) / (Math.log(1200) - Math.log(30))
+        tp = Math.max(0, Math.min(1, tp))
+        return Math.max(SPINE_WIDTH_MIN, Math.min(SPINE_WIDTH_MAX, Math.round(SPINE_WIDTH_MIN + tp * span)))
+    }
+    var bytes = work && typeof work === "object" ? Number(work.size) : 0
+    if (isFinite(bytes) && bytes > 0) {
+        var tb = (Math.log(Math.max(1024, bytes)) - Math.log(10000)) / (Math.log(50000000) - Math.log(10000))
+        tb = Math.max(0, Math.min(1, tb))
+        return Math.max(SPINE_WIDTH_MIN, Math.min(SPINE_WIDTH_MAX, Math.round(SPINE_WIDTH_MIN + tb * span)))
+    }
+    var h = spineHash(spineKey(work) + ":w")
+    return SPINE_WIDTH_MIN + (h % (span + 1))
+}
+
+function spineHeightRatio(work) {
+    var h = spineHash(spineKey(work) + ":h")
+    var steps = Math.round((SPINE_HEIGHT_MAX - SPINE_HEIGHT_MIN) * 100)
+    var ratio = SPINE_HEIGHT_MIN + ((h % (steps + 1)) / 100)
+    return Math.max(SPINE_HEIGHT_MIN, Math.min(SPINE_HEIGHT_MAX, Math.round(ratio * 100) / 100))
+}
+
+function spineClothColor(work, clothList) {
+    var list = Array.isArray(clothList) && clothList.length ? clothList : ["#6b272c"]
+    var h = spineHash(spineKey(work))
+    return String(list[h % list.length] || "#6b272c")
+}
+
+function spineAuthorLabel(author) {
+    var raw = cleanText(author, AUTHOR_MAX)
+    if (!raw) return ""
+    var semi = raw.indexOf(";")
+    if (semi >= 0) raw = raw.slice(0, semi).trim()
+    var amp = raw.search(/\s+(?:and|&)\s+/i)
+    if (amp > 0) raw = raw.slice(0, amp).trim()
+    var comma = raw.indexOf(",")
+    if (comma > 0) {
+        var before = raw.slice(0, comma).trim()
+        var beforeWords = before.split(/\s+/).filter(Boolean)
+        // "Austen, Jane" -> "Austen"; "Jarrad Hope, Peter Ludlow" -> "Hope"
+        if (beforeWords.length === 1) return beforeWords[0]
+        raw = before
+    }
+    var words = raw.split(/\s+/).filter(Boolean)
+    while (words.length > 1 && /^(?:jr\.?|sr\.?|ii|iii|iv|phd|md|esq\.?)$/i.test(words[words.length - 1]))
+        words.pop()
+    return words.length ? words[words.length - 1] : ""
+}
+
+function spineAccessibleName(work) {
+    if (!work || typeof work !== "object") return ""
+    var t = cleanText(work.title, TITLE_MAX) || cleanText(work.filename, 120)
+    var a = cleanText(work.author, AUTHOR_MAX)
+    if (t && a) return t + ", " + a
+    return t || a
+}
+
+function packSpineRows(works, rowWidth, gap) {
+    var list = Array.isArray(works) ? works : []
+    if (!list.length) return []
+    var maxW = Math.max(SPINE_WIDTH_MAX, Math.floor(Number(rowWidth) || 0))
+    var sp = Math.max(0, Math.floor(Number(gap === undefined ? 2 : gap) || 0))
+    var rows = []
+    var cur = []
+    var used = 0
+    for (var i = 0; i < list.length; i++) {
+        var w = list[i]
+        if (!w || typeof w !== "object") continue
+        var cid = cleanText(w.cid, 200)
+        var sw = spineWidth(w)
+        var nextUsed = cur.length ? (used + sp + sw) : sw
+        if (cur.length && nextUsed > maxW) {
+            rows.push(cur)
+            cur = []
+            used = 0
+            nextUsed = sw
+        }
+        cur.push({
+            cid: cid,
+            width: sw,
+            heightRatio: spineHeightRatio(w),
+            work: w
+        })
+        used = nextUsed
+    }
+    if (cur.length) rows.push(cur)
+    return rows
+}

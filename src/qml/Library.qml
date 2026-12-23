@@ -7890,6 +7890,12 @@ Item {
             if (draft.chain) sharedWork.chain = draft.chain
             if (draft.name) sharedWork.name = draft.name
             if (draft.cover) sharedWork.cover = draft.cover
+            if (!coverFileOk[cid]) {
+                // In place, as checkCoverFile does; the rev tells the cards.
+                coverFileOk[cid] = true
+                if (!coverFileRevSoon.running)
+                    coverFileRevSoon.start()
+            }
             works = stampLocals(Catalog.keepShare(works, sharedWork))
             persistShelf()
             sharePublishGen = gen

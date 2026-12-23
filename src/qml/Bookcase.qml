@@ -392,13 +392,18 @@ Item {
         tryCatalog()
     }
 
+    // The wait for covers starts when the first books arrive, not when the
+    // bay is made: Parallel books come seconds after the Store answers, and a
+    // grace that ran out before them put every card up as a plain face.
     onWorksChanged: {
         bay.syncWorkModel()
-        if (!bay.graceOver && !graceTimer.running) graceTimer.start()
+        if (!bay.graceOver && !graceTimer.running && (bay.works || []).length > 0)
+            graceTimer.start()
     }
     Component.onCompleted: {
         bay.syncWorkModel()
-        graceTimer.start()
+        if ((bay.works || []).length > 0)
+            graceTimer.start()
     }
 
     Timer {

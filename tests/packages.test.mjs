@@ -881,3 +881,12 @@ test("no kept table uses delete: Qt 6.8 and 6.9 crash on it", () => {
   for (const f of files)
     assert.doesNotMatch(readFileSync(f, "utf8"), /^[^/\n]*\bdelete [\w.]+\[/m, String(f))
 })
+
+test("a share holds cover book downloads, and the cover wait starts with the first books", () => {
+  const library = readFileSync(new URL("../src/qml/Library.qml", import.meta.url), "utf8")
+  const bookcase = readFileSync(new URL("../src/qml/Bookcase.qml", import.meta.url), "utf8")
+  const pump = library.slice(library.indexOf("function pumpEpubPrefetch"), library.indexOf("var job = epubPrefetchQueue[0]"))
+  assert.match(pump, /storageState !== "running" \|\| shareActive/)
+  assert.match(bookcase, /!graceTimer\.running && \(bay\.works \|\| \[\]\)\.length > 0\)/)
+  assert.doesNotMatch(bookcase, /Component\.onCompleted: \{\s*bay\.syncWorkModel\(\)\s*graceTimer\.start\(\)/)
+})

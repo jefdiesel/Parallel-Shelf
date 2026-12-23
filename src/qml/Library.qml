@@ -4362,7 +4362,9 @@ Item {
 
     function pumpEpubPrefetch() {
         if (epubPrefetchBusy || !epubPrefetchQueue.length) return
-        if (storageState !== "running") {
+        // A share is running: no book downloads for covers until it ends.
+        // They compete with the share for Logos Storage.
+        if (storageState !== "running" || shareActive) {
             afterMs(3000, pumpEpubPrefetch)
             return
         }

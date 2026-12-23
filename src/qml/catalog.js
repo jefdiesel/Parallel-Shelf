@@ -3858,3 +3858,309 @@ function readFreeBookFile(result, defaultSource) {
         landingUrl: ""
     }
 }
+
+// ---- Multi-book free batch (Gutenberg + OpenAlex DOI) ---------------------
+
+var FREE_BATCH_MAX = 20
+var FREE_BATCH_CAP_MSG = "You can pick up to 20 books at a time."
+
+function isBatchSelected(selected, id) {
+    var want = String(id === null || id === undefined ? "" : id)
+    if (!want || !Array.isArray(selected)) return false
+    var i
+    for (i = 0; i < selected.length; i++) {
+        if (selected[i] && String(selected[i].id) === want) return true
+    }
+    return false
+}
+
+function toggleBatchSelection(selected, row, cap) {
+    var limit = Math.max(1, Math.floor(Number(cap) || FREE_BATCH_MAX))
+    var list = Array.isArray(selected) ? selected.slice() : []
+    var id = row && row.id !== undefined && row.id !== null ? String(row.id) : ""
+    if (!id) return { selected: list, changed: false, capped: false, message: "" }
+    var i
+    for (i = 0; i < list.length; i++) {
+        if (list[i] && String(list[i].id) === id) {
+            list.splice(i, 1)
+            return { selected: list, changed: true, capped: false, message: "" }
+        }
+    }
+    if (list.length >= limit) {
+        return { selected: list, changed: false, capped: true, message: FREE_BATCH_CAP_MSG }
+    }
+    list.push({
+        id: row.id,
+        title: cleanText(row.title, 200),
+        authors: cleanText(row.authors, 200),
+        language: cleanText(row.language, 24),
+        issued: cleanText(row.issued, 32)
+    })
+    return { selected: list, changed: true, capped: false, message: "" }
+}
+
+function createBatchGetPlan(rows, cap) {
+    var limit = Math.max(1, Math.floor(Number(cap) || FREE_BATCH_MAX))
+    var out = []
+    var seen = {}
+    var capped = false
+    var list = Array.isArray(rows) ? rows : []
+    var i
+    for (i = 0; i < list.length; i++) {
+        var r = list[i]
+        if (!r || r.id === undefined || r.id === null) continue
+        var key = String(r.id)
+        if (!key || seen[key]) continue
+        if (out.length >= limit) {
+            capped = true
+            break
+        }
+        seen[key] = true
+        out.push({
+            id: r.id,
+            title: cleanText(r.title, 200),
+            authors: cleanText(r.authors, 200),
+            language: cleanText(r.language, 24),
+            issued: cleanText(r.issued, 32)
+        })
+    }
+    return { items: out, capped: capped, message: capped ? FREE_BATCH_CAP_MSG : "" }
+}
+
+function parseDoiLines(raw, cap) {
+    var limit = Math.max(1, Math.floor(Number(cap) || FREE_BATCH_MAX))
+    var lines = String(raw || "").split(/\r?\n/)
+    var entries = []
+    var seen = {}
+    var capped = false
+    var i
+    for (i = 0; i < lines.length; i++) {
+        var trimmed = lines[i].replace(/^\s+|\s+$/g, "")
+        if (!trimmed) continue
+        var norm = normalizeDoiInput(trimmed)
+        var dedupKey = norm || ("raw:" + trimmed.toLowerCase())
+        if (seen[dedupKey]) continue
+        if (entries.length >= limit) {
+            capped = true
+            break
+        }
+        seen[dedupKey] = true
+        entries.push({ raw: trimmed, doi: norm, valid: !!norm })
+    }
+    return {
+        entries: entries,
+        capped: capped,
+        message: capped ? ("You can look up up to " + limit + " DOIs at a time.") : ""
+    }
+}
+
+function batchGetButtonLabel(count) {
+    var n = Math.max(0, Math.floor(Number(count) || 0))
+    return n === 1 ? "Get 1 book" : ("Get " + n + " books")
+}
+
+function batchShareButtonLabel(count) {
+    var n = Math.max(0, Math.floor(Number(count) || 0))
+    return n === 1 ? "Share 1 book" : ("Share " + n + " books")
+}
+
+function batchProgressText(verb, stepNum, total, title) {
+    var v = cleanText(verb, 32) || "Working"
+    var n = Math.max(1, Math.floor(Number(stepNum) || 1))
+    var t = Math.max(n, Math.floor(Number(total) || n))
+    var label = cleanText(title, 120)
+    if (label) return v + " " + n + " of " + t + ": " + label + "…"
+    return v + " " + n + " of " + t + "…"
+}
+
+function createBatchGetState(planItems) {
+    var list = Array.isArray(planItems) ? planItems.slice() : []
+    return {
+        queue: list,
+        index: 0,
+        fetched: [],
+        errors: {}
+    }
+}
+
+function recordBatchGetResult(state, ok, payload) {
+    if (!state || !Array.isArray(state.queue)) return state
+    var cur = state.queue[state.index]
+    var nextFetched = (state.fetched || []).slice()
+    var nextErrors = {}
+    var k
+    for (k in (state.errors || {})) nextErrors[k] = state.errors[k]
+    if (cur) {
+        var idKey = String(cur.id !== undefined ? cur.id : state.index)
+        if (ok && payload && payload.path) {
+            nextErrors = without(nextErrors, idKey)
+            nextFetched.push({
+                key: idKey + ":" + nextFetched.length,
+                id: cur.id,
+                path: String(payload.path),
+                size: Math.max(0, Math.floor(Number(payload.size) || 0)),
+                title: cleanText(payload.title || cur.title || titleFromFilename(payload.path), TITLE_MAX),
+                author: cleanText(payload.author !== undefined ? payload.author : cur.authors, AUTHOR_MAX),
+                sourceLabel: cleanText(payload.sourceLabel || "Project Gutenberg", 80),
+                status: "ready",
+                error: ""
+            })
+        } else {
+            nextErrors[idKey] = cleanText(
+                (payload && payload.error) ? payload.error : (typeof payload === "string" ? payload : ""),
+                200
+            ) || "Could not download this book."
+        }
+    }
+    var nextIdx = state.index + 1
+    return {
+        queue: state.queue,
+        index: nextIdx,
+        done: nextIdx >= state.queue.length,
+        fetched: nextFetched,
+        errors: nextErrors
+    }
+}
+
+function reviewItemsToShare(items, retryOnlyFailed) {
+    var list = Array.isArray(items) ? items : []
+    var jobs = []
+    var i
+    for (i = 0; i < list.length; i++) {
+        var it = list[i]
+        if (!it || !it.path) continue
+        if (retryOnlyFailed) {
+            if (it.status !== "failed") continue
+        } else {
+            if (it.status === "shared") continue
+        }
+        jobs.push({
+            rowIndex: i,
+            title: String(it.title || ""),
+            author: String(it.author || ""),
+            path: String(it.path)
+        })
+    }
+    return jobs
+}
+
+function removeReviewItem(items, index) {
+    var list = Array.isArray(items) ? items.slice() : []
+    if (index < 0 || index >= list.length)
+        return { items: list, removed: null, discardPath: "" }
+    var removed = list.splice(index, 1)[0]
+    var discardPath = (removed && removed.path && removed.status !== "shared") ? String(removed.path) : ""
+    return { items: list, removed: removed, discardPath: discardPath }
+}
+
+function unsharedStagedPaths(items) {
+    var list = Array.isArray(items) ? items : []
+    var out = []
+    var seen = {}
+    var i
+    for (i = 0; i < list.length; i++) {
+        var it = list[i]
+        if (!it || !it.path || it.status === "shared") continue
+        var p = String(it.path)
+        if (!seen[p]) {
+            seen[p] = true
+            out.push(p)
+        }
+    }
+    return out
+}
+
+function batchShareCounts(items) {
+    var list = Array.isArray(items) ? items : []
+    var shared = 0, failed = 0, pending = 0, sharingCount = 0
+    var i
+    for (i = 0; i < list.length; i++) {
+        var st = list[i] ? list[i].status : ""
+        if (st === "shared") shared++
+        else if (st === "failed") failed++
+        else if (st === "sharing") sharingCount++
+        else pending++
+    }
+    return {
+        total: list.length,
+        shared: shared,
+        failed: failed,
+        pending: pending,
+        sharing: sharingCount,
+        allShared: list.length > 0 && shared === list.length
+    }
+}
+
+// ---- Background Storage pacing & backoff ----------------------------------
+
+var BG_RETRY_BASE_MS = 30000
+var BG_RETRY_MAX_MS = 600000    // 10 minutes
+var BG_STORAGE_HOLD_MS = 120000 // > ~95s Storage FFI manifest hang
+
+function bgRetryBackoffMs(failures, baseMs, maxMs) {
+    var n = Math.max(1, Math.floor(Number(failures) || 1))
+    var base = Math.max(10, Number(baseMs) || BG_RETRY_BASE_MS)
+    var cap = Math.max(base, Number(maxMs) || BG_RETRY_MAX_MS)
+    var ms = base * Math.pow(2, Math.min(20, n - 1))
+    return Math.min(cap, Math.round(ms))
+}
+
+function isBgSlotBusy(slot, now) {
+    if (!slot || !slot.cid) return false
+    var t = Number(now)
+    if (!isFinite(t)) return true
+    var holdUntil = Number(slot.holdUntil)
+    if (isFinite(holdUntil) && holdUntil > 0)
+        return t < holdUntil
+    return true
+}
+
+function canStartBackgroundStorage(state) {
+    if (!state || typeof state !== "object") return false
+    if (!state.storageRunning) return false
+    if (state.shareActive) return false
+    if (state.hasJob) return false
+    if (isBgSlotBusy(state.bgSlot, state.now)) return false
+    return true
+}
+
+function canStartBackgroundCheck(state) {
+    if (!state || typeof state !== "object") return false
+    return !state.shareActive
+}
+
+function pickDueBgRetry(records, now, maxTries) {
+    if (!records || typeof records !== "object")
+        return { cid: "", expired: [] }
+    var t = Number(now) || 0
+    var cap = Math.max(1, Math.floor(Number(maxTries) || 12))
+    var keys = Object.keys(records)
+    var expired = []
+    var bestCid = ""
+    var bestAt = Infinity
+    var i
+    for (i = 0; i < keys.length; i++) {
+        var cid = keys[i]
+        var rec = records[cid]
+        if (!rec || Number(rec.tries || 0) >= cap) {
+            expired.push(cid)
+            continue
+        }
+        var nextAt = Number(rec.nextAt || 0)
+        if (nextAt > t) continue
+        if (nextAt < bestAt) {
+            bestAt = nextAt
+            bestCid = cid
+        }
+    }
+    return { cid: bestCid, expired: expired }
+}
+
+function shareWatchIntervalMs(stage, shareTimeoutMs, shareWaitTimeoutMs) {
+    var base = Math.max(200, Number(shareTimeoutMs) || 60000)
+    if (stage === "waiting") {
+        var waitMs = Math.max(200, Number(shareWaitTimeoutMs) || 180000)
+        return Math.max(base, waitMs)
+    }
+    return base
+}

@@ -2483,3 +2483,171 @@ test("an old key is replaced: books are re-signed with the new key, Stop sharing
     { identity: claimed, ownedCids: {}, retracts: oldEvents.concat([newEvent]) }))
   same(withRetracts.retracts.map((r) => r.pub), [old.pub, claimed.pub])
 })
+
+test("free batch selection enforces cap of 20, toggles cleanly, and preserves order", () => {
+  assert.equal(c.FREE_BATCH_MAX, 20)
+  let sel = []
+  for (let i = 1; i <= 20; i++) {
+    const res = c.toggleBatchSelection(sel, { id: i, title: "Book " + i, authors: "Author " + i })
+    assert.equal(res.changed, true)
+    assert.equal(res.capped, false)
+    assert.equal(res.message, "")
+    sel = res.selected
+  }
+  assert.equal(sel.length, 20)
+  assert.equal(c.isBatchSelected(sel, 1), true)
+  assert.equal(c.isBatchSelected(sel, "20"), true)
+  assert.equal(c.isBatchSelected(sel, 21), false)
+
+  // 21st book hits the cap with a plain message
+  const over = c.toggleBatchSelection(sel, { id: 21, title: "Book 21", authors: "Author 21" })
+  assert.equal(over.changed, false)
+  assert.equal(over.capped, true)
+  assert.equal(over.message, c.FREE_BATCH_CAP_MSG)
+  assert.equal(over.selected.length, 20)
+
+  // Unchecking works even when at the cap, and preserves order of remaining items
+  const removed = c.toggleBatchSelection(sel, { id: 2, title: "Book 2" })
+  assert.equal(removed.changed, true)
+  assert.equal(removed.capped, false)
+  assert.equal(removed.selected.length, 19)
+  assert.equal(removed.selected[0].id, 1)
+  assert.equal(removed.selected[1].id, 3)
+
+  // Plan deduplicates and caps at 20
+  const duped = Array.from({ length: 25 }, (_, i) => ({ id: i < 2 ? 1 : i, title: "T" + i }))
+  const plan = c.createBatchGetPlan(duped)
+  assert.equal(plan.items.length, 20)
+  assert.equal(plan.capped, true)
+  assert.equal(plan.items[0].id, 1)
+  assert.equal(plan.items[1].id, 2)
+
+  // Labels & progress strings
+  assert.equal(c.batchGetButtonLabel(1), "Get 1 book")
+  assert.equal(c.batchGetButtonLabel(5), "Get 5 books")
+  assert.equal(c.batchShareButtonLabel(1), "Share 1 book")
+  assert.equal(c.batchShareButtonLabel(3), "Share 3 books")
+  assert.equal(c.batchProgressText("Getting", 2, 5, "Pride and Prejudice"), "Getting 2 of 5: Pride and Prejudice…")
+  assert.equal(c.batchProgressText("Sharing", 2, 5, ""), "Sharing 2 of 5…")
+})
+
+test("batch get state machine advances sequentially and skips failed books without stopping", () => {
+  const plan = c.createBatchGetPlan([
+    { id: 10, title: "First", authors: "A" },
+    { id: 20, title: "Broken", authors: "B" },
+    { id: 30, title: "Third", authors: "C" },
+  ])
+  let st = c.createBatchGetState(plan.items)
+  assert.equal(st.index, 0)
+
+  st = c.recordBatchGetResult(st, true, { path: "/data/stage-1/first.epub", size: 1000, title: "First", author: "A" })
+  assert.equal(st.index, 1)
+  assert.equal(st.done, false)
+  assert.equal(st.fetched.length, 1)
+
+  // Second fails: recorded in errors, does not stop the batch
+  st = c.recordBatchGetResult(st, false, { error: "Could not reach Project Gutenberg." })
+  assert.equal(st.index, 2)
+  assert.equal(st.done, false)
+  assert.equal(st.fetched.length, 1)
+  assert.equal(st.errors["20"], "Could not reach Project Gutenberg.")
+
+  // Third still succeeds
+  st = c.recordBatchGetResult(st, true, { path: "/data/stage-3/third.epub", size: 2000, title: "Third", author: "C" })
+  assert.equal(st.index, 3)
+  assert.equal(st.done, true)
+  assert.equal(st.fetched.length, 2)
+  same(st.fetched.map((x) => x.id), [10, 30])
+  assert.equal(st.fetched[0].status, "ready")
+  assert.equal(st.fetched[1].status, "ready")
+})
+
+test("review list handles retry-only-failed, removal discard, and Cancel unshared paths", () => {
+  const items = [
+    { key: "1", path: "/data/stage-1/a.epub", title: "A", author: "AA", status: "shared", error: "" },
+    { key: "2", path: "/data/stage-2/b.epub", title: "B", author: "BB", status: "failed", error: "Logos Storage did not answer." },
+    { key: "3", path: "/data/stage-3/c.epub", title: "C", author: "CC", status: "ready", error: "" },
+  ]
+
+  // Normal share skips already-shared items
+  same(c.reviewItemsToShare(items, false).map((j) => j.rowIndex), [1, 2])
+  // Retry-only-failed selects ONLY failed rows and reuses their staged path
+  const retry = c.reviewItemsToShare(items, true)
+  same(retry, [{ rowIndex: 1, title: "B", author: "BB", path: "/data/stage-2/b.epub" }])
+
+  // Cancel collects only unshared staged paths (never shared ones)
+  same(c.unsharedStagedPaths(items), ["/data/stage-2/b.epub", "/data/stage-3/c.epub"])
+
+  // Removing an unshared row yields its discardPath; removing a shared row never discards
+  const rmUnshared = c.removeReviewItem(items, 2)
+  assert.equal(rmUnshared.items.length, 2)
+  assert.equal(rmUnshared.discardPath, "/data/stage-3/c.epub")
+  const rmShared = c.removeReviewItem(items, 0)
+  assert.equal(rmShared.discardPath, "")
+
+  // Counts
+  same(c.batchShareCounts(items), { total: 3, shared: 1, failed: 1, pending: 1, sharing: 0, allShared: false })
+  same(c.batchShareCounts([{ status: "shared" }, { status: "shared" }]),
+       { total: 2, shared: 2, failed: 0, pending: 0, sharing: 0, allShared: true })
+})
+
+test("parseDoiLines accepts one DOI per line, deduplicates, flags invalid lines, and caps at 20", () => {
+  const parsed = c.parseDoiLines("  https://doi.org/10.1038/a1 \n\n10.1038/A1\nnot-a-doi\n10.1145/b2\n")
+  assert.equal(parsed.capped, false)
+  assert.equal(parsed.entries.length, 3)
+  same(parsed.entries[0], { raw: "https://doi.org/10.1038/a1", doi: "10.1038/a1", valid: true })
+  same(parsed.entries[1], { raw: "not-a-doi", doi: "", valid: false })
+  same(parsed.entries[2], { raw: "10.1145/b2", doi: "10.1145/b2", valid: true })
+
+  const many = Array.from({ length: 25 }, (_, i) => "10.1038/paper" + i).join("\n")
+  const capped = c.parseDoiLines(many)
+  assert.equal(capped.capped, true)
+  assert.equal(capped.entries.length, 20)
+  assert.match(capped.message, /20/)
+})
+
+test("background Storage pacing: no lookups while sharing, single in-flight slot even after Shelf timeout, and backoff up to 10 min", () => {
+  // Exponential backoff doubles from 30s and caps at 10 minutes (600000 ms)
+  assert.equal(c.bgRetryBackoffMs(1), 30000)
+  assert.equal(c.bgRetryBackoffMs(2), 60000)
+  assert.equal(c.bgRetryBackoffMs(3), 120000)
+  assert.equal(c.bgRetryBackoffMs(4), 240000)
+  assert.equal(c.bgRetryBackoffMs(5), 480000)
+  assert.equal(c.bgRetryBackoffMs(6), 600000)
+  assert.equal(c.bgRetryBackoffMs(12), 600000)
+
+  // No background lookup or size check while sharing
+  assert.equal(c.canStartBackgroundStorage({ storageRunning: true, shareActive: true, hasJob: false, bgSlot: null, now: 1000 }), false)
+  assert.equal(c.canStartBackgroundStorage({ storageRunning: true, shareActive: false, hasJob: false, bgSlot: null, now: 1000 }), true)
+  assert.equal(c.canStartBackgroundStorage({ storageRunning: false, shareActive: false, hasJob: false, bgSlot: null, now: 1000 }), false)
+  assert.equal(c.canStartBackgroundStorage({ storageRunning: true, shareActive: false, hasJob: true, bgSlot: null, now: 1000 }), false)
+  assert.equal(c.canStartBackgroundCheck({ shareActive: true }), false)
+  assert.equal(c.canStartBackgroundCheck({ shareActive: false }), true)
+
+  // Stale in-flight slot (Shelf stopped waiting at t=15s, Storage may still run until t=120s) blocks any new bg lookup
+  const timedOutSlot = { cid: "zDvSlow", kind: "manifest", startedAt: 1000, timedOut: true, holdUntil: 121000 }
+  assert.equal(c.isBgSlotBusy(timedOutSlot, 16000), true)
+  assert.equal(c.canStartBackgroundStorage({ storageRunning: true, shareActive: false, hasJob: false, bgSlot: timedOutSlot, now: 35000 }), false)
+  assert.equal(c.canStartBackgroundStorage({ storageRunning: true, shareActive: false, hasJob: false, bgSlot: timedOutSlot, now: 121000 }), true)
+
+  // pickDueBgRetry skips backed-off CIDs and picks due ones, reporting expired CIDs
+  const records = {
+    zDvSlow: { tries: 2, nextAt: 90000 },
+    zDvDone: { tries: 12, nextAt: 0 },
+    zDvReady: { tries: 1, nextAt: 40000 },
+    zDvFresh: { tries: 0, nextAt: 0 },
+  }
+  const pick1 = c.pickDueBgRetry(records, 50000, 12)
+  assert.equal(pick1.cid, "zDvFresh")
+  same(pick1.expired, ["zDvDone"])
+  const pick2 = c.pickDueBgRetry({ zDvSlow: records.zDvSlow, zDvReady: records.zDvReady }, 50000, 12)
+  assert.equal(pick2.cid, "zDvReady")
+  const pickNone = c.pickDueBgRetry({ zDvSlow: records.zDvSlow }, 50000, 12)
+  assert.equal(pickNone.cid, "")
+
+  // Share watchdog uses longer wait limit before Storage accepts upload, normal limit after
+  assert.equal(c.shareWatchIntervalMs("waiting", 60000, 180000), 180000)
+  assert.equal(c.shareWatchIntervalMs("upload", 60000, 180000), 60000)
+  assert.equal(c.shareWatchIntervalMs("waiting", 400, 180000), 180000)
+  assert.equal(c.shareWatchIntervalMs("upload", 400, 180000), 400)
+})

@@ -972,3 +972,30 @@ test("a PDF scrolls like a document when Basecamp has SandboxImages", () => {
   assert.match(main, /library\.isMine\(work\) \|\| \(fromMemory && library\.isKept\(work\)\)/)
   assert.match(main, /!library\.isMine\(work\) && !library\.isKept\(work\)\) \{[\s\S]*?disk\.forgetHold\(work\.cid/)
 })
+
+test("spine view ships BookSpine.qml with sandbox-safe imports, persists shelfView in existing Settings, and skips cover warming in Spines", () => {
+  const spine = readFileSync(new URL("../src/qml/BookSpine.qml", import.meta.url), "utf8")
+  const bookcase = readFileSync(new URL("../src/qml/Bookcase.qml", import.meta.url), "utf8")
+  const main = readFileSync(new URL("../src/qml/Main.qml", import.meta.url), "utf8")
+  const lib = readFileSync(new URL("../src/qml/Library.qml", import.meta.url), "utf8")
+
+  assert.deepEqual(spine.match(/^import .*$/gm), [
+    "import QtQuick 2.15",
+    'import "catalog.js" as Catalog',
+    'import "palette.js" as Palette',
+  ])
+  assert.doesNotMatch(spine, /XMLHttpRequest|Qt\.labs\.platform|Qt\.labs\.settings|QtMultimedia/)
+  assert.match(spine, /Accessible\.name:\s*Catalog\.spineAccessibleName\(work\)/)
+  assert.match(bookcase, /property string viewMode: "covers"/)
+  assert.match(bookcase, /BookSpine\s*\{/)
+  assert.match(bookcase, /objectName: "spineHoverTooltip"/)
+  assert.match(main, /objectName: "shelf\.viewSwitch"/)
+  assert.match(main, /objectName: "shelf\.view\.covers"/)
+  assert.match(main, /objectName: "shelf\.view\.spines"/)
+  assert.match(main, /viewMode: root\.shelfView/)
+  // Persist shelfView on the single existing Settings in Library.qml (never a second Settings in Main/Bookcase).
+  assert.match(lib, /property string shelfView: "covers"/)
+  assert.doesNotMatch(main, /\bSettings\s*\{/)
+  assert.doesNotMatch(bookcase, /\bSettings\s*\{/)
+  assert.doesNotMatch(spine, /\bSettings\s*\{/)
+})

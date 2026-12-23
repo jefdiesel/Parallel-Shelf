@@ -34,6 +34,7 @@ Item {
         cloth: pal.cloth
     })
     property string query: ""
+    property string shelfView: library ? library.savedShelfView() : "covers"
     property var shown: []
     property var shownMine: []
     property var coverShown: ({})
@@ -790,6 +791,17 @@ Item {
         disk.renderPage(cid, 0, 640, function () {}, { pathFor: root.pathFor })
     }
 
+    function setShelfView(mode) {
+        var next = Catalog.normalizeShelfView(mode)
+        if (library && typeof library.setSavedShelfView === "function")
+            library.setSavedShelfView(next)
+        if (root.shelfView !== next) {
+            root.shelfView = next
+            if (next === "covers")
+                root.paintAllCovers()
+        }
+    }
+
     // Books already on the shelf at the last refresh. Their cards look for
     // their own covers (when built, on their retry timers, and when a cover
     // source arrives), so a refresh paints only books that are new since.
@@ -861,6 +873,7 @@ Item {
         // Page 1 as the reader drew it (older covers were that page).
         if (ext === "pdf")
             add(SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry, SandboxImg.pageCacheKey(cid, 0, 640)))
+        add(SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry, "drawn:" + cid))
         var coverCid = Catalog.cleanText(work.cover, 200)
         if (coverCid)
             add(SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry, "cover:" + coverCid))
@@ -870,6 +883,12 @@ Item {
             add(SandboxImg.lookupCachedSandboxImage(root.sandboxImageRegistry,
                 Catalog.inlineCoverKey(inlinePng)))
         return urls
+    }
+
+    // The first cached cover picture for a book, or "" (the spine tooltip).
+    function cachedCoverUrlForWork(work) {
+        var urls = root.cachedCoverUrlsForWork(work)
+        return urls.length ? urls[0] : ""
     }
 
     // A card stays invisible until its cover picture has arrived. Do not
@@ -1091,7 +1110,8 @@ Item {
             root._dashInputs = dashInputs
             root.rebuildDashboard()
         }
-        root.paintAllCovers()
+        if (root.shelfView !== "spines")
+            root.paintAllCovers()
     }
 
     property var _dashInputs: null
@@ -2560,6 +2580,7 @@ Item {
             app: root
             library: root.library
             works: root.shownMine
+            viewMode: root.shelfView
             revealBatch: root.shelfRevealBatch
             heading: "Your Shelf"
             loadingLine: "Loading your books…"
@@ -2586,6 +2607,7 @@ Item {
             app: root
             library: root.library
             works: root.shownOthers
+            viewMode: root.shelfView
             revealBatch: root.shelfRevealBatch
             heading: "Parallel Shelf"
             loadingLine: "Looking for books from others…"
@@ -2800,17 +2822,114 @@ Item {
             objectName: "shelf.search"
             z: 9
             anchors.left: parent.left
-            anchors.right: parent.right
+            anchors.right: viewSwitch.left
             y: root.narrow ? (noticeText.visible ? noticeText.y + noticeText.height : gutenberg.y + gutenberg.height) + 10
                            : Math.max(96, gutenberg.y + gutenberg.height + 6,
                                       noticeText.visible ? noticeText.y + noticeText.height + 6 : 0)
             anchors.leftMargin: 18
-            anchors.rightMargin: 18
+            anchors.rightMargin: 8
             pal: root.roomPal
             placeholder: "Search titles and authors"
             onTextChanged: {
                 root.query = text
                 root.refresh()
+            }
+        }
+
+        Rectangle {
+            id: viewSwitch
+            objectName: "shelf.viewSwitch"
+            z: 9
+            anchors.right: parent.right
+            anchors.rightMargin: 18
+            y: search.y
+            height: search.height
+            width: viewSwitchRow.implicitWidth + 6
+            radius: 6
+            color: root.roomPal.white
+            border.width: 1
+            border.color: root.roomPal.line
+
+            Row {
+                id: viewSwitchRow
+                anchors.centerIn: parent
+                spacing: 2
+
+                Rectangle {
+                    id: coversBtn
+                    objectName: "shelf.view.covers"
+                    readonly property bool selected: root.shelfView !== "spines"
+                    width: Math.max(58, coversLabel.implicitWidth + 18)
+                    height: viewSwitch.height - 6
+                    radius: 4
+                    color: selected ? root.roomPal.teal
+                                    : (coversArea.containsMouse ? root.roomPal.paper : "transparent")
+                    border.width: activeFocus ? 2 : 0
+                    border.color: root.roomPal.ink
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Covers"
+                    Keys.onReturnPressed: root.setShelfView("covers")
+                    Keys.onEnterPressed: root.setShelfView("covers")
+                    Keys.onSpacePressed: root.setShelfView("covers")
+
+                    Text {
+                        id: coversLabel
+                        anchors.centerIn: parent
+                        text: "Covers"
+                        textFormat: Text.PlainText
+                        color: coversBtn.selected ? root.roomPal.white : root.roomPal.ink
+                        font.pixelSize: 12
+                        font.family: "Avenir Next"
+                        font.weight: coversBtn.selected ? Font.DemiBold : Font.Normal
+                    }
+
+                    MouseArea {
+                        id: coversArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.setShelfView("covers")
+                    }
+                }
+
+                Rectangle {
+                    id: spinesBtn
+                    objectName: "shelf.view.spines"
+                    readonly property bool selected: root.shelfView === "spines"
+                    width: Math.max(58, spinesLabel.implicitWidth + 18)
+                    height: viewSwitch.height - 6
+                    radius: 4
+                    color: selected ? root.roomPal.teal
+                                    : (spinesArea.containsMouse ? root.roomPal.paper : "transparent")
+                    border.width: activeFocus ? 2 : 0
+                    border.color: root.roomPal.ink
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Spines"
+                    Keys.onReturnPressed: root.setShelfView("spines")
+                    Keys.onEnterPressed: root.setShelfView("spines")
+                    Keys.onSpacePressed: root.setShelfView("spines")
+
+                    Text {
+                        id: spinesLabel
+                        anchors.centerIn: parent
+                        text: "Spines"
+                        textFormat: Text.PlainText
+                        color: spinesBtn.selected ? root.roomPal.white : root.roomPal.ink
+                        font.pixelSize: 12
+                        font.family: "Avenir Next"
+                        font.weight: spinesBtn.selected ? Font.DemiBold : Font.Normal
+                    }
+
+                    MouseArea {
+                        id: spinesArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.setShelfView("spines")
+                    }
+                }
             }
         }
 

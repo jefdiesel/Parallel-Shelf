@@ -426,6 +426,7 @@ Item {
         property string epoch: ""
         property string downloaded: ""
         property int textFontSize: 17
+        property string shelfView: "covers"
         property string readingPositions: ""
         property string overrides: ""
         property string withdrawn: ""
@@ -482,6 +483,14 @@ Item {
 
     function setSavedTextFontSize(px) {
         saved.textFontSize = Catalog.clampFontSize(px)
+    }
+
+    function savedShelfView() {
+        return Catalog.normalizeShelfView(saved.shelfView)
+    }
+
+    function setSavedShelfView(mode) {
+        saved.shelfView = Catalog.normalizeShelfView(mode)
     }
 
     function savedReadingPosition(cid) {
@@ -4125,6 +4134,7 @@ Item {
             epoch: saved.epoch,
             downloaded: saved.downloaded,
             textFontSize: saved.textFontSize,
+            shelfView: saved.shelfView,
             readingPositions: saved.readingPositions,
             overrides: saved.overrides,
             withdrawn: saved.withdrawn,
@@ -4145,6 +4155,7 @@ Item {
         saved.epoch = snap.epoch
         saved.downloaded = snap.downloaded
         saved.textFontSize = snap.textFontSize
+        saved.shelfView = snap.shelfView
         saved.readingPositions = snap.readingPositions
         saved.overrides = snap.overrides
         saved.withdrawn = snap.withdrawn

@@ -447,6 +447,10 @@ Item {
     property var myRetracts: []
     property var retractClaims: []
     property bool publisherLoadDone: false
+    property bool publisherLoadInFlight: false
+    property int identityLoadTries: 0
+    property bool publisherWriting: false
+    property bool publisherWriteAgain: false
     // A new signing key is asked of the core (newSeed). While that call is
     // out nothing else asks; after a failure the app says so and waits.
     property bool identityRequesting: false
@@ -585,6 +589,8 @@ Item {
         // Test installs make keys too (FakeBasecamp answers newSeed);
         // persistPublisher() is what skips saving them.
         if (identityRequesting) return
+        if (!publisherLoadDone) return
+        if (!isSettingsTestOrg() && !identityPath()) return
         if (!lib.bridge) {
             // findBridge() asks again once Basecamp's modules can be called.
             identityWantsSeed = true
@@ -634,9 +640,21 @@ Item {
         var path = identityPath()
         if (!path || !files || typeof files.writeAll !== "function")
             return
+        if (publisherWriting) {
+            publisherWriteAgain = true
+            return
+        }
         var doc = Catalog.identityDocument(ident)
+        publisherWriting = true
         files.ensureDir(path, function () {
-            files.writeAll(path, doc, function () {})
+            var target = identityPath() || path
+            files.writeAll(target, doc, function () {
+                publisherWriting = false
+                if (publisherWriteAgain) {
+                    publisherWriteAgain = false
+                    persistPublisher()
+                }
+            })
         })
         persistSignState()
     }
@@ -661,7 +679,8 @@ Item {
             Catalog.cryptoSignedSnapshot(96))
         signStateWriting = true
         files.ensureDir(path, function () {
-            files.writeAll(path, doc, function () {
+            var target = signStatePath() || path
+            files.writeAll(target, doc, function () {
                 signStateWriting = false
                 if (signStateAgain) {
                     signStateAgain = false
@@ -671,37 +690,46 @@ Item {
         })
     }
 
-    function loadPublisherFromDisk() {
-        if (isSettingsTestOrg()) {
-            publisherLoadDone = true
+    // Ask the core for its real data folder before reading or writing the
+    // signing identity: on a real Basecamp StandardPaths can be empty or
+    // point at a different folder than the core's module_data directory.
+    function ensureCoreDataDir(done) {
+        if (files && files.coreDataDir) {
+            done(files.coreDataDir)
             return
         }
-        if (publisher && publisher.seed) {
-            publisherLoadDone = true
-            afterIdentityReady()
+        if (!files || !(lib.bridge || lib.host)) {
+            done("")
             return
         }
-        var path = identityPath()
-        if (!path || !files || typeof files.readAll !== "function") {
-            publisherLoadDone = true
-            afterIdentityReady()
-            return
+        function tryMkdir() {
+            call("parallel_shelf_core", "mkdir", [""], function (r) {
+                var dir = Catalog.pathOf(r && r.value).replace(/\/+$/, "")
+                if (r && r.ok && dir && dir.charAt(0) === "/" && !Catalog.isGlobalTmp(dir)
+                        && !isForbiddenWritePath(dir)) {
+                    files.rememberCoreDataDir(dir, true)
+                    done(files.coreDataDir || dir)
+                    return
+                }
+                done("")
+            }, 15000)
         }
-        files.readAll(path, 0, function () {}, function (bytes) {
-            var ident = Catalog.readIdentity(bytes)
-            if (ident) {
-                if (publisher && publisher.seed && publisher.pub === ident.pub)
-                    publisher = Catalog.mergeOwnedIdentities(ident, publisher)
-                else if (!(publisher && publisher.seed))
-                    publisher = ident
+        call("parallel_shelf_core", "holdFile", ["data-root"], function (hr) {
+            var p = Catalog.pathOf(hr && hr.value)
+            var hdir = Catalog.folderOf(p).replace(/\/+$/, "")
+            if (hr && hr.ok && hdir && hdir.charAt(0) === "/" && !Catalog.isGlobalTmp(hdir)
+                    && !isForbiddenWritePath(hdir)) {
+                files.rememberCoreDataDir(hdir, true)
+                done(files.coreDataDir || hdir)
+                return
             }
-            publisherLoadDone = true
-            if (!publisher)
-                ensurePublisherSync()
-            afterIdentityReady()
-        })
+            tryMkdir()
+        }, 15000)
+    }
+
+    function readSignStateFromDisk() {
         var statePath = signStatePath()
-        if (!statePath) {
+        if (!statePath || !files || typeof files.readAll !== "function") {
             loadLastParallelShelf()
             return
         }
@@ -716,6 +744,87 @@ Item {
                 pendingRetractsJson = state.pending
             flushPendingRetracts()
             loadLastParallelShelf()
+        })
+    }
+
+    function loadPublisherFromDisk() {
+        if (publisherLoadDone || publisherLoadInFlight)
+            return
+        if (isSettingsTestOrg()) {
+            publisherLoadDone = true
+            return
+        }
+        if (publisher && publisher.seed) {
+            publisherLoadDone = true
+            afterIdentityReady()
+            return
+        }
+        if (!(lib.bridge || lib.host))
+            return
+        if (!files || typeof files.readAll !== "function")
+            return
+        publisherLoadInFlight = true
+        function retryLoad(why) {
+            publisherLoadInFlight = false
+            if (identityLoadTries < 8) {
+                identityLoadTries++
+                lib.afterMs(1000 * identityLoadTries, lib.loadPublisherFromDisk)
+                return
+            }
+            var msg = "Could not read your signing key folder: Parallel Shelf Core did not answer. "
+                + "Restart Basecamp to try again."
+            identityError = msg
+            stampLog(msg, String(why || "no data folder"))
+            identityFailed(msg)
+        }
+        function finishLoad(ident) {
+            if (ident) {
+                if (publisher && publisher.seed && publisher.pub === ident.pub)
+                    publisher = Catalog.mergeOwnedIdentities(ident, publisher)
+                else if (!(publisher && publisher.seed))
+                    publisher = ident
+            }
+            publisherLoadInFlight = false
+            identityLoadTries = 0
+            publisherLoadDone = true
+            if (!publisher)
+                ensurePublisherSync()
+            afterIdentityReady()
+            readSignStateFromDisk()
+        }
+        ensureCoreDataDir(function (dir) {
+            var path = dir ? identityPath() : ""
+            if (!path) {
+                retryLoad("no data folder")
+                return
+            }
+            call("parallel_shelf_core", "fileSize", [path], function (stat) {
+                if (!stat || !stat.ok) {
+                    var err = stat && stat.error ? String(stat.error) : ""
+                    if (missingDestStat(err)) {
+                        finishLoad(null)
+                        return
+                    }
+                    retryLoad(err || "fileSize failed")
+                    return
+                }
+                var n = Number(stat.value) || 0
+                if (!(n > 0)) {
+                    finishLoad(null)
+                    return
+                }
+                if (typeof files.forgetSize === "function")
+                    files.forgetSize(path)
+                if (typeof files.remember === "function")
+                    files.remember(path, n)
+                files.readAll(path, n, function () {}, function (bytes) {
+                    if (!bytes || bytes.length < n) {
+                        retryLoad("readAll incomplete")
+                        return
+                    }
+                    finishLoad(Catalog.readIdentity(bytes))
+                })
+            }, 15000)
         })
     }
 
@@ -1333,7 +1442,9 @@ Item {
         }
         if (bridge) {
             bridgeSearch.stop()
-            if (identityWantsSeed)
+            if (!publisherLoadDone)
+                loadPublisherFromDisk()
+            else if (identityWantsSeed)
                 requestSecureIdentity()
             restoreShelf()
             listen()

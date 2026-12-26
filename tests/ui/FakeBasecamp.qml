@@ -17,6 +17,8 @@ Item {
     property var app                          // the screen that receives events
     property bool storageInstalled: true
     property bool deliveryInstalled: true
+    property bool noHatch: false        // a core from before the hatch had a sound of its own
+    property int soundsTooSoon: 0       // so many sounds are refused as too soon
     property bool noMusic: false                    // a core from before the party had music
     property bool oldCore: false                    // a core from before the room: it cannot hold the pointer
     property int pointerAsks: 0
@@ -929,8 +931,9 @@ Item {
         }
         if (method === "playSound") {
             if (wrong(method, args, ["string"])) return failed("bad arguments")
-            if (["chime", "purr", "meow", "trill", "chirrup", "step1", "step2", "step3", "step4", "dart", "squeak1", "squeak2", "squeak3", "notes-up", "notes-down", "party", "party-off"].indexOf(args[0]) < 0) return failed("There is no such sound.")
+            if (["chime", "purr", "meow", "trill", "chirrup", "step1", "step2", "step3", "step4", "dart", "squeak1", "squeak2", "squeak3", "notes-up", "notes-down", "party", "party-off"].concat(fake.noHatch ? [] : ["hatch"]).indexOf(args[0]) < 0) return failed("There is no such sound.")
             if (fake.noMusic && /^(party|notes)/.test(args[0])) return failed("There is no such sound.")
+            if (fake.soundsTooSoon > 0) { fake.soundsTooSoon--; return failed("Asked too soon after the last time.") }
             fake.soundsPlayed = fake.soundsPlayed.concat([args[0]])
             return ok(true)
         }

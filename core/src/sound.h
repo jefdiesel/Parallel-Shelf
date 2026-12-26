@@ -13,6 +13,7 @@
 #include <QVector>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstdint>
@@ -246,13 +247,27 @@ inline std::vector<double> parallelShelfSqueak(int which)
     return out;
 }
 
-// One of the room's sounds as a WAV file's bytes. level: for the footsteps, the dart and the mouse, where the player cannot turn them down.
+// The same sound, so much quieter.
+inline QByteArray parallelShelfQuieter(QByteArray pcm, double level)
+{
+    for (qsizetype i = 0; i + 1 < pcm.size(); i += 2) {
+        const qint16 s = qint16(std::lround(level * qint16(quint16(uchar(pcm[i])) | quint16(uchar(pcm[i + 1]) << 8))));
+        pcm[i] = char(s & 0xff);
+        pcm[i + 1] = char((s >> 8) & 0xff);
+    }
+    return pcm;
+}
+
+// How loud the cat is: her lines, whichever voice says them, and her purr, meow, trill and chirrup.
+constexpr double kParallelShelfCatTalk = 0.7, kParallelShelfCat = 0.5;
+
+// One of the room's sounds as a WAV file's bytes. level: for the footsteps, the dart, the mouse and the cat, where the player cannot turn them down.
 inline QByteArray parallelShelfSoundBytes(const QString &name, double level = 1.0)
 {
     int recorded = 0;
     const QByteArray voice = parallelShelfCatVoice(name, &recorded);       // her voice is a recording
     if (!voice.isEmpty())
-        return parallelShelfWav(voice, recorded);
+        return parallelShelfWav(level < 1.0 ? parallelShelfQuieter(voice, level) : voice, recorded);
     const int rate = 22050;
     QByteArray pcm;
     auto put = [&pcm](double v) {
@@ -263,9 +278,18 @@ inline QByteArray parallelShelfSoundBytes(const QString &name, double level = 1.
         pcm.append(char((s >> 8) & 0xff));
     };
     const double tau = 6.283185307179586;
-    if (name == QLatin1String("chime")) {
-        // Two notes of a small bell, the second a fourth above the first.
-        const int n = int(rate * 1.25);
+    if (name == QLatin1String("chime") || name == QLatin1String("hatch")) {
+        // Two notes of a small bell, the second a fourth above the first. At the hatch its wooden lid falls to before them:
+        // two dull knocks, the second the lid settling.
+        const bool lid = name == QLatin1String("hatch");
+        const double ring = lid ? 0.30 : 0.0;
+        const int n = int(rate * (1.25 + ring));
+        auto knock = [tau](double u, double hz) {
+            if (u < 0.0) return 0.0;
+            const double rise = 1.0 - std::exp(-u * 700.0);
+            return rise * (0.55 * std::sin(tau * hz * u) * std::exp(-u * 34.0) + 0.30 * std::sin(tau * hz * 2.31 * u) * std::exp(-u * 48.0)
+                           + 0.22 * std::sin(tau * hz * 4.07 * u) * std::exp(-u * 75.0) + 0.12 * std::sin(tau * hz * 7.3 * u) * std::exp(-u * 130.0));
+        };
         for (int i = 0; i < n; ++i) {
             const double t = double(i) / rate;
             double v = 0.0;
@@ -276,8 +300,9 @@ inline QByteArray parallelShelfSoundBytes(const QString &name, double level = 1.
                 return env * (0.60 * std::sin(tau * hz * u) + 0.26 * std::sin(tau * hz * 2.76 * u) * std::exp(-u * 9.0)
                               + 0.14 * std::sin(tau * hz * 5.40 * u) * std::exp(-u * 16.0));
             };
-            v += 0.50 * bell(0.0, 1318.5);
-            v += 0.50 * bell(0.18, 1760.0);
+            v += 0.50 * bell(ring, 1318.5);
+            v += 0.50 * bell(ring + 0.18, 1760.0);
+            if (lid) v += 0.62 * knock(t, 236.0) + 0.30 * knock(t - 0.105, 268.0);
             put(v * 1.25);
         }
     } else if (name.startsWith(QLatin1String("step"))) {
@@ -377,7 +402,7 @@ inline bool parallelShelfPartyFile(bool on, const QString &tool, const QString &
 }
 #endif
 
-// Plays one of the room's own sounds: "chime", "dart", "squeak1" to "squeak3" (the mouse), "notes-up" and "notes-down" (the privacy switch), "party" and "party-off" (its music), "purr", "meow", "trill", "chirrup", and "step1" to "step4" (your own footsteps). dir: this core's own folder, where the sound's file is kept.
+// Plays one of the room's own sounds: "chime", "hatch" (a book has come), "dart", "squeak1" to "squeak3" (the mouse), "notes-up" and "notes-down" (the privacy switch), "party" and "party-off" (its music), "purr", "meow", "trill", "chirrup", and "step1" to "step4" (your own footsteps). dir: this core's own folder, where the sound's file is kept.
 inline bool parallelShelfPlaySound(const QString &name, const QString &dir, QString *errOut = nullptr)
 {
     auto fail = [errOut](const QString &why) { if (errOut) *errOut = why; return false; };
@@ -386,14 +411,15 @@ inline bool parallelShelfPlaySound(const QString &name, const QString &dir, QStr
                                        QStringLiteral("step2"), QStringLiteral("step3"), QStringLiteral("step4"),
                                        QStringLiteral("dart"), QStringLiteral("notes-up"), QStringLiteral("notes-down"),
                                        QStringLiteral("squeak1"), QStringLiteral("squeak2"), QStringLiteral("squeak3"),
-                                       QStringLiteral("party"), QStringLiteral("party-off") };
+                                       QStringLiteral("party"), QStringLiteral("party-off"), QStringLiteral("hatch") };
     if (!known.contains(name))
         return fail(QStringLiteral("There is no such sound."));
     // (Footsteps keep their own time: two a second at a walk, and they must not push her voice or the chime out.)
     const bool step = name.startsWith(QLatin1String("step"));
     const bool dart = name == QLatin1String("dart"), notes = name.startsWith(QLatin1String("notes")), party = name.startsWith(QLatin1String("party")), mouse = name.startsWith(QLatin1String("squeak"));
-    static QElapsedTimer last, lastStep, lastDart, lastNotes, lastMouse;
-    if (!party && parallelShelfSoundTooSoon(step ? lastStep : dart ? lastDart : notes ? lastNotes : mouse ? lastMouse : last, step ? 170 : 250))
+    const bool hatch = name == QLatin1String("hatch"), cat = !step && !dart && !notes && !party && !mouse && !hatch && name != QLatin1String("chime");
+    static QElapsedTimer last, lastStep, lastDart, lastNotes, lastMouse, lastHatch;
+    if (!party && parallelShelfSoundTooSoon(step ? lastStep : dart ? lastDart : notes ? lastNotes : mouse ? lastMouse : hatch ? lastHatch : last, step ? 170 : 250))
         return fail(QStringLiteral("Asked too soon after the last time."));
     const QString take = step ? parallelShelfNextStep(name) : name;
 #ifdef __APPLE__
@@ -416,7 +442,7 @@ inline bool parallelShelfPlaySound(const QString &name, const QString &dir, QStr
     const int rate = int(head[24]) | (int(head[25]) << 8) | (int(head[26]) << 16);
     // (no two steps, no two darts and no two squeaks quite alike: a little quicker or slower, a little lighter or heavier)
     const double pace = step || dart || mouse ? 0.97 + 0.07 * QRandomGenerator::global()->generateDouble() : 1.0;
-    const double loud = step || dart ? 0.031 + 0.010 * QRandomGenerator::global()->generateDouble() : notes ? 0.05 : 0.75;                  // (the mouse is played as the cat is)
+    const double loud = step || dart ? 0.031 + 0.010 * QRandomGenerator::global()->generateDouble() : notes ? 0.05 : cat ? kParallelShelfCat : 0.75;
     if (!ParallelShelfPlayer::one().play(wav.mid(44), int(rate * pace), loud))
         return fail(QStringLiteral("The sound could not be played."));
     return true;
@@ -431,12 +457,12 @@ inline bool parallelShelfPlaySound(const QString &name, const QString &dir, QStr
     if (party)
         return parallelShelfPartyFile(name == QLatin1String("party"), tool, QDir(dir).filePath(QStringLiteral("room-party-1.wav")), errOut);
     // (the file's name carries the making's version: a sound remade to the same length must still be written anew)
-    const QString path = QDir(dir).filePath(QStringLiteral("room-") + take + QStringLiteral("-5.wav"));
+    const QString path = QDir(dir).filePath(QStringLiteral("room-") + take + QStringLiteral("-6.wav"));
     // (made once per run: a footstep comes twice a second, and working one out again each time holds up the core)
     static QStringList made;
     const QFileInfo have(path);
     if (!have.isFile() || !made.contains(path)) {
-        const QByteArray bytes = parallelShelfSoundBytes(take, notes ? 0.067 : mouse ? 1.0 : 0.048);            // (as far below the chime as on a Mac)
+        const QByteArray bytes = parallelShelfSoundBytes(take, notes ? 0.067 : mouse ? 1.0 : cat ? kParallelShelfCat / 0.75 : 0.048);            // (as far below the chime as on a Mac)
         if (have.size() != bytes.size()) {
             QFile f(path);
             if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(bytes) != bytes.size())
@@ -525,7 +551,7 @@ inline bool parallelShelfSayRecorded(const QByteArray &pcm, int rate, const QStr
     parallelShelfHush();
 #ifdef __APPLE__
     Q_UNUSED(dir);
-    ParallelShelfPlayer::one().say(pcm, rate, 1.0);
+    ParallelShelfPlayer::one().say(pcm, rate, kParallelShelfCatTalk);
     return true;
 #else
     const QString tool = parallelShelfSoundTool({ QStringLiteral("/usr/bin/paplay"), QStringLiteral("/usr/bin/pw-play"),
@@ -537,7 +563,7 @@ inline bool parallelShelfSayRecorded(const QByteArray &pcm, int rate, const QStr
     const QString path = QDir(dir).filePath(QStringLiteral("room-line.wav"));
     QFile::remove(path);                                                 // (one that is still being read keeps its own)
     QFile f(path);
-    const QByteArray wav = parallelShelfWav(pcm, rate);
+    const QByteArray wav = parallelShelfWav(parallelShelfQuieter(pcm, kParallelShelfCatTalk), rate);
     if (!f.open(QIODevice::WriteOnly) || f.write(wav) != wav.size())
         return fail(QStringLiteral("The sound could not be written."));
     f.close();
@@ -557,7 +583,9 @@ inline bool parallelShelfSayRecorded(const QByteArray &pcm, int rate, const QStr
 
 // Says a few sentences aloud in the system's own voice. Only one voice at a time: whatever was still
 // being said is cut off first, so two lines never talk over each other. Empty text only stops it.
-inline bool parallelShelfSpeak(const QString &text, QString *errOut = nullptr)
+// The Mac's voice has no volume of its own: it writes the line to a file in `dir`, and the core's player plays that while
+// it is being written. Where nothing comes out of that, the next lines are said straight away, as loud as the system has it.
+inline bool parallelShelfSpeak(const QString &text, const QString &dir, QString *errOut = nullptr)
 {
     auto fail = [errOut](const QString &why) { if (errOut) *errOut = why; return false; };
     const QString words = parallelShelfSpokenWords(text);
@@ -572,12 +600,24 @@ inline bool parallelShelfSpeak(const QString &text, QString *errOut = nullptr)
     QStringList args;
 #ifdef __APPLE__
     const QString tool = parallelShelfSoundTool({ QStringLiteral("/usr/bin/say") });
-    args << QStringLiteral("-r") << QStringLiteral("190") << words;
+    static std::atomic<bool> toFile{ true };
+    static int turn = 0;
+    const bool file = toFile && !dir.isEmpty() && QDir().mkpath(dir);
+    const QString path = QDir(dir).filePath(QStringLiteral("room-said-%1.wav").arg(++turn));
+    args << QStringLiteral("-r") << QStringLiteral("190");
+    if (file) {
+        QFile::remove(path);
+        args << QStringLiteral("-o") << path << QStringLiteral("--file-format=WAVE") << QStringLiteral("--data-format=LEI16@22050");
+    }
+    args << words;
 #else
+    Q_UNUSED(dir);
     const QString tool = parallelShelfSoundTool({ QStringLiteral("/usr/bin/spd-say"), QStringLiteral("/usr/bin/espeak-ng"),
                                                   QStringLiteral("/usr/bin/espeak") });
     if (tool.endsWith(QLatin1String("spd-say")))
-        args << QStringLiteral("--wait");                               // until it is said, as the others do
+        args << QStringLiteral("--wait") << QStringLiteral("-i") << QStringLiteral("-20");     // until it is said, as the others do
+    else
+        args << QStringLiteral("-a") << QString::number(int(100 * kParallelShelfCatTalk));
     args << words;
 #endif
     if (tool.isEmpty())
@@ -594,7 +634,10 @@ inline bool parallelShelfSpeak(const QString &text, QString *errOut = nullptr)
     voice.pid = pid;
     voice.at.start();
 #ifdef __APPLE__
-    ParallelShelfPlayer::one().talking(pid);                            // (the party's music goes down for her)
+    if (file)
+        ParallelShelfPlayer::one().sayFile(path, pid, kParallelShelfCatTalk, [](bool any) { if (!any) toFile = false; });
+    else
+        ParallelShelfPlayer::one().talking(pid);                        // (the party's music goes down for her)
 #endif
     return true;
 }

@@ -673,7 +673,7 @@ std::string ParallelShelfCoreImpl::roomWindow(const std::string& what, const std
 std::string ParallelShelfCoreImpl::speak(const std::string& text)
 {
     QString err;
-    if (!parallelShelfSpeak(QString::fromStdString(text), &err))
+    if (!parallelShelfSpeak(QString::fromStdString(text), parallelShelfSoundFolder(), &err))
         return reply(false, QJsonValue(), err);
     return reply(true, QJsonValue(true), QString());
 }

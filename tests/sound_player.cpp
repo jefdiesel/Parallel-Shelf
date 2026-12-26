@@ -65,7 +65,7 @@ int main()
     CHECK(!m.add(full, 0, 1.0));
 
     // Every sound of the room is there, with its rate where the player reads it, and can be heard.
-    for (const char *name : { "chime", "purr", "meow", "trill", "chirrup", "step1", "step2", "step3", "step4", "step5", "step6", "dart", "squeak1", "squeak2", "squeak3", "notes-up", "notes-down", "party" }) {
+    for (const char *name : { "chime", "hatch", "purr", "meow", "trill", "chirrup", "step1", "step2", "step3", "step4", "step5", "step6", "dart", "squeak1", "squeak2", "squeak3", "notes-up", "notes-down", "party" }) {
         const QByteArray wav = parallelShelfSoundBytes(QString::fromLatin1(name));
         CHECK(wav.size() > 44);
         const auto *head = reinterpret_cast<const unsigned char *>(wav.constData());
@@ -135,8 +135,6 @@ int main()
         heard << take;
     }
     CHECK(QSet<QString>(heard.begin(), heard.end()).size() == 6);
-    std::puts("sound_player: ok");
-    return 0;
     // A recorded line: one at a time, told while it lasts, the music low under it; hushed, it is gone in a hundredth of a second, without a click.
     {
         ParallelShelfMixer v;
@@ -167,4 +165,53 @@ int main()
         int top = 0; for (int i = 30000; i < 40000; ++i) top = std::max(top, std::abs(int(out[size_t(i)])));
         CHECK(top > 2500 && top < 3600);
     }
+
+    // A line that is still being made: played as it comes, it waits where it runs dry and goes on; whole, it is the same as at once.
+    {
+        ParallelShelfMixer v;
+        const QByteArray all = tone(22050, 500.0, 0.6, 0.5);
+        v.say(QByteArray(), 22050, 0.7, true);
+        CHECK(v.saying() && !v.silent());
+        v.fill(out.data(), 960, 48000);
+        for (int i = 0; i < 960; ++i) CHECK(out[size_t(i)] == 0);
+        v.sayMore(all.left(10000), false);
+        v.sayMore(all.mid(10000), true);
+        v.fill(out.data(), 24000, 48000);
+        v.say(all, 22050, 0.7);
+        v.fill(pieces.data(), 24000, 48000);
+        CHECK(std::equal(out.begin(), out.begin() + 24000, pieces.begin()));
+        v.say(all.left(4410), 22050, 0.7, true);                 // a tenth of a second, and then nothing for a while
+        v.fill(out.data(), 9600, 48000);
+        CHECK(v.saying() && out[9000] == 0);
+        v.sayMore(all.mid(4410), true);
+        v.fill(out.data(), 24000, 48000);
+        CHECK(v.saying());
+        v.fill(out.data(), 960, 48000);
+        CHECK(!v.saying() && v.silent());
+        v.say(QByteArray(), 22050, 0.7, true);
+        v.hush();
+        v.sayMore(all, false);                                   // (too late: she was hushed)
+        CHECK(!v.saying() && v.silent());
+    }
+    // Where the sound begins in a file: behind whatever else is in front of it, and not known before that has been written.
+    {
+        int rate = 0;
+        const QByteArray plain = parallelShelfWav(tone(24000, 500.0, 0.1, 0.5), 24000);
+        CHECK(parallelShelfWavStart(plain, &rate) == 44 && rate == 24000);
+        const QByteArray filled = plain.left(36) + QByteArray("FLLR\x0a\0\0\0", 8) + QByteArray(10, '\0') + plain.mid(36);
+        CHECK(parallelShelfWavStart(filled, &rate) == 62);
+        CHECK(parallelShelfWavStart(filled.left(60), &rate) == 0 && parallelShelfWavStart(QByteArray(), &rate) == 0);
+        QByteArray two = plain; two[22] = 2;
+        CHECK(parallelShelfWavStart(two, &rate) == 0);
+    }
+    // The hatch: the lid first and the same two notes after it, and nothing cut off at the top. The cat's own sounds can be made quieter.
+    {
+        const QByteArray chime = parallelShelfSoundBytes("chime").mid(44), hatch = parallelShelfSoundBytes("hatch").mid(44);
+        CHECK(hatch.size() > chime.size() + 12000);
+        const auto top = [](const QByteArray &pcm) { int t = 0; for (qsizetype i = 0; i + 1 < pcm.size(); i += 2) t = std::max(t, std::abs(int(qint16(quint16(uchar(pcm[i])) | quint16(uchar(pcm[i + 1]) << 8))))); return t; };
+        CHECK(top(hatch.left(8000)) > 8000 && top(hatch) < 32000);
+        CHECK(std::abs(top(parallelShelfSoundBytes("meow", 0.5).mid(44)) * 2 - top(parallelShelfSoundBytes("meow").mid(44))) < 4);
+    }
+    std::puts("sound_player: ok");
+    return 0;
 }

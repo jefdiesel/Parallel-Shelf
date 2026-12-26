@@ -541,12 +541,16 @@ Item {
     // False once the core says this system has none, so the room stops asking.
     property bool soundWorks: true
     property bool voiceWorks: true
-    // (one at a time: while the core is busy a footstep is left out, and of the others the last one waits, for as long as it still fits what you see)
+    // (one at a time: while the core is busy a footstep is left out, and of the others the last one waits, for as long as it still fits what you see.
+    // The hatch says that a book has come: it waits longer, nothing takes its place, and refused as too soon it is asked for again)
     property bool soundAsked: false
     property var soundNext: null
     function playSound(name) {
         if (!soundWorks) return
-        if (soundAsked) { if (!/^step/.test(name)) soundNext = { name: String(name), at: Date.now() }; return }
+        if (soundAsked) {
+            if (!/^step/.test(name) && !(soundNext && soundNext.name === "hatch")) soundNext = { name: String(name), at: Date.now() }
+            return
+        }
         soundAsked = true
         call("parallel_shelf_core", "playSound", [String(name)], function (r) {
             soundAsked = false
@@ -554,10 +558,13 @@ Item {
                 if (soundWorks) log("sound: " + String(r.error))
                 soundWorks = false
             }
-            var next = soundNext; soundNext = null
-            if (next && Date.now() - next.at < 600) playSound(next.name)
+            var why = String(r && r.error || ""), next = soundNext; soundNext = null
+            if (name === "hatch" && /no such sound/i.test(why)) { playSound("chime"); return }      // (an older core)
+            if (name === "hatch" && /too soon/i.test(why) && !hatchAgain.running) hatchAgain.restart()
+            if (next && Date.now() - next.at < (next.name === "hatch" ? 4000 : 600)) playSound(next.name)
         }, 3000)
     }
+    property Timer hatchAgain: Timer { interval: 300; onTriggered: lib.playSound("hatch") }
     // The party's music, on or off. The core ends it by itself when nobody asks for it any more, so while it is on it is
     // asked for again and again; "off" is said until the core has heard it.
     property bool musicOn: false

@@ -260,8 +260,10 @@ inline QByteArray parallelShelfQuieter(QByteArray pcm, double level)
 
 // How loud the cat is: her lines, whichever voice says them, and her purr, meow, trill and chirrup.
 constexpr double kParallelShelfCatTalk = 0.7, kParallelShelfCat = 0.5;
+// How loud everything else is: a share of what each sound has by itself, so that they keep their balance.
+constexpr double kParallelShelfRoom = 0.7;
 
-// One of the room's sounds as a WAV file's bytes. level: for the footsteps, the dart, the mouse and the cat, where the player cannot turn them down.
+// One of the room's sounds as a WAV file's bytes. level: for the footsteps, the dart, the mouse, the bell and the cat, where the player cannot turn them down.
 inline QByteArray parallelShelfSoundBytes(const QString &name, double level = 1.0)
 {
     int recorded = 0;
@@ -303,7 +305,7 @@ inline QByteArray parallelShelfSoundBytes(const QString &name, double level = 1.
             v += 0.50 * bell(ring, 1318.5);
             v += 0.50 * bell(ring + 0.18, 1760.0);
             if (lid) v += 0.62 * knock(t, 236.0) + 0.30 * knock(t - 0.105, 268.0);
-            put(v * 1.25);
+            put(v * 1.25 * level);
         }
     } else if (name.startsWith(QLatin1String("step"))) {
         // Six of them, three of each foot (left first), picked for being alike and yet not the same.
@@ -360,7 +362,7 @@ inline bool parallelShelfSoundTooSoon(QElapsedTimer &last, qint64 ms)
 // The party's music, on or off. The room asks for it again every few seconds for as long as the party lasts, and
 // without that it ends by itself. It is soft, and a quarter of that while Bagira talks. (Elsewhere than on a Mac a
 // program plays it from a file, and cannot be turned down in between: there it is as soft all the time.)
-constexpr double kParallelShelfMusic = 0.083, kParallelShelfMusicLow = 0.021, kParallelShelfMusicSeconds = 20.0;
+constexpr double kParallelShelfMusic = 0.083 * kParallelShelfRoom, kParallelShelfMusicLow = 0.021 * kParallelShelfRoom, kParallelShelfMusicSeconds = 20.0;
 #ifndef __APPLE__
 inline bool parallelShelfPartyFile(bool on, const QString &tool, const QString &path, QString *errOut)
 {
@@ -442,7 +444,7 @@ inline bool parallelShelfPlaySound(const QString &name, const QString &dir, QStr
     const int rate = int(head[24]) | (int(head[25]) << 8) | (int(head[26]) << 16);
     // (no two steps, no two darts and no two squeaks quite alike: a little quicker or slower, a little lighter or heavier)
     const double pace = step || dart || mouse ? 0.97 + 0.07 * QRandomGenerator::global()->generateDouble() : 1.0;
-    const double loud = step || dart ? 0.031 + 0.010 * QRandomGenerator::global()->generateDouble() : notes ? 0.05 : cat ? kParallelShelfCat : 0.75;
+    const double loud = cat ? kParallelShelfCat : kParallelShelfRoom * (step || dart ? 0.031 + 0.010 * QRandomGenerator::global()->generateDouble() : notes ? 0.05 : 0.75);
     if (!ParallelShelfPlayer::one().play(wav.mid(44), int(rate * pace), loud))
         return fail(QStringLiteral("The sound could not be played."));
     return true;
@@ -455,14 +457,14 @@ inline bool parallelShelfPlaySound(const QString &name, const QString &dir, QStr
         return fail(QStringLiteral("Sound cannot be played on this machine."));
     QDir().mkpath(dir);
     if (party)
-        return parallelShelfPartyFile(name == QLatin1String("party"), tool, QDir(dir).filePath(QStringLiteral("room-party-1.wav")), errOut);
+        return parallelShelfPartyFile(name == QLatin1String("party"), tool, QDir(dir).filePath(QStringLiteral("room-party-2.wav")), errOut);
     // (the file's name carries the making's version: a sound remade to the same length must still be written anew)
     const QString path = QDir(dir).filePath(QStringLiteral("room-") + take + QStringLiteral("-6.wav"));
     // (made once per run: a footstep comes twice a second, and working one out again each time holds up the core)
     static QStringList made;
     const QFileInfo have(path);
     if (!have.isFile() || !made.contains(path)) {
-        const QByteArray bytes = parallelShelfSoundBytes(take, notes ? 0.067 : mouse ? 1.0 : cat ? kParallelShelfCat / 0.75 : 0.048);            // (as far below the chime as on a Mac)
+        const QByteArray bytes = parallelShelfSoundBytes(take, cat ? kParallelShelfCat / 0.75 : kParallelShelfRoom * (notes ? 0.067 : step || dart ? 0.048 : 1.0));            // (as far below the chime as on a Mac)
         if (have.size() != bytes.size()) {
             QFile f(path);
             if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(bytes) != bytes.size())

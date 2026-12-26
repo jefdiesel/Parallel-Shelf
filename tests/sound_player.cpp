@@ -210,6 +210,8 @@ int main()
         CHECK(hatch.size() > chime.size() + 12000);
         const auto top = [](const QByteArray &pcm) { int t = 0; for (qsizetype i = 0; i + 1 < pcm.size(); i += 2) t = std::max(t, std::abs(int(qint16(quint16(uchar(pcm[i])) | quint16(uchar(pcm[i + 1]) << 8))))); return t; };
         CHECK(top(hatch.left(8000)) > 8000 && top(hatch) < 32000);
+        for (const char *name : { "chime", "hatch", "squeak1", "dart", "step1", "notes-up", "party" })
+            CHECK(std::abs(top(parallelShelfSoundBytes(name, 0.5).mid(44)) * 2 - top(parallelShelfSoundBytes(name).mid(44))) < 4);
         CHECK(std::abs(top(parallelShelfSoundBytes("meow", 0.5).mid(44)) * 2 - top(parallelShelfSoundBytes("meow").mid(44))) < 4);
     }
     std::puts("sound_player: ok");

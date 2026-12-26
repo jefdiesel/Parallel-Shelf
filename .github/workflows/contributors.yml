@@ -1,0 +1,39 @@
+name: Contributors
+
+# Keeps the names on the room's contributors' board (src/qml/room/Contributors.qml)
+# as GitHub lists them: after every merge and once a week. The next release
+# carries them. Nothing is committed unless the list has changed.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: contributors
+
+jobs:
+  list:
+    if: github.repository == 'uNexpectedR/Parallel-Shelf'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Ask GitHub
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        # (no answer, or an empty one: the list stays as it is until the next time)
+        run: node scripts/contributors.mjs || echo "::warning::GitHub gave no list; the present one stays."
+      - name: Commit the list if it has changed
+        run: |
+          set -euo pipefail
+          git add src/qml/room/Contributors.qml
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Contributors' board: the list as GitHub has it"
+          git push origin HEAD:main

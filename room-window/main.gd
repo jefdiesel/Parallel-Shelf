@@ -227,6 +227,7 @@ func _you() -> void:
 	eye.fov = 68
 	eye.near = 0.03
 	add_child(eye)
+	AudioServer.set_bus_volume_db(0, linear_to_db(0.7))           # all of it as loud as in the room drawn by the Shelf
 	foot = AudioStreamPlayer.new()
 	add_child(foot)
 	bagira = load("res://cat.gd").new(sheets)

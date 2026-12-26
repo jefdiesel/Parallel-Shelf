@@ -43,6 +43,15 @@ Item {
             compare(Lang.t("Download"), "Download")
         }
 
+        // What the reader says instead of a page.
+        function test_the_readers_messages_are_translated() {
+            var reader = createTemporaryObject(installMaker, bench), said = find(reader, "readerNoteText")
+            reader.shelf.readingNote = "Could not open this EPUB."; compare(said.text, "Could not open this EPUB.")
+            reader.shelf.library.setSerbian(true); compare(said.text, "Ovaj EPUB nije mogao da se otvori.")
+            reader.shelf.readingNote = "Opening…"; compare(said.text, "Otvaram…")
+            reader.shelf.library.setSerbian(false); compare(said.text, "Opening…")
+        }
+
         // Bagira's Serbian voice is an extra: offered when Serbian is chosen, where the room can be drawn; the answer is kept.
         function test_her_voice_is_offered_in_the_bookcases_too() {
             var reader = createTemporaryObject(installMaker, bench), lib = reader.shelf.library

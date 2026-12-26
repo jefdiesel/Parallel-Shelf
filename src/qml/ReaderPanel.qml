@@ -1452,7 +1452,7 @@ Rectangle {
             textFormat: Text.PlainText
             color: panel.pal.mute
             font.pixelSize: 18
-            text: panel.note
+            text: Lang.t(panel.note)
         }
 
         ShelfText {

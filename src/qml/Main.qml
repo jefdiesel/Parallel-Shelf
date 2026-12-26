@@ -33,11 +33,25 @@ Item {
         woodLip: "#f5fbff",
         cloth: pal.cloth
     })
-    // The reader, by the Logos Field Guide: ink on paper, one yellow signal, grey rules, square corners.
-    // Titles in the display serif, labels in the data face in capitals; the book's own text stays in a
-    // reading serif, because a book is read for hours and a display face is not made for that.
+    // The reader and the forms opened from the room, by the Logos Field Guide, wear the dark of the room's screens:
+    // paper on ink, one yellow signal, grey rules, square corners. Titles in the display serif, labels in the data face
+    // in capitals. The book itself lies in it as a light sheet (sheet), in a reading serif: it is read for hours.
     readonly property var readerFamilies: Qt.fontFamilies()
     readonly property var readerPal: ({
+        white: "#152521", paper: "#1E302B", paperDeep: "#475651",
+        ink: "#F5F5EF", mute: "#A5ADA8", teal: "#FFD328", tealDeep: "#FFD328", line: "#616E69",
+        signal: sheetPal.signal, signalLit: sheetPal.signalLit, signalDown: sheetPal.signalDown, onSignal: "#152521",
+        warn: "#E8A48F",
+        square: true, caps: true, labelFamily: sheetPal.labelFamily, display: sheetPal.display,
+        wood: pal.wood, woodLip: pal.woodLip, cloth: pal.cloth, sheet: sheetPal, night: nightPal
+    })
+    // The page at night: the screen itself, and letters a little softer than the paper white of its buttons.
+    readonly property var nightPal: Object.assign({}, sheetPal, {
+        white: "#152521", paper: "#1E302B", paperDeep: "#475651",
+        ink: "#DBDDD7", mute: "#A5ADA8", teal: "#FFD328", tealDeep: "#FFD328", line: "#616E69", onSignal: "#152521", warn: "#E8A48F"
+    })
+    readonly property var formPal: roomOpen || reading ? readerPal : pal           // opened from the room or from the reader, a form wears the same dark look
+    readonly property var sheetPal: ({
         white: "#F5F5EF", paper: Qt.tint("#F5F5EF", Qt.rgba(219 / 255, 221 / 255, 215 / 255, 0.45)), paperDeep: "#DBDDD7",
         ink: "#152521", mute: "#475651", teal: "#152521", tealDeep: "#152521", line: "#848E88",
         signal: "#FFD328", signalLit: Qt.tint("#FFD328", Qt.rgba(245 / 255, 245 / 255, 239 / 255, 0.42)), signalDown: Qt.tint("#FFD328", Qt.rgba(21 / 255, 37 / 255, 33 / 255, 0.16)),
@@ -1724,7 +1738,7 @@ Item {
             if (gen !== root.epubLoadGen || !root.isOpen(root.reading, work))
                 return
             if (!info || !info.chapters || !info.chapters.length) {
-                root.readingNote = err || "Could not open this EPUB."
+                root.readingNote = !err || String(err).indexOf("not found") >= 0 ? "Could not open this EPUB." : err
                 return
             }
             root.readingEpubInfo = info
@@ -3170,7 +3184,7 @@ Item {
         }
         anchors.centerIn: parent
         visible: root.adding
-        pal: root.roomOpen ? root.readerPal : root.pal           // opened from the room, a form wears the room's look, as the reader does
+        pal: root.formPal
         listFolder: function (path, done) { library.listFolder(path, done) }
         files: disk
         library: library
@@ -3227,7 +3241,7 @@ Item {
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 460)
         height: Math.min(parent.height - 32, 520)
-        pal: root.pal
+        pal: root.formPal
         saveFolder: true
         onFolderChosen: function (path) {
             var work = root.saving
@@ -3239,6 +3253,7 @@ Item {
     ReaderPanel {
         id: reader
         anchors.centerIn: parent
+        anchors.verticalCenterOffset: framed ? -3 : 0       // the casing's foot is deeper than its rim
         visible: root.reading !== null
         pal: root.readerPal
         files: disk
@@ -3263,6 +3278,8 @@ Item {
                 root.loadEpubChapter(root.reading, chapterIndex, 0, false, 0, screenIndex, layoutWidth)
         }
         textFontSize: root.textFontSize
+        nightPage: library.nightPage
+        onNightPageRequested: function (on) { library.setNightPage(on) }
         isKept: (library.keptRev >= 0) && root.reading !== null && !root.isOwn(root.reading) && root.isKept(root.reading)
         canEdit: (library.keptRev >= 0) && root.reading !== null && (root.isOwn(root.reading) || !root.isKept(root.reading))
         canStopSharing: root.reading !== null && root.isOwn(root.reading)
@@ -3340,7 +3357,7 @@ Item {
         z: 30
         anchors.centerIn: parent
         visible: root.editingWork !== null
-        pal: root.roomOpen ? root.readerPal : root.pal           // opened from the room, a form wears the room's look, as the reader does
+        pal: root.formPal
         onSaveRequested: function (cid, title, author) {
             if (library.saveOverride(cid, title, author))
                 root.closeEdit()
@@ -3356,7 +3373,7 @@ Item {
         z: 30
         anchors.centerIn: parent
         visible: root.choosingWork !== null
-        pal: root.roomOpen ? root.readerPal : root.pal           // opened from the room, a form wears the room's look, as the reader does
+        pal: root.formPal
         work: root.choosingWork
         privacy: library.privacy
         mixnetOffText: library.mixnetOff ? library.mixnetOffText : ""
@@ -3388,7 +3405,7 @@ Item {
         z: 30
         anchors.centerIn: parent
         visible: root.stoppingWork !== null
-        pal: root.roomOpen ? root.readerPal : root.pal           // opened from the room, a form wears the room's look, as the reader does
+        pal: root.formPal
         work: root.stoppingWork
         busy: library.stoppingShare
         finished: root.stopFinished
@@ -3443,36 +3460,19 @@ Item {
         }
     }
 
-    Rectangle {
+    // The room's node computer, up close.
+    Casing {
         id: dashboardWindow
         objectName: "shelf.dashboard.window"
         z: 41
         visible: root.dashboardOpen
         anchors.centerIn: parent
-        // The room's node computer, up close: its cream casing round a dark screen.
         width: Math.min(parent.width - 20, 900)
         height: Math.min(parent.height - 20, 680)
-        radius: 26
-        gradient: Gradient { GradientStop { position: 0; color: "#F5F5EF" } GradientStop { position: 0.10; color: "#DBDDD7" } GradientStop { position: 1; color: Qt.tint("#DBDDD7", Qt.rgba(97 / 255, 110 / 255, 105 / 255, 0.55)) } }
-        border.color: "#848E88"
-        border.width: 1
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: {}
-        }
-        Rectangle { anchors.fill: parent; anchors.margins: 1; radius: 25; color: "transparent"; border.color: "#F5F5EF" }
-        Rectangle { x: 28; y: parent.height - 13; width: 46; height: 4; radius: 2; color: "#848E88" }
-        Rectangle { x: parent.width - 44; y: parent.height - 14; width: 6; height: 6; radius: 3; color: "#FFD328" }
-        Rectangle {
-            id: dashboardScreen
-            anchors.fill: parent; anchors.margins: 16; anchors.bottomMargin: 22
-            radius: 14; color: "#152521"; border.color: "#475651"; clip: true
-        }
 
         DashboardPanel {
             id: dashboardPanel
-            anchors.fill: dashboardScreen
+            anchors.fill: dashboardWindow.glass
             pal: root.pal
             titleFont: room3d.item && room3d.item.serif ? room3d.item.serif : "Georgia"
             labelFont: room3d.item && room3d.item.mono ? room3d.item.mono : "Fira Code"

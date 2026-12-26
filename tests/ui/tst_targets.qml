@@ -125,8 +125,7 @@ Item {
                 "readerEditButton",
                 "readerStopSharingButton",
                 "prevButton",
-                "nextButton",
-                "goButton"
+                "nextButton"
             ]
             var i
             for (i = 0; i < names.length; i++) {

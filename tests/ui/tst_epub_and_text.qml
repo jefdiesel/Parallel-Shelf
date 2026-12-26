@@ -246,6 +246,15 @@ Item {
                    "A- keeps first visible block on screen")
             compare(ana.shelf.library.savedTextFontSize(), 19, "font size remembered in Settings")
 
+            // Night: the page is dark, nothing moves, and it is kept
+            var night = findChild(reader, "nightButton"), screenThen = reader.textReader.screenIndex
+            verify(night.visible && !night.active)
+            verify(Qt.colorEqual(reader.textReader.pal.white, "#F5F5EF"))
+            mouseClick(night)
+            verify(night.active && ana.shelf.library.nightPage)
+            verify(Qt.colorEqual(reader.textReader.pal.white, "#152521") && Qt.colorEqual(reader.textReader.pal.ink, "#DBDDD7"))
+            compare(reader.textReader.screenIndex, screenThen)
+
             // Full screen works in text mode and keeps position
             var anchor4 = reader.textReader.currentBlockIndex
             reader.fullScreen = true
@@ -269,6 +278,9 @@ Item {
             }, 20000, "reopening EPUB starts at the first chapter")
             compare(reader.textReader.screenIndex, 0, "reopening EPUB starts on page 1")
             compare(reader.textFontSize, 19, "reopening restores remembered font size")
+            verify(reader.nightPage, "and the page is still dark")
+            mouseClick(night)
+            verify(!ana.shelf.library.nightPage && Qt.colorEqual(reader.textReader.pal.white, "#F5F5EF"))
             ana.shelf.closeReader()
 
             // Download saves the .epub file cleanly
@@ -485,8 +497,11 @@ Item {
             var work = ana.shelf.shown[0]
             var reader = ana.shelf.readerPanel
 
+            // The window in which the reader is this wide: with the casing round it, or without one in a small window.
+            function windowFor(panelW) { return panelW + 52 >= 560 ? panelW + 52 : panelW + 16 }
+
             function checkEpubReopenAtWidth(panelW) {
-                ana.width = panelW + 32
+                ana.width = windowFor(panelW)
                 ana.height = 680
                 ana.shelf.library.forgetReadingPosition(work.cid)
 
@@ -548,7 +563,7 @@ Item {
             var widths = [560, 330]
             for (i = 0; i < widths.length; i++) {
                 var w = widths[i]
-                ana.width = w + 32
+                ana.width = windowFor(w)
                 ana.height = 680
                 ana.shelf.library.forgetReadingPosition(work.cid)
 

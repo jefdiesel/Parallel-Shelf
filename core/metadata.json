@@ -1,11 +1,11 @@
 {
   "name": "parallel_shelf_core",
   "display_name": "Parallel Shelf Core",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "core",
   "interface": "universal",
   "category": "books",
-  "description": "Opens a book Parallel Shelf already listed, in a Logos host process. The app itself stays QML.",
+  "description": "The part of Parallel Shelf that reads files, draws covers and pages, plays sounds and fetches from the web, in a Logos host process. The app itself stays QML.",
   "main": "parallel_shelf_core_plugin",
   "icon": "icon.png",
   "include": ["pdftoppm", "pdftotext", "pdfinfo"],

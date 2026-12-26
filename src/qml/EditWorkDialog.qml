@@ -45,11 +45,11 @@ Rectangle {
         width: parent.width - 44
         spacing: 10
 
-        Text {
-            text: Lang.t("Edit title and author")
-            color: panel.pal.ink
-            font.pixelSize: 20
-            font.family: panel.pal && panel.pal.display ? panel.pal.display : "Georgia"
+        FormHead {
+            width: parent.width
+            pal: panel.pal
+            word: "Your Shelf"
+            title: "Edit title and author"
         }
 
         ShelfText {

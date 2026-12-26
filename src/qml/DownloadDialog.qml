@@ -45,10 +45,11 @@ Rectangle {
         width: parent.width - 44
         spacing: 12
 
-        Words {
-            font.pixelSize: 20
-            font.family: panel.pal && panel.pal.display ? panel.pal.display : "Georgia"
-            text: Lang.t("Download “" + (panel.work ? panel.work.title || "" : "") + "”")
+        FormHead {
+            width: parent.width
+            pal: panel.pal
+            word: panel.status ? "On its way" : "Before it is downloaded"
+            title: "Download “" + (panel.work ? panel.work.title || "" : "") + "”"
         }
 
         Words {

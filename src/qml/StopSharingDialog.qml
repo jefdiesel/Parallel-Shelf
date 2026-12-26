@@ -40,11 +40,11 @@ Rectangle {
         width: parent.width - 44
         spacing: 12
 
-        Text {
-            text: Lang.t(panel.kept ? "Take off your shelf" : "Stop sharing")
-            color: panel.pal.ink
-            font.pixelSize: 20
-            font.family: panel.pal && panel.pal.display ? panel.pal.display : "Georgia"
+        FormHead {
+            width: parent.width
+            pal: panel.pal
+            word: "Your Shelf"
+            title: panel.kept ? "Take off your shelf" : "Stop sharing"
         }
 
         ShelfText {

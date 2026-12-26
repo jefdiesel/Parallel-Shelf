@@ -2,6 +2,20 @@
 
 What changed in each version of Parallel Shelf, newest first.
 
+## 0.4.1: Bagira - The Guardian of the Parallel Shelf Multiverse
+
+### Better
+
+- **The reader is one of the room's computers.** It has the casing and the dark screen of the List of Books, and more room for the page: what you can do with the book is along the top, the size, the page number and full screen along the bottom. Click the page number to go to another page. The book itself stays on a light page.
+- **The forms you open from the room** look like the room's own questions.
+- **Night.** A dark page with light letters for EPUB, TXT and MD books. The button is beside the text size, and the choice is kept.
+- **The yellow line over the page shows how far you are** in the book.
+
+### Fixed
+
+- **Walking stops when you let go of the key.** In the room you could go on walking by yourself when Basecamp missed that a key came up.
+- Yellow buttons on dark windows had light text that was hard to read.
+
 ## 0.4.0
 
 ### New

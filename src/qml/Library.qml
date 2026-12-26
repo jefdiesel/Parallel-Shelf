@@ -450,6 +450,7 @@ Item {
         property string epoch: ""
         property string downloaded: ""
         property int textFontSize: 17
+        property bool nightPage: false      // the page of a book is dark, its letters light
         property string shelfView: "covers"
         property string readingPositions: ""
         property string overrides: ""
@@ -752,6 +753,9 @@ Item {
         likedBooks = next
         saved.likedBooks = JSON.stringify(next)
     }
+    readonly property bool nightPage: saved.nightPage
+    function setNightPage(on) { saved.nightPage = !!on }
+
     // Read once per change of its text: the reading corner asks for every book.
     property var _positionsParsed: ({ text: null, map: {} })
     function savedReadingPosition(cid) {

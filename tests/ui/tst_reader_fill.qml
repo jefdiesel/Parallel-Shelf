@@ -11,6 +11,11 @@ Item {
     height: 600
 
     Component { id: readerMaker; TextReader { width: 720; height: 420 } }
+    Component { id: panelMaker; ReaderPanel { pal: bench.dark; pages: ["one", "two", "three", "four"] } }
+    Component { id: headMaker; FormHead { width: 400; word: "Your Shelf"; title: "Add to the shelf" } }
+    Component { id: buttonMaker; ShelfButton { text: "Save"; primary: true } }
+    readonly property var light: ({ white: "#F5F5EF", paper: "#E9EAE4", paperDeep: "#DBDDD7", ink: "#152521", mute: "#475651", teal: "#152521", tealDeep: "#152521", line: "#848E88", signal: "#FFD328", square: true })
+    readonly property var dark: ({ white: "#152521", paper: "#1E302B", paperDeep: "#475651", ink: "#F5F5EF", mute: "#A5ADA8", teal: "#FFD328", tealDeep: "#FFD328", line: "#616E69", signal: "#FFD328", signalLit: "#FFD328", signalDown: "#FFD328", onSignal: "#152521", square: true, sheet: light })
 
     TestCase {
         name: "ReaderFill"
@@ -40,6 +45,71 @@ Item {
             var out = []
             for (var i = 0; i < screen.items.length; i++) out.push(screen.items[i].kind)
             return out.join(",")
+        }
+
+        // A dark frame, the book on a light sheet in it, and the line over the page is as long as you are far into the book.
+        function test_the_frame_is_dark_the_page_light_and_the_line_tells_how_far() {
+            var p = createTemporaryObject(panelMaker, bench, { work: { cid: "a", title: "A book", author: "Someone" } })
+            tryVerify(function () { return p.hasActiveContent }, 3000)
+            verify(Qt.colorEqual(p.color, "#152521"))
+            verify(Qt.colorEqual(p.textReader.pal.white, "#F5F5EF") && Qt.colorEqual(p.textReader.pal.ink, "#152521"), "dark letters on a light page")
+            var line = findChild(p, "readerProgress")
+            compare(p.readSoFar, 0.25)
+            fuzzyCompare(line.width, line.parent.width / 4, 1)
+            p.page = 3
+            compare(p.readSoFar, 1)
+            compare(line.width, line.parent.width)
+            p.pages = []
+            compare(p.readSoFar, 0)
+            compare(line.visible, false, "nothing to read, no line")
+        }
+
+        // A word or a question about the book lies over the page: a shorter page would be counted again.
+        function test_a_note_leaves_the_page_as_it_is() {
+            var p = createTemporaryObject(panelMaker, bench, { work: { cid: "a", title: "A book", author: "Someone" }, isKept: true })
+            var scroll = findChild(p, "textScroll"), note = findChild(p, "readerSaveNote"), was = scroll.height
+            p.saveNote = "Saved to Downloads"
+            verify(note.visible); compare(scroll.height, was)
+            p.noteRead = true
+            verify(!note.visible)
+            p.confirmingRemoveKept = true
+            verify(findChild(p, "readerRemoveConfirmBox").visible); compare(scroll.height, was)
+        }
+
+        // A title that is too long says so.
+        function test_a_long_title_ends_in_dots() {
+            var name = "The Remarkably Long and Winding Account of a Voyage Round the World in the Years of the Great Comet, with Notes"
+            var p = createTemporaryObject(panelMaker, bench, { work: { cid: "a", title: name, author: "Someone" } }), title = findChild(p, "readerTitle")
+            verify(title.truncated)
+            p.work = { cid: "b", title: "Walden", author: "Someone" }
+            verify(!title.truncated)
+        }
+
+        // Night is for books whose letters the app sets itself; a PDF is a picture of its page.
+        function test_a_pdf_has_no_night() {
+            var pal = Object.assign({}, bench.dark, { night: bench.dark })
+            var p = createTemporaryObject(panelMaker, bench, { pal: pal, nightPage: true }), b = findChild(p, "nightButton")
+            verify(b.visible && Qt.colorEqual(p.sheetPal.white, "#152521"))
+            p.pdfBytes = "%PDF-1.4"
+            verify(p.showingPdf && !b.visible && Qt.colorEqual(p.sheetPal.white, "#F5F5EF"))
+        }
+
+        // The heading of a form: a question card's in the room, plain on the bookcases.
+        function test_a_form_has_the_heading_of_the_place_it_is_opened_from() {
+            var h = createTemporaryObject(headMaker, bench, { pal: bench.dark }), title = findChild(h, "formTitle")
+            compare(title.font.pixelSize, 26)
+            verify(h.children[0].visible, "the word over it")
+            h.pal = { ink: "#1c2321" }
+            compare(title.font.pixelSize, 20)
+            verify(!h.children[0].visible)
+        }
+
+        function test_what_is_written_on_yellow_is_dark() {
+            var b = createTemporaryObject(buttonMaker, bench, { pal: bench.dark }), i, label = null
+            for (i = 0; i < b.children[0].children.length; i++) if (b.children[0].children[i].text !== undefined) label = b.children[0].children[i]
+            verify(Qt.colorEqual(label.color, "#152521"))
+            b.primary = false
+            verify(Qt.colorEqual(label.color, "#F5F5EF"))
         }
 
         function test_heading_is_not_alone_on_its_page() {

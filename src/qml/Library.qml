@@ -156,6 +156,7 @@ Item {
     }
 
     onViewVisibleChanged: {
+        if (viewVisible && _inboxBackoffMs) _inboxQuietUntil = Math.min(_inboxQuietUntil, _inboxAskedAt + 60000)
         if (viewVisible && bridge) pollIncoming()
     }
     onVisibleChanged: {
@@ -319,6 +320,7 @@ Item {
     }
     property real _inboxQuietUntil: 0
     property int _inboxBackoffMs: 0
+    property real _inboxAskedAt: 0
     property var coverRetryBackoffMs: [15000, 45000, 120000]
     property var coverRetryStep: ({})
     property var coverRetryDue: ({})
@@ -1664,7 +1666,7 @@ Item {
                 if (raw === undefined || raw === null || raw === "") okWord = "no answer"
                 lib.shareTrace.push(label + "  " + took + " ms  " + okWord)
             }
-            if (took >= 1000)
+            if (took >= 1000 && method !== "shelf_inbox_take")       // (that one waits for a module that may not be running)
                 console.log("parallel-shelf: slow call " + label + " " + took + "ms (core busy with "
                     + (lib.coreQueueFast.length + lib.coreQueueSlow.length) + " more)")
             if (raw === undefined || raw === null || raw === "") {
@@ -1797,7 +1799,7 @@ Item {
                     done(r)
                     return
                 }
-                if (!missingDestStat(labeled)) {
+                if (!missingDestStat(labeled) && !/Asked too soon/.test(r.error)) {      // (a sound left out is no error)
                     setLastCallError(labeled)
                     log(labeled)
                 }
@@ -8523,8 +8525,9 @@ Item {
                 // browser is in use). Asked quietly: when the browser is not running the call
                 // just times out and nothing is shown.
                 // Not running (the usual case): every ask waits out its 4 s timeout.
-                // Stay quiet while the shelf loads, then back off 15 s .. 2 min
-                // until it answers.
+                // Stay quiet while the shelf loads, then back off 15 s .. 30 min
+                // until it answers. Coming back to the Shelf, as from the browser,
+                // asks again at once, a minute after the last time at the earliest.
                 var now = Date.now()
                 if (!lib._inboxQuietUntil)
                     lib._inboxQuietUntil = now + 15000
@@ -8532,12 +8535,13 @@ Item {
                     done({ ok: false, value: null, error: "quiet" })
                     return
                 }
+                lib._inboxAskedAt = now
                 lib.callVia("lns_browser_core", "shelf_inbox_take", [], function (raw) {
                     var r = Catalog.readResult(raw)
                     if (r && r.ok) {
                         lib._inboxBackoffMs = 0
                     } else {
-                        lib._inboxBackoffMs = Math.min(120000, Math.max(15000, (lib._inboxBackoffMs || 0) * 2))
+                        lib._inboxBackoffMs = Math.min(1800000, Math.max(15000, (lib._inboxBackoffMs || 0) * 2))
                         lib._inboxQuietUntil = Date.now() + lib._inboxBackoffMs
                     }
                     done(r)
@@ -10209,6 +10213,13 @@ Item {
             Qt.callLater(nextJob)
         }
 
+        // The url under which Basecamp lets a picture be loaded. A data: URL given to a Canvas is blocked there, and the
+        // whole of it written to Basecamp's log.
+        function allowedUrl(url) {
+            if (typeof lib.sandboxSourceFor !== "function") return url
+            try { return String(lib.sandboxSourceFor(url) || url) } catch (e) { return url }
+        }
+
         function shrink(dataUrl, done) {
             if (typeof done !== "function")
                 done = function () {}
@@ -10217,10 +10228,7 @@ Item {
                 done("")
                 return
             }
-            var mapped = url
-            if (typeof lib.sandboxSourceFor === "function") {
-                try { mapped = String(lib.sandboxSourceFor(url) || url) } catch (e) { mapped = url }
-            }
+            var mapped = allowedUrl(url)
             thumbJobs.push({ url: url, mapped: mapped, done: done, usedSandbox: mapped !== url })
             if (!thumbBusy)
                 nextJob()
@@ -10417,6 +10425,9 @@ Item {
             if (probeJob || !probeJobs.length)
                 return
             probeJob = probeJobs.shift()
+            probeJob.mapped = allowedUrl(probeJob.url)
+            probeJob.usedSandbox = probeJob.mapped !== probeJob.url
+            probeJob.url = probeJob.mapped
             coverProbeCanvas.armed = false
             probeGuard.restart()
             coverProbeCanvas.loadImage(probeJob.url)
@@ -10453,6 +10464,7 @@ Item {
             probeJob = null
             coverProbeCanvas.armed = false
             try { coverProbeCanvas.unloadImage(job.url) } catch (e) {}
+            releaseMapped(job)
             try { job.done(verdict) } catch (e2) {}
             Qt.callLater(nextProbe)
         }

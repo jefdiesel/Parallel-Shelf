@@ -46,6 +46,7 @@ FocusScope {
         anchors.topMargin: box.wrap ? 8 : 0
         color: box.pal ? box.pal.ink : "#1c2321"
         selectionColor: box.pal ? box.pal.teal : "#6a838b"
+        selectedTextColor: box.pal && box.pal.onSignal ? box.pal.onSignal : "#ffffff"
         font.pixelSize: box.family === "Public Sans" ? 14 : 12
         font.family: box.family
         clip: true

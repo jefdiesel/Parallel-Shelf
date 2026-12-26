@@ -13,7 +13,8 @@ Item {
     property string family: ""         // another type for the label, and
     property bool caps: false          // capitals: the look of the room's screens
     // A palette may carry the Field Guide's look for every button drawn with it: square (square corners),
-    // caps and labelFamily (labels in capitals in the data face), signal (the yellow of a main action).
+    // caps and labelFamily (labels in capitals in the data face), signal (the yellow of a main action),
+    // onSignal (what is written on that yellow, where the palette's ink is light).
     readonly property bool guideCaps: caps || !!(pal && pal.caps)
     readonly property bool guideSignal: !!(pal && pal.signal)
     property alias color: face.color
@@ -48,7 +49,7 @@ Item {
             anchors.centerIn: parent
             text: Lang.t(box.text)
             textFormat: Text.PlainText
-            color: box.primary && !box.guideSignal ? "#ffffff" : box.pal.ink
+            color: !box.primary ? box.pal.ink : box.guideSignal ? (box.pal.onSignal || box.pal.ink) : "#ffffff"
             font.pixelSize: (box.guideCaps ? (box.caps ? 10 : 11) : (box.compact ? 12 : 13)) + (box.large ? 3 : 0)
             font.weight: box.guideCaps ? Font.DemiBold : Font.Medium
             font.letterSpacing: box.guideCaps && !box.caps ? 0.8 : 0

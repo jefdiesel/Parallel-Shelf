@@ -64,7 +64,7 @@ Item {
     readonly property var screen: ({ paper: "#152521", paperDeep: "#475651", ink: "#F5F5EF", mute: "#848E88", teal: "#FFD328",
                                      tealDeep: "#FFD328", line: "#616E69", white: "#152521",
                                      signal: "#FFD328", signalLit: Qt.tint("#FFD328", Qt.rgba(245 / 255, 245 / 255, 239 / 255, 0.42)), signalDown: Qt.tint("#FFD328", Qt.rgba(21 / 255, 37 / 255, 33 / 255, 0.16)),
-                                     square: true, caps: true, labelFamily: panel.labelFont, display: panel.titleFont })
+                                     onSignal: "#152521", square: true, caps: true, labelFamily: panel.labelFont, display: panel.titleFont })
 
     signal closeRequested()
     signal openRequested(var work)

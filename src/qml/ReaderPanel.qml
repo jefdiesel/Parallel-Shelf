@@ -5,6 +5,7 @@ Rectangle {
     id: panel
 
     property var pal
+    readonly property var sheetPal: (pal && pal.sheet) || pal            // the book's own page, where the frame round it is dark
     property var work: null
     property var pages: []
     property int page: 0
@@ -52,6 +53,12 @@ Rectangle {
         if (panel.bookPageTotal > 0)
             return panel.pagesBeforeChapter(panel.textChapter) + textReader.screenIndex + 1
         return textReader.screenIndex + 1
+    }
+    // How much of the book lies behind you with the page in view; 0 while that is not known.
+    readonly property real readSoFar: {
+        if (!panel.hasActiveContent) return 0
+        var total = panel.inTextReader ? (panel.showingEpub && panel.textChapters.length > 1 ? panel.bookPageTotal : textReader.screenCount) : panel.pages.length
+        return total > 0 ? Math.max(0, Math.min(1, (panel.inTextReader ? panel.textPageNumber() : panel.page + 1) / total)) : 0
     }
     function textJumpText() {
         if (panel.countingBookPages) return ""
@@ -689,7 +696,7 @@ Rectangle {
     height: panel.fullScreen && parent ? parent.height : Math.min(parent ? parent.height - 32 : 620, panel.narrow ? 1000 : 620)
     radius: panel.pal.square ? 0 : (panel.fullScreen ? 0 : 10)
     color: pal.white
-    border.color: pal.square ? pal.ink : pal.line
+    border.color: pal.line
 
     MouseArea {
         anchors.fill: parent
@@ -1018,8 +1025,8 @@ Rectangle {
         anchors.rightMargin: 22
         height: 1
         color: panel.pal.line
-        // the one signal on the page: a short yellow bar where the rule begins
-        Rectangle { visible: !!panel.pal.signal; y: -1; width: 56; height: 3; color: panel.pal.signal || "transparent" }
+        // how far into the book you are
+        Rectangle { objectName: "readerProgress"; visible: !!panel.pal.signal && width > 0; y: -1; width: Math.round(parent.width * panel.readSoFar); height: 3; color: panel.pal.signal || "transparent" }
     }
 
     Item {
@@ -1160,6 +1167,8 @@ Rectangle {
         }
     }
 
+    Rectangle { visible: scroll.visible && panel.sheetPal !== panel.pal; anchors.fill: scroll; anchors.margins: -10; color: panel.sheetPal ? panel.sheetPal.white : "transparent" }
+
     Flickable {
         id: scroll
         objectName: "textScroll"
@@ -1180,7 +1189,7 @@ Rectangle {
             width: scroll.width
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            color: panel.pal.ink
+            color: panel.sheetPal.ink
             font.pixelSize: panel.textFontSize
             font.family: "Georgia"
             lineHeight: 1.35
@@ -1352,7 +1361,7 @@ Rectangle {
         anchors.right: rule.right
         anchors.topMargin: 14
         anchors.bottomMargin: 14
-        color: panel.pal.square ? panel.pal.paper : "#f4f1ea"
+        color: panel.pal.square ? panel.sheetPal.paper : "#f4f1ea"
         border.color: panel.pal.line
         visible: panel.showingPdf && !panel.textMode && panel.pages.length === 0
                 && pdfEngine.status !== Loader.Ready
@@ -1373,7 +1382,7 @@ Rectangle {
         TextReader {
             id: textReader
             anchors.fill: parent
-            pal: panel.pal
+            pal: panel.sheetPal
             fontSize: panel.textFontSize
             layoutWidth: Math.round(panel.width)
             hasPrevChapter: panel.showingEpub && panel.textChapter > 0

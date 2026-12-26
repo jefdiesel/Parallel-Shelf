@@ -33,11 +33,20 @@ Item {
         woodLip: "#f5fbff",
         cloth: pal.cloth
     })
-    // The reader, by the Logos Field Guide: ink on paper, one yellow signal, grey rules, square corners.
-    // Titles in the display serif, labels in the data face in capitals; the book's own text stays in a
-    // reading serif, because a book is read for hours and a display face is not made for that.
+    // The reader and the forms opened from the room, by the Logos Field Guide, wear the dark of the room's screens:
+    // paper on ink, one yellow signal, grey rules, square corners. Titles in the display serif, labels in the data face
+    // in capitals. The book itself lies in it as a light sheet (sheet), in a reading serif: it is read for hours.
     readonly property var readerFamilies: Qt.fontFamilies()
     readonly property var readerPal: ({
+        white: "#152521", paper: "#1E302B", paperDeep: "#475651",
+        ink: "#F5F5EF", mute: "#A5ADA8", teal: "#FFD328", tealDeep: "#FFD328", line: "#616E69",
+        signal: sheetPal.signal, signalLit: sheetPal.signalLit, signalDown: sheetPal.signalDown, onSignal: "#152521",
+        warn: "#E8A48F",
+        square: true, caps: true, labelFamily: sheetPal.labelFamily, display: sheetPal.display,
+        wood: pal.wood, woodLip: pal.woodLip, cloth: pal.cloth, sheet: sheetPal
+    })
+    readonly property var formPal: roomOpen ? readerPal : pal           // opened from the room, a form wears the room's look, as the reader does
+    readonly property var sheetPal: ({
         white: "#F5F5EF", paper: Qt.tint("#F5F5EF", Qt.rgba(219 / 255, 221 / 255, 215 / 255, 0.45)), paperDeep: "#DBDDD7",
         ink: "#152521", mute: "#475651", teal: "#152521", tealDeep: "#152521", line: "#848E88",
         signal: "#FFD328", signalLit: Qt.tint("#FFD328", Qt.rgba(245 / 255, 245 / 255, 239 / 255, 0.42)), signalDown: Qt.tint("#FFD328", Qt.rgba(21 / 255, 37 / 255, 33 / 255, 0.16)),
@@ -3170,7 +3179,7 @@ Item {
         }
         anchors.centerIn: parent
         visible: root.adding
-        pal: root.roomOpen ? root.readerPal : root.pal           // opened from the room, a form wears the room's look, as the reader does
+        pal: root.formPal
         listFolder: function (path, done) { library.listFolder(path, done) }
         files: disk
         library: library
@@ -3227,7 +3236,7 @@ Item {
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 460)
         height: Math.min(parent.height - 32, 520)
-        pal: root.pal
+        pal: root.formPal
         saveFolder: true
         onFolderChosen: function (path) {
             var work = root.saving
@@ -3340,7 +3349,7 @@ Item {
         z: 30
         anchors.centerIn: parent
         visible: root.editingWork !== null
-        pal: root.roomOpen ? root.readerPal : root.pal           // opened from the room, a form wears the room's look, as the reader does
+        pal: root.formPal
         onSaveRequested: function (cid, title, author) {
             if (library.saveOverride(cid, title, author))
                 root.closeEdit()
@@ -3356,7 +3365,7 @@ Item {
         z: 30
         anchors.centerIn: parent
         visible: root.choosingWork !== null
-        pal: root.roomOpen ? root.readerPal : root.pal           // opened from the room, a form wears the room's look, as the reader does
+        pal: root.formPal
         work: root.choosingWork
         privacy: library.privacy
         mixnetOffText: library.mixnetOff ? library.mixnetOffText : ""
@@ -3388,7 +3397,7 @@ Item {
         z: 30
         anchors.centerIn: parent
         visible: root.stoppingWork !== null
-        pal: root.roomOpen ? root.readerPal : root.pal           // opened from the room, a form wears the room's look, as the reader does
+        pal: root.formPal
         work: root.stoppingWork
         busy: library.stoppingShare
         finished: root.stopFinished

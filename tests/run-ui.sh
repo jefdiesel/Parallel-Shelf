@@ -144,7 +144,7 @@ g++ -std=c++17 -fPIC -o "$work/recorded_voice" \
 g++ -std=c++17 -fPIC -o "$work/extras" \
   -I"$repo/core/src" \
   "$here/extras.cpp" \
-  $qt_core_flags -lz $sound_flags
+  $qt_core_network_flags -lz $sound_flags
 "$work/extras"
 
 # shellcheck disable=SC2086

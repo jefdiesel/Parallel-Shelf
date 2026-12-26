@@ -253,7 +253,7 @@ Item {
             if (job !== row) return
             if (!meta) settle(row, why)
             else if (meta.link !== false) {
-                settle(row, meta.link ? Catalog.LINK_FILE : "The core of Parallel Shelf is too old for this.")
+                settle(row, meta.link ? Catalog.LINK_FILE : "Parallel Shelf Core is too old for this. Update it in Basecamp.")
             } else if (blocked()) {
                 job = null              // it comes back at the next look
             } else {
@@ -314,7 +314,7 @@ Item {
         if (on) look()
     }
 
-    Timer { id: save; interval: 500; onTriggered: drop.saveAll() }
+    Timer { id: save; interval: 0; onTriggered: drop.saveAll() }       // (once for many; at once, as the app may be closed next)
     Timer { interval: drop.lookMs; repeat: true; running: drop.on || drop.reviewing; onTriggered: drop.look() }
     Timer {
         interval: drop.stepMs; repeat: true

@@ -52,7 +52,6 @@ Rectangle {
     property alias shareButton: shareBtn
     property alias cancelButton: cancelBtn
     property alias chooseButton: choose
-    property alias batchListView: batchList
     property alias batchShareButton: batchShareBtn
     property alias batchCancelButton: batchCancelBtn
     property alias batchNoteLabel: batchNoteText
@@ -255,7 +254,7 @@ Rectangle {
         if (panel.busy || panel.fetchingChain) return
         var q = String(chainField.text || "").replace(/^\s+|\s+$/g, "")
         if (!q) {
-            panel.note = "Enter an LNS name or a chain CID."
+            panel.note = Catalog.ENTER_NAME
             return
         }
         panel.note = ""
@@ -383,7 +382,7 @@ Rectangle {
             : (batchMode
                ? Math.max(300, Math.min((parent ? parent.height : 620) - 32, 560))
                : form.height + 44)
-    radius: 10
+    radius: pal && pal.square ? 0 : 10
     color: pal.white
     border.color: pal.line
 
@@ -463,10 +462,10 @@ Rectangle {
             spacing: 8
 
             Text {
-                text: "Add to the shelf"
+                text: Lang.t("Add to the shelf")
                 color: panel.pal.ink
                 font.pixelSize: 20
-                font.family: "Georgia"
+                font.family: panel.pal && panel.pal.display ? panel.pal.display : "Georgia"
             }
 
             ShelfText {
@@ -475,7 +474,7 @@ Rectangle {
                 wrapMode: Text.WordWrap
                 color: panel.pal.mute
                 font.pixelSize: 12
-                text: "Only add a work you have the right to share. Everyone with Parallel Shelf can open it. You can stop sharing later, but copies people already downloaded stay with them."
+                text: Lang.t("Only add a work you have the right to share. Every reader can open it, and whoever fetches it sees this machine's network address. You can stop sharing later, but copies already fetched stay with their readers.")
             }
         }
 
@@ -510,7 +509,7 @@ Rectangle {
 
                 width: batchList.width
                 height: batchRowCol.implicitHeight + 16
-                radius: 6
+                radius: panel.pal && panel.pal.square ? 0 : 6
                 color: panel.pal.paper
                 border.width: 1
                 border.color: panel.pal.line
@@ -535,7 +534,7 @@ Rectangle {
                             anchors.verticalCenter: parent.verticalCenter
                             pal: panel.pal
                             enabled: !batchRow.rowLocked
-                            placeholder: "Title"
+                            placeholder: Lang.t("Title")
                             maximumLength: Catalog.TITLE_MAX
                             text: batchRow.typed("title")
                             onTextChanged: {
@@ -564,7 +563,7 @@ Rectangle {
                         width: parent.width
                         pal: panel.pal
                         enabled: !batchRow.rowLocked
-                        placeholder: "Author"
+                        placeholder: Lang.t("Author")
                         maximumLength: Catalog.AUTHOR_MAX
                         text: batchRow.typed("author")
                         onTextChanged: {
@@ -580,7 +579,7 @@ Rectangle {
                         textFormat: Text.PlainText
                         color: panel.pal.mute
                         font.pixelSize: 11
-                        text: Catalog.reviewRowMeta(batchRow.modelData)
+                        text: Lang.t(Catalog.reviewRowMeta(batchRow.modelData))
                     }
 
                     ShelfText {
@@ -591,7 +590,7 @@ Rectangle {
                         textFormat: Text.PlainText
                         color: panel.pal.mute
                         font.pixelSize: 11
-                        text: Catalog.reviewRowOcrNote(batchRow.modelData)
+                        text: Lang.t(Catalog.reviewRowOcrNote(batchRow.modelData))
                     }
 
                     ShelfText {
@@ -600,9 +599,9 @@ Rectangle {
                         width: parent.width
                         wrapMode: Text.WordWrap
                         textFormat: Text.PlainText
-                        color: "#9a5b13"
+                        color: (panel.pal && panel.pal.warn ? panel.pal.warn : "#9a5b13")
                         font.pixelSize: 11
-                        text: Catalog.reviewRowYearNote(batchRow.modelData)
+                        text: Lang.t(Catalog.reviewRowYearNote(batchRow.modelData))
                     }
 
                     ShelfText {
@@ -611,9 +610,9 @@ Rectangle {
                         width: parent.width
                         wrapMode: Text.WordWrap
                         textFormat: Text.PlainText
-                        color: batchRow.rowStatus === "failed" ? "#8f3224" : panel.pal.tealDeep
+                        color: batchRow.rowStatus === "failed" ? (panel.pal && panel.pal.warn ? panel.pal.warn : "#8f3224") : panel.pal.tealDeep
                         font.pixelSize: 12
-                        text: {
+                        text: Lang.t((() => {
                             if (batchRow.rowStatus === "shared") return "Shared"
                             if (batchRow.rowStatus === "already") return "Already on your shelf"
                             if (batchRow.rowStatus === "sharing")
@@ -621,7 +620,7 @@ Rectangle {
                             if (batchRow.rowStatus === "failed")
                                 return batchRow.rowError || "Could not share this book."
                             return ""
-                        }
+                        })())
                     }
                 }
             }
@@ -637,14 +636,14 @@ Rectangle {
             Rectangle {
                 width: parent.width
                 height: 4
-                radius: 2
+                radius: panel.pal && panel.pal.square ? 0 : 2
                 color: panel.pal.paperDeep
                 visible: panel.batchSharing
 
                 Rectangle {
                     width: parent.width * Math.max(0.03, Math.min(1, panel.progress))
                     height: parent.height
-                    radius: 2
+                    radius: panel.pal && panel.pal.square ? 0 : 2
                     color: panel.pal.teal
                     Behavior on width {
                         NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
@@ -661,10 +660,10 @@ Rectangle {
                 color: panel.pal.tealDeep
                 font.pixelSize: 12
                 visible: text.length > 0
-                text: panel.batchSharing
+                text: Lang.t(panel.batchSharing
                       ? (Catalog.batchProgressText("Sharing", panel.batchShareIndex, panel.batchShareTotal, "")
                          + (panel.shareStage === "waiting" ? " Waiting for Logos Storage…" : ""))
-                      : panel.batchNote
+                      : panel.batchNote)
             }
 
             Item {
@@ -677,7 +676,7 @@ Rectangle {
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     pal: panel.pal
-                    text: (!panel.batchSharing && panel.batchCounts.allShared) ? "Done" : "Cancel"
+                    text: Lang.t((!panel.batchSharing && panel.batchCounts.allShared) ? "Done" : "Cancel")
                     onClicked: panel.cancel()
                 }
 
@@ -691,11 +690,11 @@ Rectangle {
                     visible: !panel.batchCounts.allShared || panel.batchSharing
                     enabled: !panel.batchSharing && !panel.busy
                              && (panel.batchCounts.pending > 0 || panel.batchCounts.failed > 0)
-                    text: panel.batchSharing
+                    text: Lang.t(panel.batchSharing
                           ? "Sharing…"
                           : (panel.batchCounts.pending > 0
                              ? Catalog.batchShareButtonLabel(panel.batchCounts.pending)
-                             : "Try again")
+                             : "Try again"))
                     onClicked: panel.triggerBatchShare(panel.batchCounts.pending === 0 && panel.batchCounts.failed > 0)
                 }
             }
@@ -712,10 +711,10 @@ Rectangle {
         visible: !panel.picking && !panel.batchMode
 
         Text {
-            text: "Add to the shelf"
+            text: Lang.t("Add to the shelf")
             color: panel.pal.ink
             font.pixelSize: 20
-            font.family: "Georgia"
+            font.family: panel.pal && panel.pal.display ? panel.pal.display : "Georgia"
         }
 
         ShelfText {
@@ -724,7 +723,7 @@ Rectangle {
             wrapMode: Text.WordWrap
             color: panel.pal.mute
             font.pixelSize: 12
-            text: "Only add a work you have the right to share. Everyone with Parallel Shelf can open it. You can stop sharing later, but copies people already downloaded stay with them."
+            text: Lang.t("Only add a work you have the right to share. Every reader can open it, and whoever fetches it sees this machine's network address. You can stop sharing later, but copies already fetched stay with their readers.")
         }
 
         ShelfText {
@@ -736,7 +735,7 @@ Rectangle {
             color: panel.pal.tealDeep
             font.pixelSize: 12
             visible: panel.incomingNote.length > 0
-            text: panel.incomingNote
+            text: Lang.t(panel.incomingNote)
         }
 
         ShelfField {
@@ -744,7 +743,7 @@ Rectangle {
             objectName: "shelf.add.title"
             width: parent.width
             pal: panel.pal
-            placeholder: "Title"
+            placeholder: Lang.t("Title")
             maximumLength: Catalog.TITLE_MAX
             onTextChanged: {
                 if (panel._fillingMeta) return
@@ -758,7 +757,7 @@ Rectangle {
             objectName: "shelf.add.author"
             width: parent.width
             pal: panel.pal
-            placeholder: "Author"
+            placeholder: Lang.t("Author")
             maximumLength: Catalog.AUTHOR_MAX
             onTextChanged: {
                 if (panel._fillingMeta) return
@@ -776,7 +775,7 @@ Rectangle {
             color: panel.pal.mute
             font.pixelSize: 11
             visible: panel.autoFilled
-            text: "Filled in from the file. Check before sharing."
+            text: Lang.t("Filled in from the file. Check before sharing.")
         }
 
         Flow {
@@ -788,7 +787,7 @@ Rectangle {
                 id: choose
                 objectName: "shelf.add.choose"
                 pal: panel.pal
-                text: "Choose file"
+                text: Lang.t("Choose file")
                 enabled: !panel.busy && !panel.fetchingChain
                 onClicked: panel.chooseFile()
             }
@@ -800,8 +799,8 @@ Rectangle {
             textFormat: Text.PlainText
             color: panel.chosen ? panel.pal.ink : panel.pal.mute
             font.pixelSize: 13
-            text: panel.chosen ? Catalog.fileNameOf(panel.chosen)
-                  : (pathField.text ? Catalog.fileNameOf(pathField.text) : "or drop a file here")
+            text: Lang.t(panel.chosen ? Catalog.fileNameOf(panel.chosen)
+                  : (pathField.text ? Catalog.fileNameOf(pathField.text) : "or drop a file here"))
         }
 
         ShelfText {
@@ -811,7 +810,7 @@ Rectangle {
             font.pixelSize: 13
             font.underline: true
             textFormat: Text.PlainText
-            text: panel.moreWaysShown ? "Fewer ways to add ▴" : "More ways to add: a file path, or an LNS name ▾"
+            text: Lang.t(panel.moreWaysShown ? "Fewer ways to add ▴" : "More ways to add: a file path, an LNS name or a CID ▾")
             visible: !panel.moreWaysShown || panel.showMoreWays
             MouseArea {
                 anchors.fill: parent
@@ -828,7 +827,7 @@ Rectangle {
             width: parent.width
             pal: panel.pal
             wrap: true
-            placeholder: "Full path to the file, or drop it here"
+            placeholder: Lang.t("Full path to the file, or drop it here")
             // A typed or pasted path replaces whatever Choose file picked, so the
             // name beside Choose file is always the file Share will send.
             onTextChanged: {
@@ -864,7 +863,7 @@ Rectangle {
                 width: parent.width - fetchChainBtn.width - 8
                 pal: panel.pal
                 enabled: !panel.busy && !panel.fetchingChain
-                placeholder: "LNS name or chain CID"
+                placeholder: Lang.t("LNS name or CID")
                 onAccepted: panel.requestChainFetch()
             }
 
@@ -873,7 +872,7 @@ Rectangle {
                 objectName: "shelf.add.fetchChain"
                 pal: panel.pal
                 enabled: !panel.busy && !panel.fetchingChain
-                text: panel.fetchingChain ? "Fetching…" : "Fetch"
+                text: Lang.t(panel.fetchingChain ? "Fetching…" : "Fetch")
                 onClicked: panel.requestChainFetch()
             }
         }
@@ -887,19 +886,19 @@ Rectangle {
             color: panel.pal.mute
             font.pixelSize: 12
             visible: panel.chainSizeText.length > 0
-            text: panel.chainSizeText
+            text: Lang.t(panel.chainSizeText)
         }
 
         ShelfText {
             color: panel.pal.mute
             font.pixelSize: 11
-            text: "Books: pdf, epub, txt, md."
+            text: Lang.t("Books: pdf, epub, txt, md.")
         }
 
         Rectangle {
             width: parent.width
             height: 4
-            radius: 2
+            radius: panel.pal && panel.pal.square ? 0 : 2
             color: panel.pal.paperDeep
             visible: panel.busy || panel.fetchingChain
 
@@ -908,7 +907,7 @@ Rectangle {
                 objectName: "shareFill"
                 width: parent.width * Math.max(0.03, Math.min(1, panel.busy ? panel.progress : panel.chainProgress))
                 height: parent.height
-                radius: 2
+                radius: panel.pal && panel.pal.square ? 0 : 2
                 color: panel.pal.teal
                 Behavior on width {
                     NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
@@ -925,13 +924,13 @@ Rectangle {
             color: panel.pal.tealDeep
             font.pixelSize: 12
             visible: text.length > 0
-            text: panel.busy
+            text: Lang.t(panel.busy
                   ? (panel.chainCid
                      ? "Adding it to the shelf from LEZ…"
                      : (panel.shareStage === "waiting"
                         ? "Waiting for Logos Storage…"
                         : "Putting it on Logos Storage…"))
-                  : (panel.fetchingChain ? (panel.chainStatus || "Fetching…") : panel.note)
+                  : (panel.fetchingChain ? (panel.chainStatus || "Fetching…") : panel.note))
         }
 
         Item {
@@ -943,7 +942,7 @@ Rectangle {
                 objectName: "shelf.add.cancel"
                 anchors.verticalCenter: parent.verticalCenter
                 pal: panel.pal
-                text: "Cancel"
+                text: Lang.t("Cancel")
                 onClicked: panel.cancel()
             }
 
@@ -955,7 +954,7 @@ Rectangle {
                 pal: panel.pal
                 primary: true
                 enabled: !panel.busy && !panel.fetchingChain
-                text: panel.busy ? "Sharing…" : "Share"
+                text: Lang.t(panel.busy ? "Sharing…" : "Share")
                 onClicked: {
                     var src = pathField.text ? pathField.text : panel.chosen
                     if (!src && String(chainField.text || "").replace(/^\s+|\s+$/g, "").length > 0) {

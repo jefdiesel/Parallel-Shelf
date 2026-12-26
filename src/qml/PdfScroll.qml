@@ -405,9 +405,9 @@ ListView {
                 color: "#8a8070"
                 font.pixelSize: 14
                 textFormat: Text.PlainText
-                text: page.failed
+                text: Lang.t(page.failed
                       ? ("Could not draw page " + (page.index + 1) + ". Click to try again.")
-                      : ("Page " + (page.index + 1) + "…")
+                      : ("Page " + (page.index + 1) + "…"))
             }
 
             MouseArea {

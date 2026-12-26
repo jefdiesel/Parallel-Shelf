@@ -29,7 +29,7 @@ Rectangle {
 
     width: Math.min((parent ? parent.width : 492) - 32, 460)
     height: form.height + 44
-    radius: 10
+    radius: pal && pal.square ? 0 : 10
     color: pal.white
     border.color: pal.line
 
@@ -46,10 +46,10 @@ Rectangle {
         spacing: 10
 
         Text {
-            text: "Edit title and author"
+            text: Lang.t("Edit title and author")
             color: panel.pal.ink
             font.pixelSize: 20
-            font.family: "Georgia"
+            font.family: panel.pal && panel.pal.display ? panel.pal.display : "Georgia"
         }
 
         ShelfText {
@@ -59,7 +59,7 @@ Rectangle {
             textFormat: Text.PlainText
             color: panel.pal.mute
             font.pixelSize: 12
-            text: "Changes show only on this computer. Other people still see the title it was shared with."
+            text: Lang.t("Changes show only on this machine. Other readers still see the title it was shared with.")
         }
 
         ShelfField {
@@ -67,7 +67,7 @@ Rectangle {
             objectName: "shelf.edit.title"
             width: parent.width
             pal: panel.pal
-            placeholder: "Title"
+            placeholder: Lang.t("Title")
             maximumLength: Catalog.TITLE_MAX
             onTextChanged: if (panel.note) panel.note = ""
         }
@@ -77,7 +77,7 @@ Rectangle {
             objectName: "shelf.edit.author"
             width: parent.width
             pal: panel.pal
-            placeholder: "Author"
+            placeholder: Lang.t("Author")
             maximumLength: Catalog.AUTHOR_MAX
         }
 
@@ -89,7 +89,7 @@ Rectangle {
             color: panel.pal.tealDeep
             font.pixelSize: 12
             visible: panel.note.length > 0
-            text: panel.note
+            text: Lang.t(panel.note)
         }
 
         Item {
@@ -105,7 +105,7 @@ Rectangle {
                     id: cancelBtn
                     objectName: "shelf.edit.cancel"
                     pal: panel.pal
-                    text: "Cancel"
+                    text: Lang.t("Cancel")
                     onClicked: panel.cancelRequested()
                 }
 
@@ -113,7 +113,7 @@ Rectangle {
                     id: originalBtn
                     objectName: "shelf.edit.original"
                     pal: panel.pal
-                    text: "Use original"
+                    text: Lang.t("Use original")
                     enabled: !!(panel.work && panel.work.cid)
                     onClicked: {
                         if (panel.work && panel.work.cid)
@@ -129,7 +129,7 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 pal: panel.pal
                 primary: true
-                text: "Save"
+                text: Lang.t("Save")
                 onClicked: {
                     var clean = Catalog.cleanText(titleField.text, Catalog.TITLE_MAX)
                     if (!clean) {

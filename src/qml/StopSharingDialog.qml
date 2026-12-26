@@ -7,6 +7,8 @@ Rectangle {
 
     property var pal
     property var work: null
+    readonly property bool kept: !!(work && work.kept)     // someone else's book
+    readonly property bool chain: !!(work && work.chain)
     property bool busy: false
     property bool finished: false
     property string resultText: ""
@@ -22,7 +24,7 @@ Rectangle {
 
     width: Math.min((parent ? parent.width : 492) - 32, 460)
     height: form.height + 44
-    radius: 10
+    radius: pal && pal.square ? 0 : 10
     color: pal.white
     border.color: pal.line
 
@@ -39,10 +41,10 @@ Rectangle {
         spacing: 12
 
         Text {
-            text: "Stop sharing"
+            text: Lang.t(panel.kept ? "Take off your shelf" : "Stop sharing")
             color: panel.pal.ink
             font.pixelSize: 20
-            font.family: "Georgia"
+            font.family: panel.pal && panel.pal.display ? panel.pal.display : "Georgia"
         }
 
         ShelfText {
@@ -52,11 +54,14 @@ Rectangle {
             textFormat: Text.PlainText
             color: panel.pal.ink
             font.pixelSize: 13
-            text: "Stop sharing “" + (panel.work ? (panel.work.title || "") : "")
-                  + "”? It leaves your shelf. This computer stops serving the file and sends a signed retract. People who already downloaded it or pressed Keep keep their copy and still serve it, so others can still pick it up from Parallel Shelf while a Keep copy exists. Copies already in Storage are not deleted, and older apps that do not verify retracts may still show it."
-                  + ((panel.work && panel.work.chain)
-                     ? " The copy on LEZ is permanent and cannot be removed; this only stops your computer serving it."
-                     : "")
+            text: Lang.t((panel.kept ? "Take “" : "Stop sharing “") + (panel.work ? (panel.work.title || "") : "")
+                  + (panel.kept ? "” off your shelf? It is then hidden on this machine. "
+                                : "”? It leaves your shelf, and a signed message takes it off Parallel Shelf for others. ")
+                  + (panel.chain
+                     ? "The file itself stays on the LEZ testnet (Logos Execution Zone) for as long as that testnet lasts: nobody can delete it there. "
+                     : "This machine stops offering it and deletes its copy from Logos Storage. ")
+                  + (panel.kept ? "Others can still get it from people who share it."
+                                : (panel.chain ? "" : "The file you chose stays where it is. ") + "People who already have a copy keep it. Very old versions of the app may still show it."))
         }
 
         ShelfText {
@@ -68,7 +73,7 @@ Rectangle {
             color: panel.resultOk ? panel.pal.tealDeep : panel.pal.ink
             font.pixelSize: 12
             visible: panel.resultText.length > 0
-            text: panel.resultText
+            text: Lang.t(panel.resultText)
         }
 
         Item {
@@ -83,7 +88,7 @@ Rectangle {
                 pal: panel.pal
                 visible: !panel.finished
                 enabled: !panel.busy
-                text: "Cancel"
+                text: Lang.t("Cancel")
                 onClicked: panel.cancelRequested()
             }
 
@@ -96,7 +101,7 @@ Rectangle {
                 primary: true
                 visible: !panel.finished
                 enabled: !panel.busy
-                text: panel.busy ? "Stopping…" : "Stop sharing"
+                text: Lang.t(panel.busy ? "Stopping…" : panel.kept ? "Take off" : "Stop sharing")
                 onClicked: {
                     if (panel.work)
                         panel.confirmRequested(panel.work)
@@ -111,7 +116,7 @@ Rectangle {
                 pal: panel.pal
                 primary: true
                 visible: panel.finished
-                text: "Close"
+                text: Lang.t("Close")
                 onClicked: panel.closeRequested()
             }
         }

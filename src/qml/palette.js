@@ -75,3 +75,8 @@ function tokens() {
         spineCloth: spineCloth()
     }
 }
+
+// The dot that says whether a book can be opened now (Availability.qml).
+function reachColor(reach) {
+    return reach === "here" ? "#7ec8c4" : reach === "yes" ? "#8fdc9a" : reach === "no" ? "#e0705a" : reach === "maybe" ? "#e8b04a" : "#a9b1b8"
+}

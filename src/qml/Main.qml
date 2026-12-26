@@ -33,6 +33,20 @@ Item {
         woodLip: "#f5fbff",
         cloth: pal.cloth
     })
+    // The reader, by the Logos Field Guide: ink on paper, one yellow signal, grey rules, square corners.
+    // Titles in the display serif, labels in the data face in capitals; the book's own text stays in a
+    // reading serif, because a book is read for hours and a display face is not made for that.
+    readonly property var readerFamilies: Qt.fontFamilies()
+    readonly property var readerPal: ({
+        white: "#F5F5EF", paper: Qt.tint("#F5F5EF", Qt.rgba(219 / 255, 221 / 255, 215 / 255, 0.45)), paperDeep: "#DBDDD7",
+        ink: "#152521", mute: "#475651", teal: "#152521", tealDeep: "#152521", line: "#848E88",
+        signal: "#FFD328", signalLit: Qt.tint("#FFD328", Qt.rgba(245 / 255, 245 / 255, 239 / 255, 0.42)), signalDown: Qt.tint("#FFD328", Qt.rgba(21 / 255, 37 / 255, 33 / 255, 0.16)),
+        warn: "#6D3D30",
+        square: true, caps: true,
+        labelFamily: readerFamilies.indexOf("Fira Mono") >= 0 ? "Fira Mono" : "Fira Code",
+        display: ["Rhymes Display", "Times New Roman", "Liberation Serif", "Nimbus Roman", "Tinos", "TeX Gyre Termes", "FreeSerif"].filter(function (f) { return readerFamilies.indexOf(f) >= 0 })[0] || "Georgia",
+        wood: pal.wood, woodLip: pal.woodLip, cloth: pal.cloth
+    })
     property string query: ""
     property string shelfView: library ? library.savedViewMode : "covers"
     property var shown: []
@@ -83,6 +97,8 @@ Item {
     // to page 0 never overwrites the saved page.
     property bool readingPosReady: false
     property bool readingFailed: false
+    property var otherCopy: null       // another entry of a book that could not be fetched: { work, here }
+    property var failedCopies: ({})    // cid -> true, for the book in the reader
     property bool closingReader: false
     property var pdfTextCache: ({})
     property int pdfTextGen: 0
@@ -93,6 +109,8 @@ Item {
     property var editingWork: null
     property var stoppingWork: null
     property var choosingWork: null    // the book the Download popup is about
+    // Bagira's voice is offered here in the bookcases; the room does it on a card of its own. Not over a book or another question.
+    readonly property bool offersVoice: library.voiceOffer && canDrawRoom && !roomOpen && !reading && !editingWork && !stoppingWork && !choosingWork
     property string privateNotice: ""  // what `notice` last said about a private download
     property bool stopFinished: false
     property string stopResultText: ""
@@ -101,6 +119,23 @@ Item {
     property var dashYours: []
     property var dashOthers: []
     property double dashClickReadyAt: 0
+
+    // The room (room/Room.qml) is the app: the Shelf opens in it, and everything
+    // else opens inside it. The two bookcases, the first shape of this app, stand
+    // in where the room cannot be drawn: it needs a graphics card. startInRoom
+    // false starts on them, as the app's own tests expect.
+    property bool startInRoom: true
+    property bool roomOpen: startInRoom
+    property bool canDrawRoom: GraphicsInfo.api !== GraphicsInfo.Software
+    onCanDrawRoomChanged: if (!canDrawRoom) roomOpen = false
+    property alias roomView: room3d
+    function openRoom() { root.notice = ""; root.roomOpen = true }
+    // Closing the reader or a dialog hands the keys back to this screen: pass
+    // them on to the room while it is the one in view.
+    onActiveFocusChanged: {
+        if (activeFocus && roomOpen && room3d.item && !room3d.item.covered)
+            room3d.item.forceActiveFocus()
+    }
 
     readonly property var player: null
     property alias library: library
@@ -429,12 +464,6 @@ Item {
     // which is slow and blocks core for everything else, so EPUBs wait until
     // no PDF cover is rendering or downloading (at most epubHoldMaxMs after
     // the shelf opens).
-    // Last-resort cover source for a card on screen (see Library).
-    function fetchCoverSource(work) {
-        if (library && typeof library.prefetchEpubCover === "function")
-            library.prefetchEpubCover(work)
-    }
-
     function pdfCoversBusy() {
         var now = Date.now()
         if (!root.shelfOpenedAt) root.shelfOpenedAt = now
@@ -578,7 +607,89 @@ Item {
         })
     }
 
-    function requestCatalogCover(work, onDone) {
+    // The cover picture of one book, for a view that shows a single book (the
+    // room's shelf screens): the same routes a bookcase card takes, in the
+    // same order. done(url): "" when there is none. A url handed out is held
+    // once; give it back with releaseSandboxImageUrl. held: only out of what this
+    // machine holds already; nothing is fetched (coverHere).
+    function coverFor(work, done, held) {
+        if (typeof done !== "function") return
+        if (!work || !work.cid || work.kind === "audiobook" || !root.sandboxImagesApi()) { done(""); return }
+        var ext = Catalog.extensionOf(work.filename)
+        function urlOf(res) { return res && res.ok && res.source ? String(res.source) : "" }
+        function fromCatalog() {
+            if (Catalog.cleanText(work.cover, 200) || Catalog.cleanInlineCover(work.coverPng))
+                root.requestCatalogCover(work, function (res) { done(urlOf(res)) }, held)
+            else done("")
+        }
+        function fromFile() {
+            var here = library && ((typeof library.isMine === "function" && library.isMine(work))
+                || (typeof library.destLooksReady === "function" && library.destLooksReady(work))
+                // An EPUB whose place on disk is known: the bookcase's cards try that file too.
+                || (ext === "epub" && typeof library.destKnownPath === "function"
+                    && String(library.destKnownPath(work) || "").charAt(0) === "/"))
+            if ((ext === "pdf" || ext === "epub") && here)
+                root.requestShelfCover(work, ext, function (res) { var u = urlOf(res); if (u) done(u); else fromCatalog() })
+            else fromCatalog()
+        }
+        if (library && typeof library.hasDrawnCover === "function" && library.hasDrawnCover(work.cid))
+            root.requestDrawnCover(work, function (res) { var u = urlOf(res); if (u) done(u); else fromFile() })
+        else fromFile()
+    }
+
+    // For the room's shelves: looking along them asks nobody for anything.
+    function coverHere(work, done) { root.coverFor(work, done, true) }
+
+    // The bookcases' cards fetch and draw the covers this machine lacks. In the
+    // room there are no cards. The covers of your own books are drawn here, one at a
+    // time, each once, leaving the core free in between; those of others come in packs.
+    property var roomCoverSeen: ({})
+    readonly property var roomCoverList: roomOpen ? shownMine : []
+    onRoomCoverListChanged: if (roomCoverList.length) roomCovers.start()
+    Timer {
+        id: roomCovers
+        interval: 1500
+        repeat: true
+        onTriggered: {
+            if (!library || library.storageState !== "running") return
+            if (!root.fillNextCover()) stop()
+        }
+    }
+    // The switch in the room and the one in the Dashboard are the same.
+    Connections {
+        target: room3d.item
+        ignoreUnknownSignals: true
+        function onPrivacyChanged() { library.setPrivacy(room3d.item.privacy) }
+    }
+    Connections {
+        target: library
+        function onPrivacyChanged() {
+            if (room3d.item) room3d.item.privacy = library.privacy
+            if (library.privacy) return
+            root.roomCoverSeen = ({})
+            if (root.roomCoverList.length) roomCovers.start()
+        }
+    }
+    function fillNextCover() {
+        var work = roomCoverList.find(function (w) {
+            return w && w.cid && w.kind !== "audiobook" && !root.roomCoverSeen[w.cid]
+                && !(library.hasDrawnCover(w.cid) && !w.cover)
+        })
+        if (!work) return false
+        root.roomCoverSeen[work.cid] = true
+        if (Catalog.cleanText(work.cover, 200))
+            library.fetchCatalogCover(work.cover, function () {})
+        else root.drawRoomCover(work)
+        return true
+    }
+    // Drawing a cover also saves it: the room then shows it from disk.
+    function drawRoomCover(work) {
+        root.coverFor(work, function (url) {
+            if (url) root.releaseSandboxImageUrl(url)
+        })
+    }
+
+    function requestCatalogCover(work, onDone, held) {
         var coverCid = Catalog.cleanText(work && work.cover, 200)
         var inlinePng = Catalog.cleanInlineCover(work && work.coverPng)
         // Some sharers attach an all-white thumbnail. A title card reads
@@ -618,16 +729,18 @@ Item {
             if (typeof onDone === "function") onDone(inline || root.noImage("cover unavailable"))
             return
         }
-        var request = root.imageRequest("cover:" + coverCid, onDone)
+        var request = root.imageRequest((held ? "held:" : "cover:") + coverCid, onDone)
         if (!request) return
         function finish(dataUrl) {
             var result = request.resolve(dataUrl)
             request.deliver(result.ok ? result : resolveInline(root.sandboxImagesApi() || api) || root.noImage("cover unavailable"))
         }
-        library.fetchCatalogCover(coverCid, function (path) {
+        function read(path) {
             if (path && disk && typeof disk.readPicture === "function") disk.readPicture(path, finish)
             else finish("")
-        })
+        }
+        if (held) library.heldCover(coverCid, read)
+        else library.fetchCatalogCover(coverCid, read)
     }
 
     function requestSandboxEpubCover(cid, onDone) {
@@ -717,7 +830,7 @@ Item {
             return
         if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
             return
-        if (reading || editingWork || stoppingWork || choosingWork)
+        if (reading || editingWork || stoppingWork || choosingWork || offersVoice)
             return
         var dir = event.key === Qt.Key_Down ? 1 : -1
         if (dashboardOpen) {
@@ -736,6 +849,8 @@ Item {
             if (!library.stoppingShare) closeStopSharing()
         } else if (choosingWork) {
             closeDownload()
+        } else if (offersVoice) {
+            library.answerVoice(false)
         } else if (reading) {
             if (reader.confirmingRemoveKept) {
                 reader.confirmingRemoveKept = false
@@ -749,6 +864,9 @@ Item {
             } else {
                 closeReader()
             }
+        } else if (dashboardOpen) {
+            // The dashboard is a screen like the room's own, and those close on Esc.
+            setDashboardOpen(false)
         } else if (saveBrowse.picking) {
             saveBrowse.close()
             saving = null
@@ -1100,14 +1218,17 @@ Item {
             shownOthers = nextOthers
         if (mineChanged || othersChanged || !root.sameWorkList(shown, nextShown))
             shown = nextShown
+        if (mineChanged || othersChanged) library.reach.books = nextMine.concat(nextOthers)
+        if (!library.reach.inView) library.reach.inView = function () { return leftCase.cidsInView().concat(rightCase.cidsInView()) }
         // The dashboard lists the two shelves and the hidden cards: rebuild
-        // it only when one of them (or an edited title) changed, and once at
-        // the end when many books are stopped.
+        // it only while it is open (opening it does it too), when one of them
+        // (or an edited title) changed, and once at the end when many books
+        // are stopped.
         var dashInputs = [shownMine, shownOthers,
                           typeof library.hiddenCardsText === "function" ? library.hiddenCardsText() : "",
                           library.overridesRev]
         var lastInputs = root._dashInputs
-        if (!library.stopTotal
+        if (root.dashboardOpen && !library.stopTotal
                 && (!lastInputs || lastInputs[0] !== dashInputs[0] || lastInputs[1] !== dashInputs[1]
                     || lastInputs[2] !== dashInputs[2] || lastInputs[3] !== dashInputs[3])) {
             root._dashInputs = dashInputs
@@ -1159,6 +1280,7 @@ Item {
         var i
         var view = (library && typeof library.ownershipView === "function") ? library.ownershipView() : null
         var overrides = (library && typeof library.overridesMap === "function") ? library.overridesMap() : null
+        var quiet = library ? library.privateCids() : []        // downloaded privately: this computer does not share them
         var mine = shownMine || []
         for (i = 0; i < mine.length; i++) {
             var w = mine[i]
@@ -1167,7 +1289,7 @@ Item {
             seen[cid] = true
             var held = view ? (view.isMine(w) || view.isKept(w)) : (root.isOwn(w) || root.isKept(w))
             if (held)
-                yours.push(root.dashRowFor(w, "sharing", true, overrides))
+                yours.push(root.dashRowFor(w, root.isOwn(w) || quiet.indexOf(cid) < 0 ? "sharing" : "not shared", true, overrides))
             else
                 yours.push(root.dashRowFor(w, "Living on Parallel Shelf", false, overrides))
         }
@@ -1219,7 +1341,7 @@ Item {
         if (library.storageState === "down")
             return "Logos Storage is not running, so you cannot add a book yet. Check it is installed in Basecamp, then Retry."
         if (library.storageState === "starting") return "Starting Logos Storage…"
-        return "Books you share stand here. Everyone with Parallel Shelf can open them."
+        return "Books you share or keep stand here. Everyone with Parallel Shelf can open what you share."
     }
 
     /// Your Shelf's own way forward while it is empty and Storage is up.
@@ -1242,10 +1364,16 @@ Item {
         upload.openFreeBooks()
     }
 
+    // The room's computer fetched a file itself (Library.startFreeBookFetch) and lets it go again.
+    function dropFetched() {
+        library.discardFetchedForAdd()
+        upload.reset()
+    }
+
     function othersEmptyLine() {
         if (root.query) return "Nothing from others matches that search."
         if (library.deliveryState === "starting" || root.othersSyncing()) return "Looking for books from others…"
-        if (library.deliveryState === "down") return "Logos Delivery is not running, so books from others cannot load."
+        if (library.deliveryState === "down") return "Logos Delivery is not running, so no books from others can arrive."
         if (library.reconnectNeeded) return "Could not load books from others."
         return "No books from others yet."
     }
@@ -1309,6 +1437,19 @@ Item {
     function bookCountLine() {
         var count = (root.shownMine || []).length + (root.shownOthers || []).length
         return count + (count === 1 ? " book" : " books")
+    }
+
+    // Says what the marks on the books add up to, while the switch "Available" is on.
+    function reachLine() {
+        if (!library.showReach) return ""
+        var n = library.reach.counts
+        var parts = []
+        if (n.here) parts.push(Lang.t(n.here + " on your computer"))
+        parts.push(Lang.t(n.yes + " available"))
+        if (n.no) parts.push(Lang.t(n.no + " not available"))
+        if (n.maybe) parts.push(Lang.t(n.maybe + " not found yet"))
+        if (n.unknown && !root.narrow) parts.push(Lang.t(n.unknown + (library.reach.looking ? " being checked" : " not known")))
+        return parts.join(root.narrow ? " · " : "  ·  ")
     }
 
     property int paintGen: 0
@@ -1835,6 +1976,8 @@ Item {
             epubCountGen++
             epubPageCounts = []
             pdfTextGen++
+            otherCopy = null
+            if (!Catalog.sameCopy(reading, work)) failedCopies = ({})
             reading = work
             readingPages = []
             readingNote = "Opening…"
@@ -1865,6 +2008,13 @@ Item {
         library.fetch(work)
     }
 
+    // A book got privately is not asked for again the normal way: then only a copy that is here.
+    function findOtherCopy(work) {
+        failedCopies[work.cid] = true
+        otherCopy = Catalog.otherCopy(Catalog.applyOverridesParsed(Catalog.filterWithdrawn(library.works, library.savedWithdrawn), library.overridesMap()),
+                                      work, failedCopies, library.isFileHere, !library.isPrivate(work.cid))
+    }
+
     function download(work) {
         if (!work) return
         if (library && typeof library.filledWork === "function")
@@ -1886,6 +2036,9 @@ Item {
             else download(work)
         })
     }
+
+    // For the room, which asks the same question in its own card: how long the long way round takes.
+    function privateWaitFor(work) { return Catalog.privateWait(work ? work.size : 0) }
 
     function closeDownload() {
         choosingWork = null
@@ -1980,6 +2133,8 @@ Item {
         epubCountGen++
         epubPageCounts = []
         pdfTextGen++
+        otherCopy = null
+        failedCopies = ({})
         reading = null
         readingEpub = false
         readingPages = []
@@ -2051,6 +2206,7 @@ Item {
         host: root.logosHost
         files: disk
         viewVisible: root.visible
+        cardsShown: !root.roomOpen
         addFormOpen: root.adding
         sandboxSourceFor: function (url) {
             var api = root.sandboxImagesApi()
@@ -2073,8 +2229,6 @@ Item {
         onWorksChanged: root.refresh()
         onDestByIdChanged: root.benchStats.destSets++
         onCoverFileRevChanged: root.refresh()
-
-        onCoverSourceFetched: function (cid) { root.forgetShelfCoverMiss(cid) }
 
         onCatalogCoverReady: function (coverCid) {
             coverCid = Catalog.cleanText(coverCid, 200)
@@ -2260,13 +2414,13 @@ Item {
             if (!root.isOpen(root.reading, work)) return
             var pdf = String(bytes || "")
             if (!pdf.length) {
-                root.readingNote = "Could not fetch this book. Logos Storage returned an empty file."
+                root.readingNote = "This file is empty."
                 return
             }
             root.readingPdf = pdf
             root.setReadingPages(work, Catalog.isPdf(pdf) ? Catalog.pdfPages(pdf) : Catalog.paginate(pdf, Catalog.PAGE_CHARS))
             if (!root.readingPages.length) {
-                root.readingNote = "Could not fetch this book. Logos Storage returned an empty file."
+                root.readingNote = Catalog.UNREADABLE_BOOK
                 return
             }
             root.readingNote = ""
@@ -2395,23 +2549,25 @@ Item {
                 if (String(root.readingPdf).indexOf("%PDF-") === 0) {
                     root.setReadingPages(work, Catalog.pdfPages(root.readingPdf))
                     root.readingNote = root.readingPages.length ? ""
-                        : "Could not fetch this book. Logos Storage returned an empty file."
+                        : Catalog.UNREADABLE_BOOK
                     return
                 }
-                root.readingNote = "Could not fetch this book. Logos Storage returned an empty file."
+                root.readingNote = Catalog.UNREADABLE_BOOK
             }
         }
 
         onFetchFailed: function (work, why) {
             var note = String(why || "")
-            if (root.isOpen(root.reading, work))
+            if (root.isOpen(root.reading, work)) {
                 root.readingFailed = true
+                root.findOtherCopy(root.reading)
+            }
             if (library.isMine(work) && note.indexOf("Choose file") >= 0) {
                 if (root.isOpen(root.listening, work)) root.listeningNote = Catalog.CHOOSE_AGAIN
                 else if (root.isOpen(root.reading, work)) root.readingNote = Catalog.CHOOSE_AGAIN
                 return
             }
-            if (note === Catalog.OFFLINE_BOOK || note === Catalog.STALLED_BOOK || note === Catalog.CHAIN_MODULES_MISSING) {
+            if (note === Catalog.OFFLINE_BOOK || note === Catalog.CHAIN_MODULES_MISSING) {
                 if (root.isOpen(root.listening, work)) root.listeningNote = note
                 else if (root.isOpen(root.reading, work)) root.readingNote = note
                 return
@@ -2475,6 +2631,7 @@ Item {
         objectName: "readingRoom"
         anchors.fill: parent
         clip: true
+        visible: !root.roomOpen
 
         Image {
             anchors.fill: parent
@@ -2519,7 +2676,7 @@ Item {
             font.family: "Public Sans"
             style: Text.Outline
             styleColor: "#071018"
-            text: root.networkLine()
+            text: Lang.t(root.networkLine())
         }
 
         Text {
@@ -2538,7 +2695,7 @@ Item {
             font.underline: true
             style: Text.Outline
             styleColor: "#071018"
-            text: "Dashboard"
+            text: Lang.t("List of Books")
             MouseArea {
                 anchors.fill: parent
                 anchors.margins: -12
@@ -2565,12 +2722,55 @@ Item {
             font.underline: true
             style: Text.Outline
             styleColor: "#071018"
-            text: "Retry"
+            text: Lang.t("Retry")
             MouseArea {
                 anchors.fill: parent
                 anchors.margins: -12
                 cursorShape: Qt.PointingHandCursor
                 onClicked: root.retryShelf()
+            }
+        }
+
+        Text {
+            id: roomToggle
+            objectName: "shelf.roomToggle"
+            z: 8
+            anchors.left: retryToggle.visible ? retryToggle.right : dashboardToggle.right
+            anchors.leftMargin: root.narrow ? 16 : 10
+            anchors.bottom: dashboardToggle.bottom
+            color: "#d0e4f0"
+            font.pixelSize: 12
+            font.family: "Public Sans"
+            font.underline: true
+            style: Text.Outline
+            styleColor: "#071018"
+            text: Lang.t("Walk in")
+            visible: root.canDrawRoom
+            MouseArea {
+                anchors.fill: parent
+                anchors.margins: -12
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.openRoom()
+            }
+        }
+        Text {
+            objectName: "shelf.languageToggle"
+            z: 8
+            anchors.left: roomToggle.visible ? roomToggle.right : roomToggle.left
+            anchors.leftMargin: roomToggle.visible ? (root.narrow ? 16 : 10) : 0
+            anchors.bottom: dashboardToggle.bottom
+            color: "#d0e4f0"
+            font.pixelSize: 12
+            font.family: "Public Sans"
+            font.underline: true
+            style: Text.Outline
+            styleColor: "#071018"
+            text: Lang.serbian ? "English" : "Srpski"
+            MouseArea {
+                anchors.fill: parent
+                anchors.margins: -12
+                cursorShape: Qt.PointingHandCursor
+                onClicked: library.setSerbian(!library.serbian)
             }
         }
 
@@ -2587,7 +2787,8 @@ Item {
             font.family: "Public Sans"
             style: Text.Outline
             styleColor: "#071018"
-            text: root.bookCountLine()
+            horizontalAlignment: Text.AlignRight
+            text: (library.showReach ? root.reachLine() + "\n" : "") + Lang.t(root.bookCountLine())
         }
 
         Bookcase {
@@ -2596,7 +2797,8 @@ Item {
             pal: root.pal
             app: root
             library: root.library
-            works: root.shownMine
+            // Behind the room nobody sees it: no cards are built and no covers loaded.
+            works: root.roomOpen ? [] : root.shownMine
             viewMode: root.shelfView
             revealBatch: root.shelfRevealBatch
             heading: "Your Shelf"
@@ -2623,7 +2825,7 @@ Item {
             pal: root.pal
             app: root
             library: root.library
-            works: root.shownOthers
+            works: root.roomOpen ? [] : root.shownOthers
             viewMode: root.shelfView
             revealBatch: root.shelfRevealBatch
             heading: "Parallel Shelf"
@@ -2750,7 +2952,7 @@ Item {
             y: root.narrow ? heading.y + heading.height + 8 : 16
             pal: root.roomPal
             primary: true
-            text: "Add a book"
+            text: Lang.t("Add a book")
             onClicked: root.openAdd()
         }
 
@@ -2763,7 +2965,7 @@ Item {
             y: add.y + add.height
             pal: root.roomPal
             primary: true
-            text: "Public Domain Books"
+            text: Lang.t("Public Domain Books")
             onClicked: root.openGutenberg()
         }
 
@@ -2794,7 +2996,7 @@ Item {
                 width: heading.width - brand.width - heading.spacing
 
                 Text {
-                    text: "Parallel Shelf"
+                    text: Lang.t("Parallel Shelf")
                     color: "#f5fbff"
                     font.pixelSize: 26
                     font.family: "Georgia"
@@ -2811,7 +3013,7 @@ Item {
                     font.family: "Public Sans"
                     style: Text.Outline
                     styleColor: "#071018"
-                    text: "A public library where anyone can add books."
+                    text: Lang.t("A public library where anyone can add books.")
                 }
             }
         }
@@ -2831,7 +3033,7 @@ Item {
             style: Text.Outline
             styleColor: "#071018"
             visible: root.notice.length > 0
-            text: root.notice
+            text: Lang.t(root.notice)
         }
 
         ShelfField {
@@ -2846,7 +3048,7 @@ Item {
             anchors.leftMargin: 18
             anchors.rightMargin: 8
             pal: root.roomPal
-            placeholder: "Search titles and authors"
+            placeholder: Lang.t("Search titles and authors")
             onTextChanged: {
                 root.query = text
                 root.refresh()
@@ -2865,13 +3067,25 @@ Item {
             spacing: 4
 
             ShelfButton {
+                objectName: "shelf.view.available"
+                height: viewSwitch.height
+                pal: root.roomPal
+                compact: true
+                active: library.showReach
+                text: Lang.t("Available")
+                Accessible.role: Accessible.Button
+                Accessible.name: "Show which books are available"
+                onClicked: library.showReach = !library.showReach
+            }
+
+            ShelfButton {
                 id: coversBtn
                 objectName: "shelf.view.covers"
                 height: viewSwitch.height
                 pal: root.roomPal
                 compact: true
                 active: root.shelfView !== "spines"
-                text: "Covers"
+                text: Lang.t("Covers")
                 Accessible.role: Accessible.Button
                 Accessible.name: "Covers"
                 onClicked: root.setShelfView("covers")
@@ -2884,7 +3098,7 @@ Item {
                 pal: root.roomPal
                 compact: true
                 active: root.shelfView === "spines"
-                text: "Spines"
+                text: Lang.t("Spines")
                 Accessible.role: Accessible.Button
                 Accessible.name: "Spines"
                 onClicked: root.setShelfView("spines")
@@ -2908,6 +3122,20 @@ Item {
         }
     }
 
+    // The room, over the two bookcases and under every panel: the reader, the
+    // Add form, the dialogs and the Dashboard open on top of it unchanged.
+    Loader {
+        id: room3d
+        objectName: "shelf.room"
+        anchors.fill: parent
+        active: root.roomOpen
+        source: "room/Room.qml"
+        onLoaded: {
+            item.privacy = library.privacy
+            item.shelf = root
+            item.forceActiveFocus()
+        }
+    }
 
     // Dims the shelf behind a panel. A click outside the panel closes it.
     Rectangle {
@@ -2942,7 +3170,7 @@ Item {
         }
         anchors.centerIn: parent
         visible: root.adding
-        pal: root.pal
+        pal: root.roomOpen ? root.readerPal : root.pal           // opened from the room, a form wears the room's look, as the reader does
         listFolder: function (path, done) { library.listFolder(path, done) }
         files: disk
         library: library
@@ -2989,7 +3217,8 @@ Item {
                 upload.openPicker()
                 return
             }
-            note = "Paste the full path below, or drop a file on this form."
+            upload.showMoreWays = true      // the path field
+            note = "Paste the full path above, or drop a file on this form."
         }
     }
 
@@ -3011,7 +3240,7 @@ Item {
         id: reader
         anchors.centerIn: parent
         visible: root.reading !== null
-        pal: root.pal
+        pal: root.readerPal
         files: disk
         work: root.reading
         pages: root.readingPages
@@ -3038,6 +3267,7 @@ Item {
         canEdit: (library.keptRev >= 0) && root.reading !== null && (root.isOwn(root.reading) || !root.isKept(root.reading))
         canStopSharing: root.reading !== null && root.isOwn(root.reading)
         canRetry: root.readingFailed
+        otherCopy: root.otherCopy
         stoppingShare: library.stoppingShare
         onClosed: root.closeReader()
         onRetryRequested: function (w) { if (w) root.open(w) }
@@ -3091,7 +3321,7 @@ Item {
         z: 25
         anchors.fill: parent
         color: "#aa1c2321"
-        visible: root.editingWork !== null || root.stoppingWork !== null || root.choosingWork !== null
+        visible: root.editingWork !== null || root.stoppingWork !== null || root.choosingWork !== null || root.offersVoice
 
         MouseArea {
             anchors.fill: parent
@@ -3100,6 +3330,7 @@ Item {
                 if (root.editingWork) root.closeEdit()
                 else if (root.choosingWork) root.closeDownload()
                 else if (root.stoppingWork && !library.stoppingShare) root.closeStopSharing()
+                else if (root.offersVoice) library.answerVoice(false)
             }
         }
     }
@@ -3109,7 +3340,7 @@ Item {
         z: 30
         anchors.centerIn: parent
         visible: root.editingWork !== null
-        pal: root.pal
+        pal: root.roomOpen ? root.readerPal : root.pal           // opened from the room, a form wears the room's look, as the reader does
         onSaveRequested: function (cid, title, author) {
             if (library.saveOverride(cid, title, author))
                 root.closeEdit()
@@ -3125,8 +3356,10 @@ Item {
         z: 30
         anchors.centerIn: parent
         visible: root.choosingWork !== null
-        pal: root.pal
+        pal: root.roomOpen ? root.readerPal : root.pal           // opened from the room, a form wears the room's look, as the reader does
         work: root.choosingWork
+        privacy: library.privacy
+        mixnetOffText: library.mixnetOff ? library.mixnetOffText : ""
         status: {
             var _rev = library.privateRev
             var cid = work ? work.cid : ""
@@ -3141,12 +3374,21 @@ Item {
         onCloseRequested: root.closeDownload()
     }
 
+    VoiceDialog {
+        z: 30
+        anchors.centerIn: parent
+        visible: root.offersVoice
+        pal: root.pal
+        onCloseRequested: library.answerVoice(false)
+        onDownloadRequested: { root.notice = "Her voice is on its way."; library.answerVoice(true, function (ok, words) { root.notice = words }) }
+    }
+
     StopSharingDialog {
         id: stopDialog
         z: 30
         anchors.centerIn: parent
         visible: root.stoppingWork !== null
-        pal: root.pal
+        pal: root.roomOpen ? root.readerPal : root.pal           // opened from the room, a form wears the room's look, as the reader does
         work: root.stoppingWork
         busy: library.stoppingShare
         finished: root.stopFinished
@@ -3176,7 +3418,7 @@ Item {
                     if (root.dashYours[r] && root.dashYours[r].kept)
                         keptN++
                 }
-                library.stampLog("Opened Dashboard: " + y + " of yours"
+                library.stampLog("Opened List of Books: " + y + " of yours"
                                  + (keptN ? (" (" + keptN + " kept)") : "")
                                  + (hiddenN ? (", " + hiddenN + " hidden here") : "")
                                  + ", " + p + " on Parallel Shelf.")
@@ -3184,6 +3426,8 @@ Item {
             root.dashboardOpen = true
         } else {
             root.dashboardOpen = false
+            root.dashYours = []             // (a row for every book: made anew when it opens)
+            root.dashOthers = []
         }
     }
 
@@ -3205,22 +3449,34 @@ Item {
         z: 41
         visible: root.dashboardOpen
         anchors.centerIn: parent
-        width: Math.min(parent.width - 20, 760)
-        height: Math.min(parent.height - 20, 600)
-        radius: 10
-        color: root.pal.paper
-        border.color: root.pal.line
+        // The room's node computer, up close: its cream casing round a dark screen.
+        width: Math.min(parent.width - 20, 900)
+        height: Math.min(parent.height - 20, 680)
+        radius: 26
+        gradient: Gradient { GradientStop { position: 0; color: "#F5F5EF" } GradientStop { position: 0.10; color: "#DBDDD7" } GradientStop { position: 1; color: Qt.tint("#DBDDD7", Qt.rgba(97 / 255, 110 / 255, 105 / 255, 0.55)) } }
+        border.color: "#848E88"
         border.width: 1
 
         MouseArea {
             anchors.fill: parent
             onClicked: {}
         }
+        Rectangle { anchors.fill: parent; anchors.margins: 1; radius: 25; color: "transparent"; border.color: "#F5F5EF" }
+        Rectangle { x: 28; y: parent.height - 13; width: 46; height: 4; radius: 2; color: "#848E88" }
+        Rectangle { x: parent.width - 44; y: parent.height - 14; width: 6; height: 6; radius: 3; color: "#FFD328" }
+        Rectangle {
+            id: dashboardScreen
+            anchors.fill: parent; anchors.margins: 16; anchors.bottomMargin: 22
+            radius: 14; color: "#152521"; border.color: "#475651"; clip: true
+        }
 
         DashboardPanel {
             id: dashboardPanel
-            anchors.fill: parent
+            anchors.fill: dashboardScreen
             pal: root.pal
+            titleFont: room3d.item && room3d.item.serif ? room3d.item.serif : "Georgia"
+            labelFont: room3d.item && room3d.item.mono ? room3d.item.mono : "Fira Code"
+            labelWeight: room3d.item && room3d.item.labelWeight ? room3d.item.labelWeight : Font.DemiBold
             yours: root.dashYours
             others: root.dashOthers
             drop: library.dropFolder

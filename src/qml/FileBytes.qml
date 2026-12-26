@@ -895,8 +895,8 @@ Item {
         }
         files.caller("parallel_shelf_core", "fileMeta", [clean], function (r) {
             if (r && r.ok && r.value && typeof r.value === "object") {
-                var title = Catalog.cleanText(r.value.title, Catalog.TITLE_MAX)
                 var author = Catalog.cleanText(r.value.author, Catalog.AUTHOR_MAX)
+                var title = Catalog.tidyTitle(r.value.title, author)
                 var source = String(r.value.source || "")
                 if (!title) {
                     title = Catalog.titleFromFilename(clean)

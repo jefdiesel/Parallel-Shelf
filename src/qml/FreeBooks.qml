@@ -58,7 +58,6 @@ Item {
 
     signal batchReady(var items, int failedCount)
 
-    readonly property bool hasIaSelected: Catalog.hasArchiveSelection(selectedBooks)
     readonly property var selectionSummary: Catalog.freeSelectionSummary(selectedBooks, iaFileInfo)
     readonly property bool busy: updatingCatalog || searchingBooks || findingDoi || searchingIa
                                  || downloading || batchGetting || !!(library && library.fetchingChain)
@@ -69,7 +68,6 @@ Item {
     property alias selectedCountLabel: selectedCountText
     property alias largeWarningLabel: largeWarningText
     property alias getSelectedButton: getSelectedBtn
-    property alias clearSelectedButton: clearSelectedBtn
     property alias getPdfButton: getPdfBtn
     property alias landingUrlInput: landingUrlEdit
     property alias closeButton: closeBtn
@@ -636,7 +634,7 @@ Item {
             box.findingDoi = false
             if (!res.ok || !res.paper) {
                 box.doiPaper = null
-                box.bookStatus = res.error || "No paper with this DOI was found."
+                box.bookStatus = res.error || "OpenAlex knows no paper with this DOI."
                 return
             }
             box.doiPaper = res.paper
@@ -758,7 +756,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: box.pal ? box.pal.white : "#fffcf7"
-        radius: 10
+        radius: box.pal && box.pal.square ? 0 : 10
         border.color: box.pal ? box.pal.line : "#d5cec0"
 
         MouseArea {
@@ -778,8 +776,8 @@ Item {
             textFormat: Text.PlainText
             color: box.pal ? box.pal.ink : "#1c2321"
             font.pixelSize: 18
-            font.family: "Georgia"
-            text: "Find a free book"
+            font.family: box.pal && box.pal.display ? box.pal.display : "Georgia"
+            text: Lang.t("Find a free book")
         }
 
         Rectangle {
@@ -815,7 +813,7 @@ Item {
                     width: Math.max(80, parent.width - bookSearchBtn.width - 8)
                     pal: box.pal
                     enabled: !box.busy
-                    placeholder: "Title, author or DOI"
+                    placeholder: Lang.t("Title, author or DOI")
                     onAccepted: box.startSearch()
                 }
 
@@ -826,11 +824,11 @@ Item {
                     pal: box.pal
                     primary: true
                     enabled: !box.busy
-                    text: (box.batchGetting && box.batchKind === "doi")
+                    text: Lang.t((box.batchGetting && box.batchKind === "doi")
                         ? "Getting…"
                         : ((box.updatingCatalog || box.searchingBooks || box.searchingIa || box.findingDoi)
                            ? "Searching…"
-                           : "Search")
+                           : "Search"))
                     onClicked: box.startSearch()
                 }
             }
@@ -853,7 +851,7 @@ Item {
                     textFormat: Text.PlainText
                     color: box.pal ? box.pal.tealDeep : "#4f686f"
                     font.pixelSize: 12
-                    text: box.bookStatus
+                    text: Lang.t(box.bookStatus)
                 }
             }
 
@@ -897,7 +895,7 @@ Item {
 
                     width: bookList.width
                     height: Math.max(isArchive ? 64 : 54, rowInfoCol.implicitHeight + 14)
-                    radius: 6
+                    radius: box.pal && box.pal.square ? 0 : 6
                     color: (index % 2 === 0)
                         ? (box.pal ? box.pal.paper : "#f3eee4")
                         : "transparent"
@@ -931,9 +929,9 @@ Item {
                             anchors.centerIn: parent
                             width: 20
                             height: 20
-                            radius: 4
+                            radius: box.pal && box.pal.square ? 0 : 4
                             color: bookRowItem.isChecked
-                                ? (box.pal ? box.pal.teal : "#6a838b")
+                                ? (box.pal ? (box.pal.signal || box.pal.teal) : "#6a838b")
                                 : (box.pal ? box.pal.white : "#fffcf7")
                             border.width: 1
                             border.color: bookRowItem.isChecked
@@ -945,7 +943,7 @@ Item {
                                 visible: bookRowItem.isChecked
                                 textFormat: Text.PlainText
                                 text: "✓"
-                                color: box.pal ? box.pal.white : "#fffcf7"
+                                color: box.pal ? (box.pal.signal ? box.pal.ink : box.pal.white) : "#fffcf7"
                                 font.pixelSize: 13
                                 font.bold: true
                             }
@@ -960,7 +958,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: visible ? 36 : 0
                         height: 52
-                        radius: 3
+                        radius: box.pal && box.pal.square ? 0 : 3
                         color: box.pal ? box.pal.paperDeep : "#e7dfd0"
                         border.width: 1
                         border.color: box.pal ? box.pal.line : "#d5cec0"
@@ -1009,7 +1007,7 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: visible ? (langBadgeText.implicitWidth + 8) : 0
                                 height: 16
-                                radius: 3
+                                radius: box.pal && box.pal.square ? 0 : 3
                                 color: box.pal ? box.pal.white : "#fffcf7"
                                 border.width: 1
                                 border.color: box.pal ? box.pal.line : "#d5cec0"
@@ -1064,13 +1062,13 @@ Item {
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
                             color: (bookRowItem.iaPreview && bookRowItem.iaPreview.large)
-                                ? "#9a5b13"
+                                ? (box.pal && box.pal.warn ? box.pal.warn : "#9a5b13")
                                 : (box.pal ? box.pal.mute : "#5c675f")
                             font.pixelSize: 11
                             font.bold: !!(bookRowItem.iaPreview && bookRowItem.iaPreview.large)
-                            text: bookRowItem.isArchive
+                            text: Lang.t(bookRowItem.isArchive
                                 ? (bookRowItem.iaPreview ? bookRowItem.iaPreview.text : "Checking size…")
-                                : "EPUB"
+                                : "EPUB")
                         }
 
                         ShelfText {
@@ -1079,7 +1077,7 @@ Item {
                             textFormat: Text.PlainText
                             color: box.pal ? box.pal.tealDeep : "#4f686f"
                             font.pixelSize: 11
-                            text: "Getting…"
+                            text: Lang.t("Getting…")
                         }
 
                         ShelfText {
@@ -1088,9 +1086,9 @@ Item {
                             width: parent.width
                             wrapMode: Text.WordWrap
                             textFormat: Text.PlainText
-                            color: "#8f3224"
+                            color: (box.pal && box.pal.warn ? box.pal.warn : "#8f3224")
                             font.pixelSize: 11
-                            text: bookRowItem.rowError
+                            text: Lang.t(bookRowItem.rowError)
                         }
                     }
 
@@ -1104,7 +1102,7 @@ Item {
                         pal: box.pal
                         compact: true
                         enabled: !box.busy
-                        text: bookRowItem.thisDownloading ? "Downloading…" : "Get"
+                        text: Lang.t(bookRowItem.thisDownloading ? "Downloading…" : "Get")
                         onClicked: box.getGutenbergBook(bookRowItem.modelData)
                     }
                 }
@@ -1120,7 +1118,7 @@ Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 height: visible ? (selectionCol.implicitHeight + 12) : 0
-                radius: 6
+                radius: box.pal && box.pal.square ? 0 : 6
                 color: box.pal ? box.pal.paper : "#f3eee4"
                 border.width: 1
                 border.color: box.pal ? box.pal.line : "#d5cec0"
@@ -1145,7 +1143,7 @@ Item {
                             textFormat: Text.PlainText
                             color: box.pal ? box.pal.ink : "#1c2321"
                             font.pixelSize: 13
-                            text: box.selectionSummary.countText
+                            text: Lang.t(box.selectionSummary.countText)
                         }
 
                         ShelfButton {
@@ -1155,9 +1153,9 @@ Item {
                             primary: true
                             compact: true
                             enabled: !box.busy && box.selectedBooks.length > 0
-                            text: (box.batchGetting && box.batchKind === "books")
+                            text: Lang.t((box.batchGetting && box.batchKind === "books")
                                 ? "Getting…"
-                                : Catalog.batchGetButtonLabel(box.selectedBooks.length)
+                                : Catalog.batchGetButtonLabel(box.selectedBooks.length))
                             onClicked: box.startBatchBookGet()
                         }
 
@@ -1167,7 +1165,7 @@ Item {
                             pal: box.pal
                             compact: true
                             enabled: !box.busy && box.selectedBooks.length > 0
-                            text: "Clear"
+                            text: Lang.t("Clear")
                             onClicked: box.clearSelection()
                         }
                     }
@@ -1179,9 +1177,9 @@ Item {
                         width: parent.width
                         wrapMode: Text.WordWrap
                         textFormat: Text.PlainText
-                        color: "#9a5b13"
+                        color: (box.pal && box.pal.warn ? box.pal.warn : "#9a5b13")
                         font.pixelSize: 11
-                        text: box.selectionSummary.largeWarning
+                        text: Lang.t(box.selectionSummary.largeWarning)
                     }
                 }
             }
@@ -1210,7 +1208,7 @@ Item {
                         visible: box.doiPaper !== null
                         width: parent.width
                         height: paperInfoCol.implicitHeight + 24
-                        radius: 8
+                        radius: box.pal && box.pal.square ? 0 : 8
                         color: box.pal ? box.pal.paper : "#f3eee4"
                         border.width: 1
                         border.color: box.pal ? box.pal.line : "#d5cec0"
@@ -1230,7 +1228,7 @@ Item {
                                 color: box.pal ? box.pal.ink : "#1c2321"
                                 font.pixelSize: 14
                                 font.bold: true
-                                text: box.doiPaper ? (box.doiPaper.title || "Untitled paper") : ""
+                                text: Lang.t(box.doiPaper ? (box.doiPaper.title || "Untitled paper") : "")
                             }
 
                             ShelfText {
@@ -1261,7 +1259,7 @@ Item {
                                 pal: box.pal
                                 primary: true
                                 enabled: !box.busy
-                                text: box.downloadingDoi ? "Downloading…" : "Get PDF"
+                                text: Lang.t(box.downloadingDoi ? "Downloading…" : "Get PDF")
                                 onClicked: box.getDoiPdf()
                             }
 
@@ -1273,7 +1271,7 @@ Item {
                                 textFormat: Text.PlainText
                                 color: box.pal ? box.pal.mute : "#5c675f"
                                 font.pixelSize: 12
-                                text: Catalog.FREE_DOI_NO_COPY
+                                text: Lang.t(Catalog.FREE_DOI_NO_COPY)
                             }
                         }
                     }
@@ -1289,7 +1287,7 @@ Item {
                                 required property var modelData
                                 width: doiCardCol.width
                                 height: doiErrCol.implicitHeight + 12
-                                radius: 6
+                                radius: box.pal && box.pal.square ? 0 : 6
                                 color: box.pal ? box.pal.paper : "#f3eee4"
                                 border.width: 1
                                 border.color: box.pal ? box.pal.line : "#d5cec0"
@@ -1313,7 +1311,7 @@ Item {
                                         width: parent.width
                                         wrapMode: Text.WordWrap
                                         textFormat: Text.PlainText
-                                        color: "#8f3224"
+                                        color: (box.pal && box.pal.warn ? box.pal.warn : "#8f3224")
                                         font.pixelSize: 11
                                         text: modelData ? (modelData.error || "") : ""
                                     }
@@ -1333,13 +1331,13 @@ Item {
                             textFormat: Text.PlainText
                             color: box.pal ? box.pal.mute : "#5c675f"
                             font.pixelSize: 12
-                            text: "Paper page (copy to open in your browser):"
+                            text: Lang.t("Paper page (copy to open in your browser):")
                         }
 
                         Rectangle {
                             width: parent.width
                             height: landingUrlEdit.contentHeight + 16
-                            radius: 6
+                            radius: box.pal && box.pal.square ? 0 : 6
                             color: box.pal ? box.pal.white : "#fffcf7"
                             border.width: 1
                             border.color: box.pal ? box.pal.line : "#d5cec0"
@@ -1375,7 +1373,7 @@ Item {
                 textFormat: Text.PlainText
                 color: box.pal ? box.pal.mute : "#5c675f"
                 font.pixelSize: 11
-                text: box.showingDoi ? Catalog.FREE_DOI_CREDIT : Catalog.freeBooksCreditLine(box.iaCutoff)
+                text: Lang.t(box.showingDoi ? Catalog.FREE_DOI_CREDIT : Catalog.freeBooksCreditLine(box.iaCutoff))
             }
         }
 
@@ -1402,7 +1400,7 @@ Item {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 pal: box.pal
-                text: box.busy ? "Cancel" : "Close"
+                text: Lang.t(box.busy ? "Cancel" : "Close")
                 onClicked: box.close()
             }
         }

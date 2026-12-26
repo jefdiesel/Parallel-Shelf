@@ -7,6 +7,7 @@ Item {
     property bool checked: false
     property string text: ""
     property var pal
+    readonly property color on_: pal && pal.signal ? pal.signal : "#ed7b58"       // the yellow of the Field Guide, where the palette carries it
 
     signal toggled()
 
@@ -23,15 +24,15 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         width: 20
         height: 20
-        radius: 5
-        color: box.checked ? "#ed7b58" : box.pal.white
+        radius: box.pal && box.pal.square ? 0 : 5
+        color: box.checked ? box.on_ : box.pal.white
         border.width: box.activeFocus ? 2 : 1
-        border.color: box.activeFocus ? box.pal.ink : box.checked ? "#ed7b58" : box.pal.mute
+        border.color: box.activeFocus ? box.pal.ink : box.checked ? (box.pal.signal ? box.pal.ink : box.on_) : box.pal.mute
         Text {
             anchors.centerIn: parent
             visible: box.checked
             text: "✓"
-            color: "#ffffff"
+            color: box.pal && box.pal.signal ? "#152521" : "#ffffff"
             font.pixelSize: 14
             font.bold: true
         }
@@ -42,7 +43,7 @@ Item {
         width: Math.max(0, box.width - x)
         anchors.verticalCenter: parent.verticalCenter
         elide: Text.ElideRight
-        text: box.text
+        text: Lang.t(box.text)
         textFormat: Text.PlainText
         color: box.pal.ink
         font.pixelSize: 13

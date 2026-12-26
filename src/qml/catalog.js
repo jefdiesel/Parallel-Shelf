@@ -79,6 +79,17 @@ function isNoAnswerError(error) {
     return s.indexOf("timeout") >= 0 || s.indexOf("timed out") >= 0 || s.indexOf("no answer") >= 0
 }
 
+/// An older core that does not know the call.
+function isNoSuchMethodError(error) {
+    return /no ?such ?method|method not found|^not a call to the web\.?$/i.test(String(error || ""))
+}
+
+/// The same, with the words of an older Basecamp in it. Those also come when the core goes away in the middle of
+/// a call: good for what is told to the reader, not for giving something up until the next start.
+function isOlderCoreError(error) {
+    return isNoSuchMethodError(error) || /^invalid response$/i.test(String(error || ""))
+}
+
 // Already clean text (no control characters, no whitespace other than
 // single inner spaces) is returned as it is, without the per-character
 // rebuild below: cids and titles are cleaned again and again on a big shelf.
@@ -1753,6 +1764,32 @@ function dropSameFile(list, isHeld, sharerOf) {
     return works.filter(function (w) { return newestOf(w) === w })
 }
 
+// The same book by what the lists say: title and size. Not proof that the files
+// are the same, so it is only ever offered.
+function sameCopy(a, b) {
+    var size = Math.floor(Number(a && a.size) || 0)
+    var title = titleKey(a && a.title)
+    return !!title && size > 0 && size === Math.floor(Number(b && b.size) || 0) && title === titleKey(b && b.title)
+}
+
+// Another entry of a book that could not be fetched: one that is already here,
+// else (with `far`) the newest. `tried` holds the CIDs that failed.
+function otherCopy(list, work, tried, isHere, far) {
+    var best = null
+    var bestHere = false
+    ;(list || []).forEach(function (w) {
+        if (!w || !w.cid || w.cid === work.cid || tried[w.cid] || !sameCopy(w, work)) return
+        var here = !!isHere(w)
+        if (!here && !far) return
+        if (!best || (here && !bestHere)
+                || (here === bestHere && stampAddedAt(w.addedAt) > stampAddedAt(best.addedAt))) {
+            best = w
+            bestHere = here
+        }
+    })
+    return best ? { work: best, here: bestHere } : null
+}
+
 function uniqueCards(list, isHeld) {
     var own = typeof isHeld === "function" ? isHeld : isOwnCard
     var ordered = byAddTime(uniqueCid(list))
@@ -2032,8 +2069,8 @@ function matches(work, query) {
 
 // The list everyone gets. It never carries dest, source, holdPath or mine.
 // `heard`: who shared these books, for the copy of the list kept here.
-function catalogDocument(works, heard) {
-    return bookListText(works, false, heard)
+function catalogDocument(works, heard, packOf) {
+    return bookListText(works, false, heard, packOf)
 }
 
 // The list saved here: with mine, and the file name as it is.
@@ -2043,7 +2080,7 @@ function shelfDocument(works) {
 
 // Plain ASCII, so one character is one byte and it can be cut into upload
 // pieces anywhere.
-function bookListText(works, own, heard) {
+function bookListText(works, own, heard, packOf) {
     var list = []
     var i
     for (i = 0; i < (works || []).length; i++) {
@@ -2069,6 +2106,7 @@ function bookListText(works, own, heard) {
         list.push(item)
     }
     var doc = { kind: "parallel-shelf", version: 1, works: list }
+    namePacks(doc, packOf)
     if (heard) doc.heard = heard
     var text = JSON.stringify(doc)
     return text.replace(/[\u007f-\uffff]/g, function (ch) {
@@ -2100,6 +2138,66 @@ function split(text, size) {
     for (i = 0; i < text.length; i += size) parts.push(text.substring(i, i + size))
     if (!parts.length) parts.push("")
     return parts
+}
+
+// ---- Cover packs -----------------------------------------------------------
+// The small covers of up to 100 books in one file on Storage, so that readers
+// fetch one file, once. A book list, and a message with books, names its packs
+// ([CID, size]) and, with each book, the number of its pack. Older versions
+// pass over both.
+
+var PACK_BOOKS_MAX = 100
+var PACK_BYTES_MAX = 1700000    // 100 covers of COVER_INLINE_MAX, and some
+var PACKS_MAX = 50              // of one list
+
+function namePacks(doc, packOf) {
+    var packs = [], at = {}
+    if (packOf) doc.works.forEach(function (w) {
+        var pack = packOf.get(w.cid)
+        if (!pack) return
+        if (at[pack[0]] === undefined && packs.length < PACKS_MAX) at[pack[0]] = packs.push(pack) - 1
+        if (at[pack[0]] !== undefined) w.pack = at[pack[0]]
+    })
+    if (packs.length) doc.packs = packs
+    return doc
+}
+
+function coverPack(works) {
+    return JSON.stringify({ kind: "parallel-shelf-covers", version: 1, covers: works.map(function (w) {
+        return [w.cid, cleanInlineCover(w.coverPng)]
+    }) })
+}
+
+// Book CID -> small cover. null if anything in it is not as it should be: a
+// pack that is wrong in one place is not believed in another.
+function readCoverPack(text) {
+    if (!text || text.length > PACK_BYTES_MAX) return null
+    var doc = readJson(text)
+    if (!doc || doc.kind !== "parallel-shelf-covers" || doc.version !== 1 || !Array.isArray(doc.covers)
+            || !doc.covers.length || doc.covers.length > PACK_BOOKS_MAX) return null
+    var covers = new Map()
+    var fine = doc.covers.every(function (one) {
+        if (!Array.isArray(one) || one.length !== 2 || typeof one[0] !== "string" || typeof one[1] !== "string"
+                || !one[0] || cleanText(one[0], 200) !== one[0] || covers.has(one[0])
+                || !one[1] || cleanInlineCover(one[1]) !== one[1]) return false
+        covers.set(one[0], one[1])
+        return true
+    })
+    return fine ? covers : null
+}
+
+// Book CID -> [pack CID, size], as a book list says.
+function listedPacks(doc) {
+    var packs = (doc && Array.isArray(doc.packs) ? doc.packs : []).slice(0, PACKS_MAX).map(function (p) {
+        var cid = Array.isArray(p) && typeof p[0] === "string" ? cleanText(p[0], 200) : ""
+        return cid && holdName(cid) && p[1] > 0 && p[1] <= PACK_BYTES_MAX ? [cid, Math.floor(p[1])] : null
+    })
+    var out = new Map()
+    if (packs.length && Array.isArray(doc.works)) doc.works.forEach(function (w) {
+        var pack = w && typeof w.pack === "number" && packs[w.pack]
+        if (pack && typeof w.cid === "string") out.set(cleanText(w.cid, 200), pack)
+    })
+    return out
 }
 
 // Codex block size (uploadInit). Backpack uses 512 KiB over 128 KiB on HTTP;
@@ -2473,12 +2571,20 @@ function catalogPointer(cid, works, priority, signOpts) {
         var obj = readJson(signed)
         if (!obj)
             return signed
+        obj = withPacks(obj, priority && priority.packOf)
         packHeardClaims(obj, signOpts.heard, DELIVERY_BYTES_MAX, coverTurn)
         packInlineCovers(obj, byCid, DELIVERY_BYTES_MAX, coverTurn)
         return escapeAscii(JSON.stringify(obj))
     }
+    pointer = withPacks(pointer, priority && priority.packOf)
     packInlineCovers(pointer, byCid, DELIVERY_BYTES_MAX, coverTurn)
     return escapeAscii(JSON.stringify(pointer))
+}
+
+// The message with its packs named, if that fits.
+function withPacks(pointer, packOf) {
+    var named = namePacks(JSON.parse(JSON.stringify(pointer)), packOf)
+    return escapeAscii(JSON.stringify(named)).length <= DELIVERY_BYTES_MAX ? named : pointer
 }
 
 // Each claim carries its own signature, so these go in after ours. A few per
@@ -2580,6 +2686,7 @@ function readAnnouncement(body) {
         works: listed,
         // The list has books that are not in the message (older versions don't say so).
         more: obj.more === true || listed.length >= DELIVERY_WORKS_MAX,
+        packs: listedPacks(obj),
         retracts: retracts,
         pub: cleanText(obj.pub, 88),
         sig: cleanText(obj.sig, 128),
@@ -2823,6 +2930,17 @@ function b64decode(input) {
     return parts.join("")
 }
 
+// The network a Delivery node is on, from its ID (ENR): the entry "rs" (or
+// "rsv") starts with the cluster number, two bytes after the entry's length.
+function enrNetwork(enr) {
+    var id = /enr:([A-Za-z0-9_-]+)/.exec(String(enr || ""))
+    var rs = id && /(?:\x82rs|\x83rsv)(?:\xb8[\s\S]|[\x83-\xb7])([\s\S])([\s\S])/.exec(
+        b64decode(id[1].replace(/-/g, "+").replace(/_/g, "/")))
+    if (!rs) return ""
+    var cluster = rs[1].charCodeAt(0) * 256 + rs[2].charCodeAt(0)
+    return { 1: "twn", 2: "logos.test", 3: "logos.dev" }[cluster] || "cluster " + cluster
+}
+
 // Raw bytes to text. Storage hands back bytes; books and titles are UTF-8.
 function utf8decode(bytes) {
     var s = String(bytes || "")
@@ -2864,9 +2982,11 @@ function utf8decode(bytes) {
     return out
 }
 
-var CHOOSE_AGAIN = "This file is no longer on this computer. Choose file again to add it."
-var OFFLINE_BOOK = "Nobody who has this book is online right now. Try again later."
-var STALLED_BOOK = "No one who has this book is reachable right now. Try again later."
+var CHOOSE_AGAIN = "This file is no longer on this machine. Choose file again to add it."
+var OFFLINE_BOOK = "Could not reach anyone who has this book. Try again later."
+var UNREADABLE_BOOK = "Could not read this book. The file may be damaged."
+var TOO_LARGE = "It is larger than Parallel Shelf will open (2 GB)."
+var ENTER_NAME = "Enter an LNS name or a CID."
 
 function sizeLabel(bytes) {
     if (typeof bytes !== "number" || bytes !== bytes || bytes <= 0) return ""
@@ -2879,12 +2999,12 @@ function sizeLabel(bytes) {
 // (docs/anoncomms/raw/mix.md and logos-mixnet.md in logos-co/logos-lips) and
 // docs.logos.co/storage/concepts/mix.
 var MIXNET_FACTS = [
-    "Your request is wrapped in layers of encryption, like an onion. Each machine on the route peels off one layer and learns only where to send it next.",
+    "Your request is wrapped in layers of encryption, like an onion. Each machine on the route peels off one layer and finds only the next stop inside.",
     "A route is three machines long. None of them sees the whole route.",
     "Each machine holds your request for a random moment before passing it on. That makes it hard to match what goes in with what comes out.",
-    "Everything in the mixnet is encrypted and cut to the same size. From outside, your book looks like all the other traffic.",
-    "The book comes back to a sealed return address that works only once. Even the computer sending it cannot easily tell who you are.",
-    "The mixnet hides who asks for a book, not who shares it. Computers that share books stay visible, so that others can find them."
+    "Everything in the mixnet is encrypted and cut to the same size. From outside, your book looks like any other traffic in it.",
+    "The book comes back to a sealed return address that works only once. Even the machine sending it cannot easily tell who you are.",
+    "The mixnet makes it hard to tell who asks for a book, not who shares it. Machines that share books stay visible, so that others can find them."
 ]
 
 function mixnetFact(waitedMs) {
@@ -3158,10 +3278,11 @@ function readPositions(raw) {
     return out
 }
 
-function positionFor(raw, cid) {
+function positionFor(raw, cid) { return positionIn(readPositions(raw), cid) }
+
+function positionIn(map, cid) {
     var key = cleanText(cid, 200)
     if (!key) return null
-    var map = readPositions(raw)
     if (!Object.prototype.hasOwnProperty.call(map, key)) return null
     var pos = { chapter: map[key].chapter, block: map[key].block }
     if (map[key].part > 0) pos.part = map[key].part
@@ -3202,6 +3323,76 @@ function removePosition(raw, cid) {
     return JSON.stringify(without(readPositions(raw), key))
 }
 
+// A name often brings its file's baggage along: "Title (2014, epub) - site.org",
+// "Title -- Author -- 2003 -- 9780130412461", its writer's name in front or behind.
+// tidyTitle takes off what is surely not the title; what may belong to it stays.
+// It is for showing: a book that is shared keeps the title it was shared with.
+var _bookFile = /\.(?:epub|pdf|mobi|azw3?|djvu|fb2|txt|md)$/i
+var _site = /\b[\w-]+\.(?:com|org|net|io|info|me|ru|se|cc|is|li|co)\b/i
+var _bracketed = /\s*(?:\(([^()]*)(?:\)|$)|\[([^\[\]]*)(?:\]|$)|\{([^{}]*)(?:\}|$))/g
+var _fileWords = /\b(?:epub|pdf|mobi|azw3|djvu|retail|scan(?:ned)?|ocr|e-?book|library|isbn|converted|unabridged|(?:1[5-9]|20)\d\d)\b/i
+var _tail = /[\s,;_-]+(?:epub|pdf|mobi|azw3|djvu|retail|ocr|e-?book|[0-9a-f]{24,}|(?:isbn[\s:]*)?97[89][\d-]{10,14}|(?:www\.)?[\w-]+\.(?:com|org|net|info))$/i
+var _yearPress = /[\s,]+(?:1[5-9]|20)\d\d,?(?:\s+[A-Z][\w&.'-]*){0,2}\s+(?:[A-Z]{3,6}|Press|Publishing|Publishers|Publications|Books|Verlag)$/
+var _rankName = /(\S+)\s+(?:Sgt|Dr|Prof|Capt|Col|Lt|Rev)\.?(?:\s+[A-Z][\w'.-]*){2,3}$/
+var _joins = /^(?:of|and|&|the|a|an|for|to|with|on|from|about|in|is|am|was|my|meet|called)$/i
+var LONG_TITLE = 40
+
+function _nameWords(text) { return String(text || "").toLowerCase().split(/[\s.,;]+/).filter(function (w) { return !!w }) }
+
+// The title without its writer's name, in any order, at one of its ends.
+function _withoutWriter(title, author) {
+    var name = _nameWords(author).sort().join(" ")
+    var many = name ? name.split(" ").length : 0
+    var words = title.split(" ")
+    if (many < 2 || words.length <= many) return title
+    function isName(list) { return _nameWords(list.join(" ")).sort().join(" ") === name }
+    var rest = words.slice(many)
+    if (isName(words.slice(0, many)) && !/^[a-z&'\u2019]/.test(rest[0])) {
+        var after = rest.join(" ").replace(/^[\s:,;\u2013\u2014-]+/, "")
+        if (after) return after
+    }
+    rest = words.slice(0, words.length - many)
+    if (isName(words.slice(words.length - many)) && !_joins.test(rest[rest.length - 1])) {
+        var before = rest.join(" ").replace(/(?:\s+by|[\s:,;\u2013\u2014-]+)$/i, "")
+        if (before && !/^by$/i.test(before)) return before
+    }
+    return title
+}
+
+function tidyTitle(raw, author) {
+    var whole = cleanText(raw, TITLE_MAX * 4)
+    var t = whole.replace(_bookFile, "")
+    var parts = t.split(/\s+--\s+/)
+    if (parts.length > 2) t = parts[0]
+    t = t.replace(/(\w)_ (?=\S)/g, "$1: ")
+    if (t.indexOf(" ") < 0 || /\w_\w/.test(t)) t = t.replace(/_+/g, " ")
+    t = t.replace(_bracketed, function (all, a, b, c) {
+        var inside = a || b || c || ""
+        return _site.test(inside) || _fileWords.test(inside) ? "" : all
+    })
+    var i
+    for (i = 0; i < 4 && _tail.test(t); i++) t = t.replace(_tail, "")
+    if (t.length > LONG_TITLE && _yearPress.test(t)) {
+        t = t.replace(_yearPress, "")
+        var rank = _rankName.exec(t)
+        if (rank && !_joins.test(rank[1])) t = t.substring(0, rank.index + rank[1].length)
+    }
+    t = _withoutWriter(cleanText(t, TITLE_MAX * 4), author)
+    t = cleanText(t.replace(/^[\s,;_-]+|[\s,;:_-]+$/g, ""), TITLE_MAX)
+    return /[^\s\d.,;:_-]/.test(t) || t && !/[^\W\d_]/.test(whole.replace(_bookFile, "")) ? t : cleanText(raw, TITLE_MAX)
+}
+
+// The name a book goes by where there is little room (its spine, its card on a
+// shelf): a long title without what follows its colon or dash. A number of a
+// volume stays, it tells one book from the next.
+function shortTitle(title) {
+    var t = String(title || "")
+    if (t.length <= LONG_TITLE) return t
+    var cut = /^(.{3,}?)(?:\s*[:;]\s+|\s+[\u2013\u2014-]+\s+|\s+\()(.+)$/.exec(t)
+    if (!cut || /\d|\b(?:volume|vol|part|book)\b/i.test(cut[2])) return t
+    return cut[1]
+}
+
 // Filename fallback for the Add form: drop extension, turn _ / - runs into
 // spaces, drop Project Gutenberg noise (pg1342, noimages, images, trailing
 // numeric ids), collapse spaces, and Title Case only if the result is all
@@ -3211,7 +3402,7 @@ function titleFromFilename(raw) {
     if (!base) return ""
     var dot = base.lastIndexOf(".")
     if (dot > 0) base = base.substring(0, dot)
-    base = base.replace(/[_-]+/g, " ")
+    base = tidyTitle(base, "").replace(/[_-]+/g, " ")
     var rawTokens = cleanText(base, 400).split(" ")
     var tokens = []
     var i
@@ -3281,16 +3472,38 @@ function removeOverride(raw, cid) {
     return JSON.stringify(without(readOverrides(raw), key))
 }
 
+// A book as it is shown when its reader has not named it: its title tidied, and
+// "short", what it goes by in a small place, where that is another. Kept by title
+// and writer: a shelf is built again and again from the same books.
+var _tidied = {}
+var _tidiedCount = 0
+function _tidyWork(work) {
+    var title = work.title
+    if (typeof title !== "string" || !title || work.edited) return work
+    var key = title + "\n" + (work.author || "")
+    var is = Object.prototype.hasOwnProperty.call(_tidied, key) ? _tidied[key] : null
+    if (!is) {
+        if (++_tidiedCount > 4000) { _tidied = {}; _tidiedCount = 1 }
+        var t = tidyTitle(title, work.author)
+        is = _tidied[key] = { title: t, short: shortTitle(t) }
+    }
+    if (is.title === title && (is.short === title || is.short === work.short)) return work
+    var copy = Object.assign({}, work)
+    copy.title = is.title
+    if (is.short !== is.title) copy.short = is.short
+    return copy
+}
+
 function _applyOverrideMap(work, map) {
     if (!work || typeof work !== "object" || !work.cid) return work
     var key = cleanText(work.cid, 200)
-    if (!key || !Object.prototype.hasOwnProperty.call(map, key)) return work
+    if (!key || !Object.prototype.hasOwnProperty.call(map, key)) return _tidyWork(work)
     var ov = map[key]
-    if (!ov || (!ov.title && !ov.author)) return work
+    if (!ov || (!ov.title && !ov.author)) return _tidyWork(work)
     var copy = Object.assign({}, work)
     copy.originalTitle = work.originalTitle || work.title
     copy.originalAuthor = work.originalAuthor || work.author
-    if (ov.title) copy.title = ov.title
+    if (ov.title) { copy.title = ov.title; delete copy.short }
     if (ov.author !== undefined) copy.author = ov.author || "Unknown author"
     copy.edited = true
     return copy
@@ -3303,12 +3516,13 @@ function applyOverrideParsed(work, map) {
 
 function applyOverridesParsed(works, map) {
     var list = works || []
-    if (!map || !Object.keys(map).length) return list
     var out = []
-    var i
-    for (i = 0; i < list.length; i++)
-        out.push(_applyOverrideMap(list[i], map))
-    return out
+    var i, changed = false
+    for (i = 0; i < list.length; i++) {
+        out.push(_applyOverrideMap(list[i], map || {}))
+        if (out[i] !== list[i]) changed = true
+    }
+    return changed ? out : list
 }
 
 function readWithdrawn(raw) {
@@ -3901,11 +4115,8 @@ function createIncomingPoller(opts) {
 
 // ---- Free books (Project Gutenberg + OpenAlex) ----------------------------
 
-var FREE_CATALOG_UPDATING = "Getting the free book list from Project Gutenberg (about 6 MB, first time only)…"
-var FREE_BOOKS_EMPTY = "No free book matches that."
-var FREE_BOOKS_CREDIT = "Books from Project Gutenberg, public domain in the USA. Check the law where you live."
-var FREE_DOI_NO_COPY = "No free copy of this paper was found."
-var FREE_DOI_CREDIT = "Papers found through OpenAlex. Only free, legal copies are listed."
+var FREE_DOI_NO_COPY = "OpenAlex knows no free copy of this paper."
+var FREE_DOI_CREDIT = "Papers found through OpenAlex, which lists open-access copies. They come straight from the web, not through Logos."
 var FREE_BOOK_BYTES_MAX = 314572800 // 300 MiB
 var FREE_LARGE_BOOK_BYTES = 20000000 // 20 MB warning threshold
 
@@ -4044,17 +4255,8 @@ function readFreeCatalogSearch(result) {
     return { ok: true, rows: out, error: "" }
 }
 
-function readOpenAccessDoi(result) {
-    if (!result || !result.ok) {
-        var err = result && result.error ? String(result.error) : ""
-        if (isNoAnswerError(err))
-            return { ok: false, paper: null, error: "OpenAlex did not answer in time. Try again." }
-        return { ok: false, paper: null, error: err || "Could not look up that DOI." }
-    }
-    var val = unwrapJson(result.value)
-    if (!val || typeof val !== "object") {
-        return { ok: false, paper: null, error: "Could not read the answer from OpenAlex." }
-    }
+// A paper as the core gives it: only https copies, each once.
+function openAccessPaper(val) {
     var urls = []
     var seen = {}
     var rawUrls = Array.isArray(val.pdfUrls) ? val.pdfUrls : []
@@ -4070,18 +4272,148 @@ function readOpenAccessDoi(result) {
     if (landing.indexOf("https://") !== 0) landing = ""
     var yearNum = Number(val.year)
     return {
-        ok: true,
-        paper: {
-            doi: cleanText(val.doi, 300),
-            title: cleanText(val.title, 240),
-            authors: cleanText(val.authors, 240),
-            year: (isFinite(yearNum) && yearNum > 0) ? Math.floor(yearNum) : 0,
-            isOa: val.isOa === true,
-            pdfUrls: urls,
-            landingUrl: landing
-        },
-        error: ""
+        doi: cleanText(val.doi, 300),
+        title: cleanText(val.title, 240),
+        authors: cleanText(val.authors, 240),
+        year: (isFinite(yearNum) && yearNum > 0) ? Math.floor(yearNum) : 0,
+        isOa: val.isOa === true,
+        pdfUrls: urls,
+        landingUrl: landing
     }
+}
+
+function readOpenAccessDoi(result) {
+    if (!result || !result.ok) {
+        var err = result && result.error ? String(result.error) : ""
+        if (isNoAnswerError(err))
+            return { ok: false, paper: null, error: "OpenAlex did not answer in time. Try again." }
+        return { ok: false, paper: null, error: err || "Could not look up that DOI." }
+    }
+    var val = unwrapJson(result.value)
+    if (!val || typeof val !== "object") {
+        return { ok: false, paper: null, error: "Could not read the answer from OpenAlex." }
+    }
+    return { ok: true, paper: openAccessPaper(val), error: "" }
+}
+
+// Papers found by title or author: each as readOpenAccessDoi gives one, and only those with a
+// title and a copy to fetch. A core from before this search says so in plain words.
+function readOpenAccessSearch(result) {
+    if (!result || !result.ok) {
+        var err = result && result.error ? String(result.error) : ""
+        if (isNoAnswerError(err))
+            return { ok: false, rows: [], error: "OpenAlex did not answer in time. Try again." }
+        if (isOlderCoreError(err))
+            return { ok: false, rows: [], error: "Searching papers by name needs a newer Parallel Shelf. A paper's DOI still works." }
+        return { ok: false, rows: [], error: err || "Could not search OpenAlex." }
+    }
+    var val = unwrapJson(result.value)
+    if (!Array.isArray(val)) {
+        return { ok: false, rows: [], error: "Could not read the answer from OpenAlex." }
+    }
+    var out = []
+    var i
+    for (i = 0; i < val.length; i++) {
+        if (!val[i] || typeof val[i] !== "object") continue
+        var paper = openAccessPaper(val[i])
+        if (paper.title && paper.pdfUrls.length) out.push(paper)
+    }
+    return { ok: true, rows: out, error: "" }
+}
+
+// --- Parallel Wiki ---
+// A page there, as this app may ask for it; "" for anything else.
+function wikiPath(p) {
+    p = String(p || "")
+    return p.length <= 400 && /^\/(?!\/)[A-Za-z0-9._~+\-\/%?=&]*$/.test(p) ? p : ""
+}
+function wikiSearchPath(words) {
+    return "/search?q=" + encodeURIComponent(String(words || "").replace(/\s+/g, " ").replace(/^ | $/g, "").slice(0, 80)).replace(/[!'()*]/g, function (c) { return "%" + c.charCodeAt(0).toString(16).toUpperCase() })
+}
+// The core sends text with four marks in it: bold, italic, a new line, a link. Anything else that looks like a mark is
+// shown as the characters it is made of, so nothing a page says can bring a picture or an address of its own with it.
+function wikiMarkup(s) {
+    return String(s || "").slice(0, 60000).replace(/<([^>]*)>|<|>/g, function (all, tag) {
+        if (/^(b|i|\/b|\/i|\/a|br)$/.test(tag || "")) return all
+        var m = /^a href="([^"<>]*)"$/.exec(tag || "")
+        if (m && (wikiPath(m[1].replace(/&amp;/g, "&")) || /^https:\/\/[^\s"<>]+$/.test(m[1]))) return all
+        return all.replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    })
+}
+function wikiPlain(s, most) { return typeof s === "string" ? s.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, most || 700) : "" }
+// What a row says besides its name, sorted out: an edit (section, N or m, size, who, why), a hit of a search (section,
+// words), a place of the Atlas, or a page (words, and its topics).
+function wikiRow(r, b, path) {
+    var l = (Array.isArray(b.l) ? b.l : []).slice(0, 12).map(function (x) { return wikiPlain(x) }).filter(function (x) { return x !== "" })
+    r.t = "row"; r.k = !!b.k; r.w = wikiPlain(b.w, 40); r.v = wikiPlain(b.v, 20); r.x = l.join("  ·  "); r.l = []; r.d = ""
+    if (r.w) {
+        r.kind = "edit"; r.sec = ""; r.how = ""; r.size = ""; r.who = ""
+        l.forEach(function (x) {
+            if (!r.sec && /^in /.test(x)) r.sec = x
+            else if (!r.how && !r.who && /^[Nm]$/.test(x)) r.how = x
+            else if (!r.size && /^\([+\-\u2212]?[\d,]+\)$/.test(x)) r.size = x
+            else if (!r.who && x.charAt(0) !== "(") r.who = x
+            else r.d += (r.d ? " " : "") + x
+        })
+    } else if (b.g) { r.kind = "place"; r.d = l.join("  ·  ") }
+    else if (/^\/(search|tags|status)/.test(path)) { r.kind = "hit"; r.sec = l.length ? l[0] : ""; r.d = l.slice(1).join(" ") }
+    else {
+        r.kind = "page"
+        var most = l.reduce(function (a, x) { return x.length > a.length ? x : a }, "")
+        r.d = most; r.l = l.filter(function (x) { return x !== most })
+    }
+}
+// A page for the screen: { path, title, by, updated, minutes, article, blocks }. Topics that follow one another are one
+// block, a table's rows carry the names of their columns, and a group's name stands only on its first row.
+function readWiki(result) {
+    if (!result || !result.ok) {
+        var err = result && result.error ? String(result.error) : ""
+        if (isNoAnswerError(err)) return { ok: false, page: null, error: "Parallel Wiki did not answer in time. Try again." }
+        if (isOlderCoreError(err))
+            return { ok: false, page: null, older: true, error: "Reading Parallel Wiki needs a newer Parallel Shelf Core: update it in Basecamp." }
+        return { ok: false, page: null, error: err || "Could not reach Parallel Wiki." }
+    }
+    var v = unwrapJson(result.value)
+    if (!v || typeof v !== "object" || !Array.isArray(v.blocks) || !wikiPath(v.path))
+        return { ok: false, page: null, error: "Could not read the answer from Parallel Wiki." }
+    var out = [], head = null, group = ""
+    if (Array.isArray(v.facts)) {
+        var facts = v.facts.filter(function (f) { return Array.isArray(f) && f.length === 2 }).map(function (f) { return [wikiPlain(f[0], 80), wikiPlain(f[1], 400)] })
+        if (facts.length) out.push({ t: "facts", l: facts })
+    }
+    for (var i = 0; i < v.blocks.length && i < 2500; i++) {
+        var b = v.blocks[i], last = out.length ? out[out.length - 1] : null
+        if (!b || typeof b !== "object") continue
+        if (b.t !== "cells") head = null
+        if (b.t === "h") out.push({ t: "h", k: !!b.k, n: Math.max(2, Math.min(6, Number(b.n) || 2)), s: wikiMarkup(b.s) })
+        else if (b.t === "p" || b.t === "code") {
+            out.push({ t: b.t, q: !!b.q, k: !!b.k, a: !!last && last.t === "row", s: wikiMarkup(b.s) })
+        }
+        else if (b.t === "li") out.push({ t: "li", q: !!b.q, n: Math.max(1, Math.min(6, Number(b.n) || 1)), m: wikiPlain(b.m, 6), s: wikiMarkup(b.s) })
+        else if (b.t === "cells" && Array.isArray(b.c)) {
+            var cells = b.c.slice(0, 12).map(wikiMarkup)
+            if (b.h) { head = cells; continue }
+            out.push({ t: "cells", f: !last || last.t !== "cells", h: head || [], c: cells })
+        } else if ((b.t === "row" || b.t === "topic") && wikiPath(b.p)) {
+            var r = { p: wikiPath(b.p), s: wikiPlain(b.s, 300), n: wikiPlain(b.n, 12) }
+            if (!r.s) continue
+            if (b.t === "topic") { if (last && last.t === "topics") last.l.push(r); else out.push({ t: "topics", l: [r] }); continue }
+            wikiRow(r, b, v.path)
+            r.g = b.g && b.g !== group ? wikiPlain(b.g, 80) : ""
+            if (b.g) group = b.g
+            out.push(r)
+        }
+    }
+    var crumbs = (Array.isArray(v.crumbs) ? v.crumbs : []).filter(function (x) { return Array.isArray(x) && wikiPath(x[1]) }).map(function (x) { return [wikiPlain(x[0], 80), wikiPath(x[1])] })
+    return { ok: true, error: "", page: { crumbs: crumbs, path: wikiPath(v.path), title: wikiPlain(v.title, 300), by: wikiPlain(v.by, 80), updated: wikiPlain(v.updated, 40),
+                                          minutes: Math.max(0, Math.min(999, Number(v.minutes) || 0)), article: !!v.article, blocks: out } }
+}
+// What was edited since: the rows of "Recent changes" that were not there before (all of them newest first)
+function wikiNews(before, now) {
+    var had = {}, out = []
+    for (var i = 0; before && i < before.length; i++) had[before[i].p + "|" + before[i].w + "|" + before[i].x] = true
+    for (var j = 0; j < now.length; j++) if (!had[now[j].p + "|" + now[j].w + "|" + now[j].x]) out.push(now[j])
+    return out
 }
 
 function readFreeBookFile(result, defaultSource) {
@@ -4127,11 +4459,33 @@ function readFreeBookFile(result, defaultSource) {
     }
 }
 
+// The Reading Shelf: the books you put there yourself, as a list of their content ids. Read back from
+// what was saved: only plain ids, each once, and no more than a shelf holds.
+var READING_SHELF_MAX = 200
+function readingShelfList(text) {
+    var v = null
+    try { v = JSON.parse(String(text || "")) } catch (e) { v = null }
+    var out = []
+    if (!Array.isArray(v)) return out
+    for (var i = 0; i < v.length && out.length < READING_SHELF_MAX; i++) {
+        var cid = v[i]
+        if (typeof cid !== "string" || cid.length < 1 || cid.length > 128 || !/^[A-Za-z0-9_-]+$/.test(cid)) continue
+        if (out.indexOf(cid) < 0) out.push(cid)
+    }
+    return out
+}
+// The list with one book put on it (at the front: the last one added stands first) or taken off.
+function readingShelfWith(list, cid, on) {
+    var out = readingShelfList(JSON.stringify(list || [])).filter(function (c) { return c !== cid })
+    if (on && readingShelfList(JSON.stringify([cid])).length === 1) out.unshift(cid)
+    return out.slice(0, READING_SHELF_MAX)
+}
+
+
 // ---- Free books from the Internet Archive ---------------------------------
 
 var FREE_GUTENBERG_SOURCE = "Project Gutenberg"
 var FREE_IA_SOURCE = "Internet Archive"
-var FREE_IA_EMPTY = "No free book on the Internet Archive matches that."
 var FREE_IA_ROWS = 30
 var FREE_IA_EPUB_OCR_NOTE = "The text was read by machine from a scan, so small slips happen."
 
@@ -4159,7 +4513,7 @@ function freeBooksCreditLine(cutoff) {
 function iaReviewYearNote(cutoff) {
     var y = Math.floor(Number(cutoff) || 0)
     if (!(y > 0)) y = iaCutoffYear()
-    return "Year from archive.org, which is often wrong. Share it only if you know it was first published in "
+    return "Year from archive.org, which can be wrong. Share it only if you know it was first published in "
         + y + " or earlier."
 }
 

@@ -57,6 +57,8 @@ Item {
             font.family: box.family !== "" ? box.family : (box.pal && box.pal.labelFamily ? box.pal.labelFamily : "Public Sans")
             font.capitalization: box.guideCaps ? Font.AllUppercase : Font.MixedCase
         }
+        // a word that is switched on has a line under it: the pointer alone makes it yellow too
+        Rectangle { visible: box.quiet && box.active; anchors.top: label.bottom; anchors.topMargin: 3; x: label.x; width: label.width; height: 2; color: box.pal.teal }
     }
 
     MouseArea {

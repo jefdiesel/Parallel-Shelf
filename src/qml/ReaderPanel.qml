@@ -63,6 +63,10 @@ Rectangle {
         var total = panel.inTextReader ? (panel.showingEpub && panel.textChapters.length > 1 ? panel.bookPageTotal : textReader.screenCount) : panel.pages.length
         return total > 0 ? Math.max(0, Math.min(1, (panel.inTextReader ? panel.textPageNumber() : panel.page + 1) / total)) : 0
     }
+    // The line shows the last that was known while the pages are counted again.
+    property real shownSoFar: 0
+    onReadSoFarChanged: if (readSoFar > 0) shownSoFar = readSoFar
+    onHasActiveContentChanged: if (!hasActiveContent) shownSoFar = 0
     function textJumpText() {
         if (panel.countingBookPages) return ""
         var n = panel.textPageNumber()
@@ -718,7 +722,7 @@ Rectangle {
         readonly property bool oneLine: width >= 240 + panel.rowNaturalWidth(actionsRow, 2) + close.width
         x: panel.side
         width: panel.width - panel.side * 2
-        height: oneLine ? 62 : 56 + actionsRow.height + 4
+        height: oneLine ? 62 : 52 + actionsRow.height
 
         Text {
             objectName: "readerTitle"
@@ -726,20 +730,20 @@ Rectangle {
             y: 10
             width: (bar.oneLine ? actionsRow.x : close.x) - 16
             // One line: a long title shrinks (down to 15 px) instead of wrapping a lone word
-            // onto a second line; past that it ends in "…".
+            // onto a second line; past that it ends in "…". (Text's own fit to the width leaves the "…" out.)
             wrapMode: Text.NoWrap
-            fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: 15
             height: 26
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
             textFormat: Text.PlainText
             color: panel.pal.ink
-            font.pixelSize: 21
+            font.pixelSize: Math.max(15, Math.min(21, Math.floor(21 * width / Math.max(1, titleFull.advanceWidth))))
             font.letterSpacing: -0.3
             font.family: panel.pal.display || "Georgia"
             text: panel.work ? panel.work.title : ""
         }
+
+        TextMetrics { id: titleFull; text: titleText.text; font.family: titleText.font.family; font.pixelSize: 21; font.letterSpacing: -0.3 }
 
         Text {
             objectName: "readerAuthor"
@@ -894,7 +898,7 @@ Rectangle {
         width: panel.width
         height: 1
         color: panel.pal.paperDeep
-        Rectangle { objectName: "readerProgress"; visible: !!panel.pal.signal && width > 0; y: -1; width: Math.round(parent.width * panel.readSoFar); height: 3; color: panel.pal.signal || "transparent" }
+        Rectangle { objectName: "readerProgress"; visible: !!panel.pal.signal && width > 0; y: -1; width: Math.round(parent.width * panel.shownSoFar); height: 3; color: panel.pal.signal || "transparent" }
     }
 
     Rectangle {
@@ -933,9 +937,19 @@ Rectangle {
         font.family: panel.pal.labelFamily || "Public Sans"
     }
 
-    // A question or a word about the book, between the bar and the page while there is one.
+    // A question or a word about the book. It lies over the top of the page, which stays as it is: a page that became
+    // shorter would have the whole book counted again. A word goes by itself after a while, a question stays.
+    Rectangle { visible: notes.height > 0; z: 5; anchors.top: rule.bottom; width: panel.width; height: notes.height; color: panel.pal.paper
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: panel.pal.paperDeep }
+        MouseArea { anchors.fill: parent; onWheel: function (wheel) { wheel.accepted = true } }
+    }
+    property bool noteRead: false
+    onSaveNoteChanged: { noteRead = false; if (saveNote && !saving) noteTime.restart() }
+    onSavingChanged: { noteRead = false; if (saveNote && !saving) noteTime.restart(); else noteTime.stop() }
+    Timer { id: noteTime; interval: 12000; onTriggered: panel.noteRead = true }
     Column {
         id: notes
+        z: 6
         anchors.top: rule.bottom
         x: panel.side
         width: panel.width - panel.side * 2
@@ -1009,14 +1023,14 @@ Rectangle {
         Text {
             id: saveNoteText
             objectName: "readerSaveNote"
-            visible: panel.saveNote.length > 0
+            visible: panel.saveNote.length > 0 && !panel.noteRead
             width: parent.width
             wrapMode: Text.WrapAnywhere
             maximumLineCount: 2
             elide: Text.ElideRight
             textFormat: Text.PlainText
-            color: panel.pal.mute
-            font.pixelSize: 11
+            color: panel.pal.ink
+            font.pixelSize: 12
             font.family: panel.pal.labelFamily || "Public Sans"
             text: Lang.t(panel.saveNote)
         }
@@ -1026,7 +1040,7 @@ Rectangle {
         id: readerLoad
         objectName: "readerLoadCircle"
         z: 4
-        anchors.top: notes.bottom
+        anchors.top: rule.bottom
         anchors.bottom: turner.top
         anchors.left: rule.left
         anchors.right: rule.right
@@ -1042,12 +1056,12 @@ Rectangle {
 
     // The book lies on the dark screen as a light sheet, from the bar at the top to the one at the bottom.
     readonly property int sheetWidth: Math.min(panel.width - (panel.narrow ? 0 : 48), Math.round(panel.textFontSize * 34) + 120)
-    Rectangle { visible: scroll.visible; anchors.top: notes.bottom; anchors.bottom: turner.top; anchors.horizontalCenter: parent.horizontalCenter; width: panel.sheetWidth; color: panel.sheetPal ? panel.sheetPal.white : "transparent" }
+    Rectangle { visible: scroll.visible; anchors.top: rule.bottom; anchors.bottom: turner.top; anchors.horizontalCenter: parent.horizontalCenter; width: panel.sheetWidth; color: panel.sheetPal ? panel.sheetPal.white : "transparent" }
 
     Flickable {
         id: scroll
         objectName: "textScroll"
-        anchors.top: notes.bottom
+        anchors.top: rule.bottom
         anchors.bottom: turner.top
         anchors.horizontalCenter: parent.horizontalCenter
         width: panel.sheetWidth - (panel.narrow ? 40 : 112)
@@ -1091,7 +1105,7 @@ Rectangle {
         id: pdfPane
         objectName: "pdfPane"
         z: 2
-        anchors.top: notes.bottom
+        anchors.top: rule.bottom
         anchors.bottom: turner.top
         anchors.left: rule.left
         anchors.right: rule.right
@@ -1228,7 +1242,7 @@ Rectangle {
         id: paper
         objectName: "pdfCover"
         z: 1
-        anchors.top: notes.bottom
+        anchors.top: rule.bottom
         anchors.bottom: turner.top
         anchors.horizontalCenter: parent.horizontalCenter
         width: panel.sheetWidth
@@ -1242,7 +1256,7 @@ Rectangle {
         id: textReaderPane
         objectName: "textReaderPane"
         z: 3
-        anchors.top: notes.bottom
+        anchors.top: rule.bottom
         anchors.bottom: turner.top
         anchors.horizontalCenter: parent.horizontalCenter
         width: panel.sheetWidth
@@ -1316,7 +1330,7 @@ Rectangle {
         objectName: "chapterDrawer"
         z: 20
         visible: panel.chaptersOpen && panel.showingEpub && panel.textChapters.length > 0
-        anchors.top: notes.bottom
+        anchors.top: rule.bottom
         anchors.bottom: turner.top
         anchors.right: rule.right
         width: Math.min(320, Math.max(220, panel.width * 0.42))
@@ -1333,6 +1347,7 @@ Rectangle {
         Column {
             anchors.fill: parent
             anchors.margins: 14
+            anchors.rightMargin: panel.side     // (its Close stands under the reader's)
             spacing: 8
 
             Item {
@@ -1489,7 +1504,7 @@ Rectangle {
         x: panel.side
         width: panel.width - panel.side * 2
         visible: panel.hasActiveContent
-        readonly property bool oneLine: width >= sizes.width + pager.width + fullBtn.width
+        readonly property bool oneLine: width >= sizes.width + pager.width + fullBtn.width + 40
         readonly property bool twoLines: oneLine || width >= sizes.width + fullBtn.width
         height: oneLine ? 54 : twoLines ? 100 : 144
 
@@ -1582,7 +1597,7 @@ Rectangle {
             id: pager
             // in the middle, or as near to it as the two beside it leave
             readonly property real middle: Math.round((turner.width - width) / 2)
-            x: turner.oneLine ? Math.max(sizes.x + sizes.width, Math.min(fullBtn.x - width, middle)) : middle
+            x: turner.oneLine ? Math.max(sizes.x + sizes.width + 20, Math.min(fullBtn.x - width - 6, middle)) : middle
             y: 5
             spacing: 6
 

@@ -50,7 +50,7 @@ Item {
         white: "#152521", paper: "#1E302B", paperDeep: "#475651",
         ink: "#DBDDD7", mute: "#A5ADA8", teal: "#FFD328", tealDeep: "#FFD328", line: "#616E69", onSignal: "#152521", warn: "#E8A48F"
     })
-    readonly property var formPal: roomOpen ? readerPal : pal           // opened from the room, a form wears the room's look, as the reader does
+    readonly property var formPal: roomOpen || reading ? readerPal : pal           // opened from the room or from the reader, a form wears the same dark look
     readonly property var sheetPal: ({
         white: "#F5F5EF", paper: Qt.tint("#F5F5EF", Qt.rgba(219 / 255, 221 / 255, 215 / 255, 0.45)), paperDeep: "#DBDDD7",
         ink: "#152521", mute: "#475651", teal: "#152521", tealDeep: "#152521", line: "#848E88",
@@ -1738,7 +1738,7 @@ Item {
             if (gen !== root.epubLoadGen || !root.isOpen(root.reading, work))
                 return
             if (!info || !info.chapters || !info.chapters.length) {
-                root.readingNote = err || "Could not open this EPUB."
+                root.readingNote = !err || String(err).indexOf("not found") >= 0 ? "Could not open this EPUB." : err
                 return
             }
             root.readingEpubInfo = info

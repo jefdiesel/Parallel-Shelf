@@ -64,6 +64,27 @@ Item {
             compare(line.visible, false, "nothing to read, no line")
         }
 
+        // A word or a question about the book lies over the page: a shorter page would be counted again.
+        function test_a_note_leaves_the_page_as_it_is() {
+            var p = createTemporaryObject(panelMaker, bench, { work: { cid: "a", title: "A book", author: "Someone" }, isKept: true })
+            var scroll = findChild(p, "textScroll"), note = findChild(p, "readerSaveNote"), was = scroll.height
+            p.saveNote = "Saved to Downloads"
+            verify(note.visible); compare(scroll.height, was)
+            p.noteRead = true
+            verify(!note.visible)
+            p.confirmingRemoveKept = true
+            verify(findChild(p, "readerRemoveConfirmBox").visible); compare(scroll.height, was)
+        }
+
+        // A title that is too long says so.
+        function test_a_long_title_ends_in_dots() {
+            var name = "The Remarkably Long and Winding Account of a Voyage Round the World in the Years of the Great Comet, with Notes"
+            var p = createTemporaryObject(panelMaker, bench, { work: { cid: "a", title: name, author: "Someone" } }), title = findChild(p, "readerTitle")
+            verify(title.truncated); compare(title.font.pixelSize, 15)
+            p.work = { cid: "b", title: "Walden", author: "Someone" }
+            verify(!title.truncated); compare(title.font.pixelSize, 21)
+        }
+
         // Night is for books whose letters the app sets itself; a PDF is a picture of its page.
         function test_a_pdf_has_no_night() {
             var pal = Object.assign({}, bench.dark, { night: bench.dark })

@@ -1441,7 +1441,7 @@ Item {
         }
         return ""
     }
-    Keys.onPressed: (e) => { keysReal = true; keyUpLate.stop(); key(e) }
+    Keys.onPressed: (e) => { keysReal = true; lentOver(e.key); key(e) }
     function key(e, late) {
         idleT = 0
         if (doorIdle.running) doorIdle.restart()
@@ -1548,6 +1548,15 @@ Item {
     property int keyLate: 0
     Timer { id: keyUpLate; onTriggered: root.keysUp() }
     function keysUp() { keyUpLate.stop(); keyLate = 0; held = ({}) }
+    // The room hears its keys itself from here on. The ones it was only lent are let go, or nobody would ever hear that
+    // they came up, and you would walk on for ever. (This key, still held, goes on: its release will be heard.)
+    function lentOver(k) {
+        if (!keyUpLate.running) return
+        keyUpLate.stop()
+        const name = keyName(k), on = !!held[name]
+        held = ({})
+        if (name && on) held[name] = true
+    }
     function keyLent(k, text) {
         const again = keyUpLate.running && keyLate === k
         key({ key: k, text: text, modifiers: Qt.NoModifier, isAutoRepeat: again, accepted: false })
@@ -1570,7 +1579,7 @@ Item {
             onActivated: if (root.firstRun()) root.keyLent(modelData[1], name.length === 1 ? name.toLowerCase() : "")
         }
     }
-    Keys.onReleased: (e) => { if (panel === "darts" && darts.keyUp(e) || panel === "hoop" && hoop.keyUp(e)) { e.accepted = true; return } keysReal = true; if (!e.isAutoRepeat) keyUpLate.stop(); const k = keyName(e.key); if (k && !e.isAutoRepeat) { held[k] = false; e.accepted = true } if (!e.isAutoRepeat && (e.key === Qt.Key_G || (e.text || "").toLowerCase() === "g")) held.wool = false }
+    Keys.onReleased: (e) => { if (panel === "darts" && darts.keyUp(e) || panel === "hoop" && hoop.keyUp(e)) { e.accepted = true; return } keysReal = true; if (!e.isAutoRepeat) lentOver(e.key); const k = keyName(e.key); if (k && !e.isAutoRepeat) { held[k] = false; e.accepted = true } if (!e.isAutoRepeat && (e.key === Qt.Key_G || (e.text || "").toLowerCase() === "g")) held.wool = false }
     // a key let go while the room can't hear it (another tab, another app) must not keep you turning or walking
     function letGo() { darts.letGo(); hoop.letGo(); held = ({}); looker.dragging = false; looker.gone() }
     onActiveFocusChanged: if (!activeFocus) letGo()

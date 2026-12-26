@@ -268,11 +268,11 @@ Item {
 
             checkWideGeometry(panel, "960")
 
-            // Also check 608x760 (the "700" window case).
-            ana.width = 608
+            // Also the narrowest window in which the bottom bar is still one line.
+            ana.width = 680
             ana.height = 760
             waitForRendering(panel)
-            checkWideGeometry(panel, "608")
+            checkWideGeometry(panel, "680")
         }
 
         function test_save_note_visible_at_290() {

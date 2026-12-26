@@ -4315,6 +4315,13 @@ Item {
             keyPress(Qt.Key_D); verify(room.held.right)
             keyRelease(Qt.Key_D); verify(!room.held.right); verify(room.keysReal, "a key heard going up: the view has the keyboard")
             verify(!room.lending)
+            // W was only lent, and the first the room hears itself is another key going up: W would be held for ever
+            room.keysReal = false; room.keyLent(Qt.Key_W, "w"); verify(room.held.fwd)
+            keyPress(Qt.Key_D); verify(room.held.right)
+            keyRelease(Qt.Key_D); verify(!room.held.fwd && !room.held.right, "you stand")
+            // the same key, still held down, goes on until it comes up
+            room.keysReal = false; room.keyLent(Qt.Key_W, "w"); room.keysReal = true; keyPress(Qt.Key_W); wait(600); verify(room.held.fwd)
+            keyRelease(Qt.Key_W); verify(!room.held.fwd)
         }
 
         // Your hands: they swing while you walk, they are there when you stand and look down at yourself, and at no other time.

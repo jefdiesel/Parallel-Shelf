@@ -901,9 +901,9 @@ Rectangle {
         id: fetchTrack
         objectName: "fetchBar"
         z: 4
-        anchors.fill: rule
-        anchors.topMargin: -1
-        anchors.bottomMargin: -1
+        anchors.top: rule.top
+        width: panel.width
+        height: 6
         color: panel.pal.paperDeep
         visible: panel.fetching
 
@@ -1489,17 +1489,17 @@ Rectangle {
         x: panel.side
         width: panel.width - panel.side * 2
         visible: panel.hasActiveContent
-        readonly property bool oneLine: width >= 2 * Math.max(sizes.width, fullBtn.width) + pager.width + 24
+        readonly property bool oneLine: width >= sizes.width + pager.width + fullBtn.width
         readonly property bool twoLines: oneLine || width >= sizes.width + fullBtn.width
-        height: oneLine ? 54 : twoLines ? 98 : 142
+        height: oneLine ? 54 : twoLines ? 100 : 144
 
         Rectangle { visible: turner.visible; x: -panel.side; width: panel.width; height: 1; color: panel.pal.paperDeep }
 
         Row {
             id: sizes
             objectName: "zoomBar"
-            x: turner.twoLines ? -14 : Math.round((turner.width - width) / 2)
-            y: turner.oneLine ? 5 : 48
+            x: turner.twoLines ? (panel.narrow ? -8 : -14) : Math.round((turner.width - width) / 2)
+            y: turner.oneLine ? 5 : 50
 
             ShelfButton {
                 objectName: "zoomOutButton"
@@ -1580,7 +1580,9 @@ Rectangle {
 
         Row {
             id: pager
-            anchors.horizontalCenter: parent.horizontalCenter
+            // in the middle, or as near to it as the two beside it leave
+            readonly property real middle: Math.round((turner.width - width) / 2)
+            x: turner.oneLine ? Math.max(sizes.x + sizes.width, Math.min(fullBtn.x - width, middle)) : middle
             y: 5
             spacing: 6
 
@@ -1703,7 +1705,7 @@ Rectangle {
             id: fullBtn
             objectName: "fullScreenButton"
             x: turner.twoLines ? turner.width - width + 8 : Math.round((turner.width - width) / 2)
-            y: turner.oneLine ? 5 : turner.twoLines ? 48 : 92
+            y: turner.oneLine ? 5 : turner.twoLines ? 50 : 95
             pal: panel.pal
             quiet: true
             text: Lang.t(panel.fullScreen ? "Exit full screen" : "Full screen")

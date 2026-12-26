@@ -145,7 +145,7 @@ Item {
             inOneLine(panel, ["readerDownloadButton", "readerEditButton", "readerStopSharingButton", "closeButton"].slice(panel.width > 640 ? 0 : 3), label + " top")
             inOneLine(panel, ["zoomOutButton", "fitButton", "zoomInButton", "prevButton", "pageIndicator", "nextButton", "fullScreenButton"], label + " bottom")
             var p = box(panel, findNamed(panel, "prevButton")), n = box(panel, findNamed(panel, "nextButton"))
-            verify(Math.abs((p.x + n.x + n.w) / 2 - panel.width / 2) <= 1, "the page is in the middle")
+            if (panel.width > 640) verify(Math.abs((p.x + n.x + n.w) / 2 - panel.width / 2) <= 1, "the page is in the middle")
         }
 
         function test_book_view_fits_at_290() {

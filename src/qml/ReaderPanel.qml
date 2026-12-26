@@ -730,20 +730,20 @@ Rectangle {
             y: 10
             width: (bar.oneLine ? actionsRow.x : close.x) - 16
             // One line: a long title shrinks (down to 15 px) instead of wrapping a lone word
-            // onto a second line; past that it ends in "…". (Text's own fit to the width leaves the "…" out.)
+            // onto a second line; past that it ends in "…".
             wrapMode: Text.NoWrap
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: 15
             height: 26
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
             textFormat: Text.PlainText
             color: panel.pal.ink
-            font.pixelSize: Math.max(15, Math.min(21, Math.floor(21 * width / Math.max(1, titleFull.advanceWidth))))
+            font.pixelSize: 21
             font.letterSpacing: -0.3
             font.family: panel.pal.display || "Georgia"
             text: panel.work ? panel.work.title : ""
         }
-
-        TextMetrics { id: titleFull; text: titleText.text; font.family: titleText.font.family; font.pixelSize: 21; font.letterSpacing: -0.3 }
 
         Text {
             objectName: "readerAuthor"

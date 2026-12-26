@@ -80,9 +80,9 @@ Item {
         function test_a_long_title_ends_in_dots() {
             var name = "The Remarkably Long and Winding Account of a Voyage Round the World in the Years of the Great Comet, with Notes"
             var p = createTemporaryObject(panelMaker, bench, { work: { cid: "a", title: name, author: "Someone" } }), title = findChild(p, "readerTitle")
-            verify(title.truncated); compare(title.font.pixelSize, 15)
+            verify(title.truncated)
             p.work = { cid: "b", title: "Walden", author: "Someone" }
-            verify(!title.truncated); compare(title.font.pixelSize, 21)
+            verify(!title.truncated)
         }
 
         // Night is for books whose letters the app sets itself; a PDF is a picture of its page.

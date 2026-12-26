@@ -1441,7 +1441,22 @@ Item {
         }
         return ""
     }
-    Keys.onPressed: (e) => { keysReal = true; lentOver(e.key); key(e) }
+    Keys.onPressed: (e) => { beat(e); keysReal = true; lentOver(e.key); key(e) }
+    // A key you hold repeats, until it comes up or another key is touched. If the repeats end and neither was heard, the
+    // host has lost the release: the key is let go here, or you would walk on for ever.
+    property string beatKey: ""         // the key whose repeats are being heard
+    property real beatGap: 0            // seconds of drawn time since the last one
+    property real beatEvery: 0          // and between the two before
+    function beat(e) {
+        const name = e.isAutoRepeat ? keyName(e.key) : ""
+        beatEvery = name && name === beatKey ? beatGap : 0
+        beatKey = name; beatGap = 0
+    }
+    function beatStep(dt) {
+        if (!beatKey) return
+        beatGap += dt
+        if (beatGap > Math.max(1.2, beatEvery * 4)) { held[beatKey] = false; beatKey = "" }
+    }
     function key(e, late) {
         idleT = 0
         if (doorIdle.running) doorIdle.restart()
@@ -1579,7 +1594,7 @@ Item {
             onActivated: if (root.firstRun()) root.keyLent(modelData[1], name.length === 1 ? name.toLowerCase() : "")
         }
     }
-    Keys.onReleased: (e) => { if (panel === "darts" && darts.keyUp(e) || panel === "hoop" && hoop.keyUp(e)) { e.accepted = true; return } keysReal = true; if (!e.isAutoRepeat) lentOver(e.key); const k = keyName(e.key); if (k && !e.isAutoRepeat) { held[k] = false; e.accepted = true } if (!e.isAutoRepeat && (e.key === Qt.Key_G || (e.text || "").toLowerCase() === "g")) held.wool = false }
+    Keys.onReleased: (e) => { if (!e.isAutoRepeat) beat(e); if (panel === "darts" && darts.keyUp(e) || panel === "hoop" && hoop.keyUp(e)) { e.accepted = true; return } keysReal = true; if (!e.isAutoRepeat) lentOver(e.key); const k = keyName(e.key); if (k && !e.isAutoRepeat) { held[k] = false; e.accepted = true } if (!e.isAutoRepeat && (e.key === Qt.Key_G || (e.text || "").toLowerCase() === "g")) held.wool = false }
     // a key let go while the room can't hear it (another tab, another app) must not keep you turning or walking
     function letGo() { darts.letGo(); hoop.letGo(); held = ({}); looker.dragging = false; looker.gone() }
     onActiveFocusChanged: if (!activeFocus) letGo()
@@ -3120,6 +3135,7 @@ Item {
         now += dt
         if (tossT < tossLen) tossT += dt          // (first: what holds your arm, further down, holds it where it is then drawn. Held first and moved on after, it shook with every frame's length.)
         if (!still) { darts.step(dt); hoop.step(dt) }
+        beatStep(dt)
         if (held.fwd && mode !== "intro" && (mode !== "roam" || panel || seat) && !questioned) { walkHold += dt; if (walkHold >= 5) { walkHold = 0; walkOff() } } else walkHold = 0
         frameMs += (dt * 1000 - frameMs) * 0.05
         if (goTo && (seat || glide || panel || mode !== "roam")) goTo = null

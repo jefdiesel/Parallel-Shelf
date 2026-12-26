@@ -4324,6 +4324,25 @@ Item {
             keyRelease(Qt.Key_W); verify(!room.held.fwd)
         }
 
+        // The host can lose the moment a key comes up. Its repeats end then, and so does the walk.
+        function test_a_lost_release_ends_the_walk() {
+            var room = openRoom(install({})); tryCompare(room, "fade", 1, 5000); ownPace(room); room.setMode("roam")
+            function on(s) { for (var t = 0; t < s; t += 0.03) room.step(0.03) }
+            function hear(k, again) { room.beat({ key: k, isAutoRepeat: again }); room.key({ key: k, text: "", modifiers: Qt.NoModifier, isAutoRepeat: again, accepted: false }) }
+            hear(Qt.Key_W, false); on(3); verify(room.held.fwd, "no repeats at all (they can be switched off): it says nothing")
+            for (var i = 0; i < 20; i++) { hear(Qt.Key_W, true); on(0.09) }
+            verify(room.held.fwd, "held"); on(1.0); verify(room.held.fwd, "a slow moment")
+            on(0.5); verify(!room.held.fwd, "the repeats have ended: you stand")
+            // W and then D: only the last key repeats, and W is still down
+            hear(Qt.Key_W, false); hear(Qt.Key_W, true); on(0.09); hear(Qt.Key_D, false); hear(Qt.Key_D, true); on(0.09)
+            room.beat({ key: Qt.Key_D, isAutoRepeat: false }); room.held.right = false
+            on(4); verify(room.held.fwd, "W goes on")
+            // a keyboard set to repeat slowly
+            room.held = ({}); hear(Qt.Key_W, false)
+            for (i = 0; i < 4; i++) { on(1.0); hear(Qt.Key_W, true) }
+            on(2.0); verify(room.held.fwd); on(2.6); verify(!room.held.fwd)
+        }
+
         // Your hands: they swing while you walk, they are there when you stand and look down at yourself, and at no other time.
         function test_when_your_hands_show() {
             var room = openRoom(install({}))

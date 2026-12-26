@@ -13,7 +13,7 @@ What changed in each version of Parallel Shelf, newest first.
 
 ### Fixed
 
-- **Walking stops when you let go of the key.** In the room you could go on walking by yourself if you pressed two keys quickly before your first click.
+- **Walking stops when you let go of the key.** In the room you could go on walking by yourself when Basecamp missed that a key came up.
 - Yellow buttons on dark windows had light text that was hard to read.
 
 ## 0.4.0

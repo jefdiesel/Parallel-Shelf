@@ -17,6 +17,13 @@ Item {
     property var app                          // the screen that receives events
     property bool storageInstalled: true
     property bool deliveryInstalled: true
+    property bool noMusic: false                    // a core from before the party had music
+    property bool oldCore: false                    // a core from before the room: it cannot hold the pointer
+    property int pointerAsks: 0
+    property bool sendFails: false                  // Delivery runs, but a message does not get out
+    property bool errands: true                     // false: a core from before them, which waits for the web itself
+    property var errandAnswers: new Map()
+    property int errandsCancelled: 0
     property bool namesInstalled: true
     property bool lnsBrowserCoreInstalled: true
     property var lnsRecords: ({})                   // optional test map: name -> resolve object or null
@@ -36,6 +43,28 @@ Item {
     property string freeCatalogSearchError: ""      // freeCatalogSearch fails with this error
     property var gutenbergFiles: ({})
     property var openAccessDois: ({})
+    property bool paperSearch: true                 // openAccessSearch is there: it looks through openAccessDois, all words must match
+    property var wikiPages: ({})                    // wikiRead: path -> a page as the core gives one; not there: no such page
+    property string paperSearchError: ""            // openAccessSearch fails with this error
+    // movePointer(): where the pointer was put; false means this system cannot.
+    property var pointerMoves: []
+    // playSound() / speak(): what the room asked to be heard. voiceBusy: what speaking() answers.
+    property bool voiceBusy: false
+    property var windowOrders: []        // roomWindow(): what was asked of the room's own window; what it tells next; whether this install has one
+    property var windowNews: []
+    property bool windowOpen: false
+    property bool windowThere: true
+    property bool windowCan: true        // it can be downloaded for this computer
+    property int windowGets: 0           // orders to download it
+    property var extraError: ({})        // fetchExtra(): why "room" or "voice" does not come
+    property var extraGot: ({})          // how much of each has come, for the bar
+    property var soundsPlayed: []
+    property var wordsSpoken: []
+    // voiceFile() / sayRecorded(): whether her recorded voice is on this machine, whether it lies in Downloads, and the lines asked for.
+    property bool voiceHere: false
+    property bool voiceFound: false
+    property var linesSaid: []
+    property bool pointerSupported: true
     property var pdfUrlFiles: ({})
     property var iaSearchRows: []                   // Internet Archive rows iaSearch answers (all words must match)
     property string iaSearchError: ""               // iaSearch fails with this error
@@ -45,6 +74,7 @@ Item {
     readonly property string defaultEpubChainCid: Catalog.cidFromLezChunkHash("cb0d439ee71c4a14f18249759ad5bf1f753b201a298ccb0b10b53536bf5818b6")
     property bool resultBeforeAnswer: false   // events overtake the answer to the call
     property string connectionStatus: "Connected"   // getConnectionStatus answer once Delivery runs
+    property string nodeEnr: ""                       // getNodeInfo "ENR"
     property bool base64Messages: false       // message bodies arrive base64 encoded
     property bool uploadEvents: true          // Basecamp 0.3 sometimes drops these
     property bool downloadEvents: true        // one Basecamp build dropped Storage done events
@@ -85,6 +115,8 @@ Item {
     property int failNextUploadUrls: 0              // fail next N uploadUrl calls with timeout
     property bool hangDownloadManifest: false       // downloadManifest returns ok but never emits done
     property bool timeoutDownloadManifest: false    // downloadManifest RPC fails with timeout
+    property int routesLost: 0                      // so many lookups through the mixnet find nobody
+    property var routesFound: ({})                  // cid: found through the mixnet; not before, downloadToUrl gives up
     property bool hangCatalogInit: false            // catalog uploadInit never replies
     property bool hangRemoveDone: false             // remove() never emits storageRemoveDone
     property bool failRemoveDone: false             // remove() emits storageRemoveDone { success: false }
@@ -158,6 +190,7 @@ Item {
     property var pending: []
     property bool storageCreated: false
     property bool storageRunning: false
+    property bool mixnetOff: false        // Storage set up without the mixnet
     property bool deliveryRunning: false
     property bool storageStartEvent: true
     property var advertised: ({})
@@ -322,6 +355,26 @@ Item {
     }
 
     function callModuleAsync(module, method, args, callback, timeoutMs) {
+        // The call inside counts as made when it is started.
+        if (module === "parallel_shelf_core" && method === "fromWeb" && fake.errands) {
+            if (wrong(method, args, ["string", "string", "string"])) return
+            var ticket = args[0]
+            if (args[1] === "cancel") {
+                errandsCancelled++
+                pending = pending.concat([function () { callback(JSON.stringify(ok(true))) }])
+                return
+            }
+            if (!errandAnswers.has(ticket)) {
+                errandAnswers.set(ticket, "")
+                callModuleAsync(module, args[1], JSON.parse(args[2]), function (raw) { errandAnswers.set(ticket, raw) }, timeoutMs)
+            }
+            pending = pending.concat([function () {
+                var raw = errandAnswers.get(ticket)
+                if (raw) errandAnswers.delete(ticket)
+                callback(JSON.stringify(ok(raw ? { answer: raw } : {})))
+            }])
+            return
+        }
         calls = calls.concat([{ module: module, method: method, args: args }])
         if (module === "delivery_module" && method === "getConnectionStatus" && fake.silentConnectionStatus)
             return
@@ -339,7 +392,7 @@ Item {
         if (module === "parallel_shelf_core"
                 && (method === "freeCatalogStatus" || method === "freeCatalogUpdate"
                     || method === "freeCatalogSearch" || method === "fetchGutenbergToDir"
-                    || method === "openAccessByDoi" || method === "fetchPdfUrlToDir"
+                    || method === "openAccessByDoi" || method === "openAccessSearch" || method === "fetchPdfUrlToDir"
                     || method === "iaSearch" || method === "fetchArchiveToDir")
                 && fake.holdFreeBookCalls) {
             heldFreeBookSteps = heldFreeBookSteps.concat([function () {
@@ -454,11 +507,14 @@ Item {
     // the same QFile helper the core module ships (tests/TestFileBytes). The
     // view never imports that plugin; it only calls callModuleAsync.
     function shelfCore(method, args) {
-        if (method === "snapshot") return ok('{"version":"0.3.18"}')
+        if (method === "fromWeb") return failed("no such method")          // (errands: false)
+        if (method === "snapshot") return ok('{"version":"0.4.0"}')
         // The real core reads QRandomGenerator::system(). Tests need distinct,
         // well-formed seeds, not secret ones: 32 bytes counted up per call.
         if (method === "newSeed") {
             if (fakeSeedFails) return failed("no seed")
+            // Every install counts from a place of its own: no two get the same.
+            if (!fakeSeedCount && network) fakeSeedCount = 17 * network.seedStarts++
             fakeSeedCount++
             var raw = ""
             var i
@@ -868,6 +924,67 @@ Item {
                 source: String(pgEntry.source || "Project Gutenberg")
             })
         }
+        if (method === "playSound" || method === "speak") {
+            if (fake.oldCore) return failed("Method not found")
+        }
+        if (method === "playSound") {
+            if (wrong(method, args, ["string"])) return failed("bad arguments")
+            if (["chime", "purr", "meow", "trill", "chirrup", "step1", "step2", "step3", "step4", "dart", "squeak1", "squeak2", "squeak3", "notes-up", "notes-down", "party", "party-off"].indexOf(args[0]) < 0) return failed("There is no such sound.")
+            if (fake.noMusic && /^(party|notes)/.test(args[0])) return failed("There is no such sound.")
+            fake.soundsPlayed = fake.soundsPlayed.concat([args[0]])
+            return ok(true)
+        }
+        if (method === "speak") {
+            if (wrong(method, args, ["string"])) return failed("bad arguments")
+            fake.wordsSpoken = fake.wordsSpoken.concat([args[0]])
+            return ok(true)
+        }
+        if (method === "voiceFile") {
+            if (fake.oldCore) return failed("Method not found")
+            if (wrong(method, args, ["string"])) return failed("bad arguments")
+            if (args[0] === "add" && !fake.voiceFound) return failed("The voice was not found.")
+            if (args[0] === "add") fake.voiceHere = true
+            else if (args[0] !== "here") return failed("There is no such order.")
+            return ok({ here: fake.voiceHere, name: "bagira-serbian-voice.zip", size: 33974119, got: fake.extraGot.voice || 0 })
+        }
+        if (method === "fetchExtra") {          // the 3D view or her voice, from the releases
+            if (fake.oldCore) return failed("Method not found")
+            if (wrong(method, args, ["string"])) return failed("bad arguments")
+            if (args[0] === "room") fake.windowGets++
+            if (fake.extraError[args[0]]) return failed(fake.extraError[args[0]])
+            if (args[0] === "room") fake.windowThere = true; else fake.voiceHere = true
+            return ok(true)
+        }
+        if (method === "sayRecorded") {
+            if (fake.oldCore) return failed("Method not found")
+            if (wrong(method, args, ["string"])) return failed("bad arguments")
+            if (!fake.voiceHere) return failed("Her voice is not on this machine.")
+            if (!/^sr\/[A-Za-z0-9-]{1,24}( [A-Za-z0-9-]{1,24}){0,3}$/.test(args[0])) return failed("There is no such line.")
+            fake.linesSaid = fake.linesSaid.concat([args[0]])
+            return ok(true)
+        }
+        if (method === "roomWindow") {          // the room in a window of its own
+            if (fake.oldCore) return failed("Method not found")
+            if (wrong(method, args, ["string", "string"])) return failed("bad arguments")
+            fake.windowOrders = fake.windowOrders.concat([[args[0], args[1]]])
+            if (args[0] === "open") { if (!fake.windowThere) return failed("The room's window is not part of this install."); fake.windowOpen = true }
+            if (args[0] === "close") fake.windowOpen = false
+            if (args[0] === "here") return ok({ here: fake.windowThere, can: fake.windowCan, got: fake.extraGot.room || 0, size: 141010496 })
+            var told = fake.windowNews; fake.windowNews = []
+            return ok({ running: fake.windowOpen, news: told, told: args[0] === "tell" && fake.windowOpen })
+        }
+        if (method === "speaking") {            // whether its voice is still talking: as the test says
+            if (fake.oldCore) return failed("Method not found")
+            return ok(fake.voiceBusy)
+        }
+        if (method === "movePointer") {
+            fake.pointerAsks++
+            if (fake.oldCore) return failed("Method not found")
+            if (wrong(method, args, ["number", "number"])) return failed("bad arguments")
+            if (!fake.pointerSupported) return failed("The pointer cannot be held on this machine.")
+            fake.pointerMoves = fake.pointerMoves.concat([[args[0], args[1]]])
+            return ok(true)
+        }
         if (method === "openAccessByDoi") {
             if (wrong(method, args, ["string"])) return failed("bad arguments")
             var normDoi = Catalog.normalizeDoiInput(args[0])
@@ -876,6 +993,24 @@ Item {
             if (!paper) return failed("No paper with this DOI was found.")
             if (paper.error) return failed(String(paper.error))
             return ok(paper)
+        }
+        if (method === "wikiRead") {
+            if (wrong(method, args, ["string"])) return failed("bad arguments")
+            var wikiPage = fake.wikiPages ? fake.wikiPages[String(args[0])] : null
+            return wikiPage ? ok(wikiPage) : failed("There is no such page on Parallel Wiki.")
+        }
+        if (method === "openAccessSearch") {
+            if (!fake.paperSearch) return failed("no such method")          // (a core from before the search by name)
+            if (wrong(method, args, ["string", "string"])) return failed("bad arguments")
+            if (fake.paperSearchError) return failed(String(fake.paperSearchError))
+            var paperWords = String(args[0] || "").toLowerCase().replace(/^\s+|\s+$/g, "")
+            if (!paperWords) return failed("Type a title or author to search.")
+            var paperHits = [], paperPool = fake.openAccessDois || {}
+            for (var paperDoi in paperPool) {
+                var onePaper = paperPool[paperDoi], paperHay = (String(onePaper.title || "") + " " + String(onePaper.authors || "")).toLowerCase()
+                if (!onePaper.error && paperWords.split(/\s+/).every(function (w) { return paperHay.indexOf(w) >= 0 })) paperHits.push(onePaper)
+            }
+            return ok(paperHits)
         }
         if (method === "fetchPdfUrlToDir") {
             if (wrong(method, args, ["string", "string"])) return failed("bad arguments")
@@ -1072,6 +1207,12 @@ Item {
             if (!fake.iaCoverBase64) return failed("The Internet Archive sent no cover picture.")
             return ok({ dataUrl: "data:image/jpeg;base64," + fake.iaCoverBase64 })
         }
+        // this computer's blockchain node: none is set up here
+        if (method === "nodeFiles") return failed("No node is set up on this machine.")
+        if (method === "nodeLog") {
+            if (wrong(method, args, ["number"])) return failed("bad arguments")
+            return failed("The node has written no log yet.")
+        }
         network.mistake("parallel_shelf_core has no method " + method)
         return failed("no such method")
     }
@@ -1082,6 +1223,10 @@ Item {
         if (method === "isRunning") {
             if (wrong(method, args, [])) return false
             return storageRunning
+        }
+        if (method === "debug") {
+            if (wrong(method, args, [])) return failed("bad arguments")
+            return ok(JSON.stringify({ id: "16Uiu2HAmTest", addrs: [], mixPubKey: mixnetOff ? null : "02ab" }))
         }
         if (method === "loadConfigOrDefault") {
             if (wrong(method, args, [])) return failed("bad arguments")
@@ -1161,6 +1306,14 @@ Item {
             if (fake.contextAlreadyInitialized) return failed("Context already initialized")
             if (fake.timeoutDownloadManifest) return failed("timeout")
             if (fake.hangDownloadManifest) return ok()
+            if (args[1] && fake.routesLost > 0) {
+                fake.routesLost--
+                events.push(function () {
+                    storageEvent("storageDownloadManifestDone", { success: false, cid: args[0], error: "All Mix lookup proxies failed" })
+                })
+                return ok()
+            }
+            if (args[1]) routesFound[args[0]] = network.files[args[0]] !== undefined
             return downloadManifest(args[0], events)
         }
         if (method === "downloadChunks") {
@@ -1176,6 +1329,7 @@ Item {
             if (wrong(method, args, ["string", "string", "boolean", "number", "boolean", "boolean"]))
                 return failed("bad arguments")
             if (args[5]) advertised[args[0]] = true
+            if (args[4] && !routesFound[args[0]]) return failed("Failed to start download.")
             return downloadToUrl(args[0], args[1], events)
         }
         if (method === "fetch") {
@@ -1461,11 +1615,10 @@ Item {
             return ok(connectionStatus)
         }
         if (method === "getNodeInfo")
-            return ok("")
-        if (method === "rlnState")
-            return ok({})
+            return ok(args[0] === "ENR" ? nodeEnr : "")
+        // The settings createNode knows, not the ones this node runs with.
         if (method === "getAvailableConfigs")
-            return ok([])
+            return ok([{ name: "preset", description: "logos.test, logos.dev or twn" }])
 
         if (!deliveryRunning) {
             network.mistake(method + " before Delivery is started")
@@ -1479,6 +1632,7 @@ Item {
         }
         if (method === "send") {
             if (wrong(method, args, ["string", "string"])) return failed("bad arguments")
+            if (fake.sendFails) return failed("not connected")
             var msgHash = network.send(fake, args[0], args[1])
             return ok(msgHash || "")
         }

@@ -2,26 +2,24 @@
 
 A public library in [Logos Basecamp](https://github.com/logos-co/logos-basecamp). You add books you have the right to share, and anyone else with Parallel Shelf can open and keep them. There is no account and no central server: books travel between people's computers over Logos Storage and Logos Delivery.
 
-![Parallel Shelf: Your Shelf on the left, Parallel Shelf on the right](docs/shelf.png)
+![The room of Parallel Shelf: bookcases, a desk with three computers, and Bagira the cat](docs/room.png)
 
 There are two shelves:
 
-- **Your Shelf** (left): books you added, and books you kept from other people.
-- **Parallel Shelf** (right): books other people share.
+- **Your Shelf**: books you added, and books you kept from other people.
+- **Parallel Shelf**: books other people share.
 
-**Contents:** [What's new](#whats-new-in-0318) · [Install](#install) · [Use](#use) · [What gets shared](#what-gets-shared) · [Limits](#limits) · [Troubleshooting](#troubleshooting) · [Build and test](#build-and-test) · [License](#license)
+**Contents:** [What's new](#whats-new-in-040) · [Install](#install) · [The room](#the-room) · [Use](#use) · [What gets shared](#what-gets-shared) · [Limits](#limits) · [Troubleshooting](#troubleshooting) · [Build and test](#build-and-test) · [License](#license)
 
-## What's new in 0.3.18
+## What's new in 0.4.0
 
-- **[Drop folder](#drop-folder):** books you put in a folder are added and shared, also over SSH.
-- **Shared books stay available** past the 30 days after which Logos Storage deletes files.
-- **File names stay private:** a shared book goes out under a neutral name.
-- **Stop sharing many books together** in the Dashboard.
-- **Limits on what others send**, and a quick start with many books of your own.
-
-In 0.3.17:
-
-- **Private downloads** through the Logos mixnet, so nobody can easily tell who asked for a book. See [Download](#download).
+- **[The room](#the-room):** your library as a place. Books stand on the shelves, computers on the desk find new ones, and a cat called Bagira shows you around.
+- **Three ways to see it:** a still picture, the room itself, or an optional [3D view](#three-views) in its own window.
+- **[Another copy](#available-books):** a book that cannot be fetched offers a copy somebody else shares.
+- **[Covers without a trace](#covers-and-privacy):** small covers come in packs through the mixnet, and no single cover is fetched.
+- **[Papers by name](#find-a-free-book):** the computer on the desk finds open-access papers by title or author. The Internet Archive and Parallel Wiki are there too.
+- **Serbian:** the whole app in English or Serbian, with a switch.
+- **Shared books stay available** when the first sharer is offline: whoever keeps a book passes on its cover too.
 
 Every version is in [CHANGELOG.md](CHANGELOG.md).
 
@@ -46,38 +44,96 @@ You need **Logos Basecamp 0.4.1 or newer**.
 4. In Package Manager, install **Parallel Shelf**. Accept **Parallel Shelf Core** and the other packages it asks for.
 5. Open it from your apps. Restart Basecamp if it does not appear yet.
 
+## The room
+
+![The doorway of the room, with its menu and Bagira](docs/room-doorway.png)
+
+Parallel Shelf opens in the doorway of a room. Choose a place from the list, or click **Walk around** and go there yourself.
+
+| Place | What it is for |
+| --- | --- |
+| Parallel Shelf, Your Shelf, Reading Shelf | The books: other people's, yours, and the ones you marked for reading |
+| Get books | Project Gutenberg, the Internet Archive and open-access papers |
+| Parallel Wiki | [parallelwiki.org](https://parallelwiki.org), read inside the room |
+| System | This machine's own Logos blockchain node, the list of your books, and the log |
+| The hatch | Books you asked for arrive here |
+| Requests | A board for notes: ask other readers for a book |
+| Paint station | An easel. Paint freely, or follow a lesson in **Learn to draw** |
+| The collection, The most liked picture | Pictures readers shared, and the one most readers like |
+| Darts, Bagira's hoop | Play alone or against Bagira. A finished game of 501 can go on the leaderboard |
+| Privacy switch, Party switch | [Privacy](#covers-and-privacy), and music with lights |
+
+**Bagira** is the cat. She gives a tour, recommends books from your shelves, plays with wool, and takes a treat. She talks through your computer's own voice; press `M` to mute her. In Serbian she has a recorded voice, an optional download of 34 MB.
+
+| Key | What it does in the room |
+| --- | --- |
+| `W` `A` `S` `D`, and the mouse | Walk and look |
+| `E` | Use what you look at |
+| `1`–`6` | Go to a place |
+| `G`, `F` | Throw the wool, throw a treat |
+| `Shift`, `Space` | Walk slowly, jump |
+| `−` `+` | How fast you look around |
+| `M` | Mute Bagira, or hear her again |
+| `Esc` | Back, or close |
+
+### Three views
+
+Choose one on the right of the doorway, under **View**. The choice is kept.
+
+- **Static view:** a picture of each place, with everything still there to click. It is what you see first, and the lightest.
+- **Room view:** the room itself, drawn as you walk.
+- **3D view:** the room in a window of its own, where walking is smoothest. It is an optional download for Macs with Apple Silicon: 141 MB, 233 MB on the disk. What you choose there opens in Parallel Shelf.
+
+### Without the room
+
+<img src="docs/shelf.png" alt="The two bookcases: Your Shelf on the left, Parallel Shelf on the right" width="560">
+
+Where the room cannot be drawn, because Basecamp has no graphics card to use, the app opens on two bookcases instead. Everything about books works there too.
+
+### Language
+
+**Srpski** in the doorway puts the app into Serbian, and **English** puts it back. Titles of books are never translated.
+
 ## Use
 
 ### Add a book
 
 <img src="docs/add.png" alt="The Add to the shelf window" width="420">
 
-1. Click **Add a book**.
+1. Click **Add a book** at **Your Shelf**.
 2. Choose a PDF, EPUB, TXT or MD file, or drop one on the window.
 3. Check the title and author. They are filled in from the file when it has them.
 4. Click **Share**.
 
 The book goes on Your Shelf, and other people see it on Parallel Shelf. Only add work you have the right to share.
 
-**More ways to add** takes a file path, a Logos name (LNS), or a content ID.
+**More ways to add** takes a file path, an LNS name, or a CID from Logos Storage or LEZ (Logos Execution Zone).
 
 #### Drop folder
 
 Add books from the command line: put them in one folder, and they are added and shared by themselves while Parallel Shelf is open. It is made for a computer that is always on, for example one you reach over SSH.
 
 1. Make the folder `Parallel Shelf Drop` in your home folder. Over SSH: `ssh mini 'mkdir -p "Parallel Shelf Drop"'`. In these examples `mini` stands for the name or address of that computer.
-2. In Parallel Shelf on that computer, open the **Dashboard** and click **Turn on** under **Drop folder**. You do this once, at its screen or over screen sharing. You see every book in the folder with the title and author its file gives. Correct them where needed, untick what you don't want to share, and click **Share**. A file without a title is named after the file.
+2. In Parallel Shelf on that computer, open the **List of Books**, go to **Settings** and click **Turn on** under **Drop folder**. You do this once, at its screen or over screen sharing. You see every book in the folder with the title and author its file gives. Correct them where needed, untick what you don't want to share, and click **Share**. A file without a title is named after the file.
 3. Copy more books into the folder, for example with `scp book.epub "mini:Parallel Shelf Drop/"`.
 
-A later book is added by itself about a minute after its file stops changing. Tick **Ask me before sharing books I put in later** to see those in the list first too. Everyone can get what is shared. The Dashboard shows how many were added and which were skipped.
+A later book is added by itself about a minute after its file stops changing. Tick **Ask me before sharing books I put in later** to see those in the list first too. Everyone can get what is shared. The List of Books shows how many were added and which were skipped.
 
-Taking a file out of the folder does not stop sharing it. Use **Stop sharing** for that, or **Select** in the Dashboard to stop many books together.
+Taking a file out of the folder does not stop sharing it. Use **Stop sharing** for that, or **Select** in the List of Books to stop many books together.
 
 ### Find a free book
 
-**Public Domain Books** searches public-domain books on Project Gutenberg and the Internet Archive by title or author, and finds open-access papers by DOI. What you pick fills in the **Add to the shelf** window, so you can check it before you share it.
+<img src="docs/room-get-books.png" alt="The Get books computer, with Project Gutenberg open" width="560">
 
-These books are in the public domain in the USA. Check the law where you live.
+The **Get books** computer searches Project Gutenberg, the Internet Archive and open-access papers by title or author, and suggests a few well-known works to start with. Papers can be found by DOI too. On the bookcases, **Public Domain Books** does this, with papers by DOI only. Everything comes straight from the web, not through Logos. What you pick fills in the **Add to the shelf** window, so you can check it before you share it.
+
+Most of these books are in the public domain in the USA. Check the law where you live.
+
+### Available books
+
+A book on Parallel Shelf can be opened when somebody who has it is online. If a book cannot be fetched and somebody else shares another copy, the app offers you that one.
+
+On the bookcases, **Available** shows which books can be opened right now: Parallel Shelf looks for them a few at a time, the ones on screen first. A book not found after 20 seconds is marked so until the search is done. With the privacy switch on, the question goes through the mixnet and takes longer.
 
 ### Open and read
 
@@ -96,20 +152,24 @@ Click a book to read it. EPUB books have a chapter list and page numbers for the
 
 ### Keep
 
-**Opening or downloading someone's book also keeps it.** It moves to Your Shelf with a green **kept** tag, a copy stays on your computer, and your computer helps share it (not if you got it with a [private download](#download)). That is how a book stays available when the person who added it is offline.
+**Opening or downloading someone's book also keeps it.** It moves to Your Shelf, a copy stays on your computer, and your computer helps share it (not if you got it with a [private download](#download)). That is how a book stays available when the person who added it is offline.
 
-To undo it, open the book and click **Remove from my shelf**. The book goes back to Parallel Shelf.
+To undo it, open the book and click **Remove from my shelf**. The book goes back to Parallel Shelf. Your computer stops offering it to others. The copy you downloaded stays on your computer; opening it puts it on Your Shelf again.
 
 ### Download
 
-**Download** saves a copy to `Downloads/Parallel Shelf/`. It never overwrites a file that is already there. When the book is not on your computer yet, it asks how to fetch it:
+When a book is not on your computer yet, the room asks how to fetch it, and it arrives in the hatch under the desk. There are two ways:
 
-- **Normal** takes seconds. The people who share the book can see that your computer asked for it, and your computer then helps share it.
-- **Private** goes through the Logos mixnet, a chain of other computers, so nobody can easily tell that you asked for it. Allow a few minutes; you can use the app meanwhile. It says how far it is and why it waits, and explains how the mixnet works. Your computer does not share the book on.
+- **Directly** (**Normal** on the bookcases) is the fastest. The computers that send you the book can see that your computer asked for it, and your computer then helps share it.
+- **Through the mixnet** (**Private** on the bookcases) it passes several relays in a row, so it is hard to tell that you asked for it, even for the computer that sends it. Allow a few minutes; you can use the app meanwhile. It says how far it is and why it waits, and explains how the mixnet works. Your computer does not share the book on.
 
-Opening a book fetches it the normal way. To get one privately, point at it on Parallel Shelf and click **Private download** instead of opening it. Only the download is hidden: covers and book lists still come the direct way, and books you share yourself stay visible to everyone.
+**Save a copy** (**Download** in the reader and on the bookcases) puts the file in `Downloads/Parallel Shelf/`. It never overwrites a file that is already there.
 
-When a book has no cover, or only a small one, Parallel Shelf fetches small books by itself to draw one. It does not offer them to others, and it stops doing this once you have used **Private**.
+On the bookcases, opening a book fetches it directly. To get one privately there, point at it and click **Private download** instead of opening it. Only the download is hidden: book lists still come the direct way, and books you share yourself stay visible to everyone.
+
+### Covers and privacy
+
+The **Privacy** switch, in the doorway, by the door of the room and in the List of Books under **Settings**, is about covers. Whoever sends you a cover can see your address. So with the switch on, as it comes, no single cover is fetched: small covers come in packs of up to 100 through the mixnet, and until then you see a card with the title. When you share a book on, its small cover goes along in a pack of your own, so it stays available when the first sharer is offline. If the mixnet is switched off in Logos Storage on your computer (its setting `mix-enabled`), the List of Books and the download question say so. Off, covers and packs are fetched the direct way. A whole book is never fetched just for its cover.
 
 ### Edit
 
@@ -117,13 +177,13 @@ Open a book you added and click **Edit** to change its title and author. The cha
 
 ### Stop sharing
 
-Open a book you added and click **Stop sharing**, or use the Dashboard. Your computer stops offering the file and sends a signed message, so other people's apps hide the book. If someone kept a copy, they keep sharing it, and others can still get it. Copies people already downloaded stay with them.
+Open a book you added and click **Stop sharing**, or use the List of Books. Your computer stops offering the file and sends a signed message, so other people's apps hide the book. People who already have a copy keep it, but others no longer see the book on Parallel Shelf. A book that is on LEZ stays on LEZ.
 
-### Dashboard
+### List of Books
 
-<img src="docs/dashboard.png" alt="The Dashboard, listing your books and other people's" width="560">
+<img src="docs/dashboard.png" alt="The List of Books, with your books and other people's" width="560">
 
-**Dashboard**, in the bar at the bottom, lists your books and other people's with their state. Its **Logs** tab has a log you can search and copy.
+**List of Books**, on the card of the desk, lists your books and other people's with their state. On the bookcases it is in the bar at the bottom. Its **Log** tab has a log you can search and copy.
 
 ## What gets shared
 
@@ -137,6 +197,8 @@ When you share or keep a book, these go out to everyone over **Logos Delivery**:
 
 Your computer serves the file itself over **Logos Storage** for as long as you share it. Your name, the file's name on your computer, files you did not share, and anything else on your computer are not sent. Books shared with 0.3.17 or older keep the file name they went out with.
 
+In the room you can also send a note on the requests board, a picture you painted, a like for a picture, or a finished game of darts with a name you type. Each goes out only when you choose to share it. Notes, pictures and likes carry no name and no key, and you can take each of them back.
+
 Logos Storage deletes a file after 30 days. While Parallel Shelf is open, it puts the books you share or keep in again before that, under the same address. If it was closed for longer, it does so the next time you open it. On a computer that only shares, open Parallel Shelf once after Basecamp starts and leave it open.
 
 A few features contact a website directly, and only when you use them:
@@ -144,7 +206,10 @@ A few features contact a website directly, and only when you use them:
 | When you | Parallel Shelf contacts |
 | --- | --- |
 | Search or get a Project Gutenberg book | `gutenberg.org` |
-| Look up a paper by DOI | `openalex.org`, then the site that hosts the PDF |
+| Search or get a book from the Internet Archive | `archive.org` |
+| Look for a paper by title, author or DOI | `openalex.org`, then the site that hosts the PDF |
+| Read the wiki in the room | `parallelwiki.org` |
+| Download the 3D view or Bagira's Serbian voice | `github.com`, where this repository's releases are |
 | Add a book stored on the Logos chain | `testnet.lez.logos.co` |
 
 Your signing key is made on your computer from its secure random source. It stays in Basecamp's data folder, next to your shelf and saved covers.
@@ -168,9 +233,11 @@ Audiobooks cannot be played in Basecamp yet. If someone shares one, you can down
 - **"Waiting for Delivery…"** You are looking at last time's books while Logos Delivery connects. New ones appear by themselves.
 - **"Delivery is not running" or "Could not get new books".** Tap the note, or click **Retry**.
 - **A book says it is being fetched.** Logos Storage is still starting. The book opens by itself once Storage is ready.
-- **A book will not open.** Probably nobody who has it is online right now. Try again later.
+- **A book will not open.** Probably nobody who has it is online. Try again later.
 - **A book shows only its title.** It was shared without a cover. It still opens.
-- **Something else.** Open **Dashboard → Logs**, copy the log, and add it to [a new issue](https://github.com/uNexpectedR/Parallel-Shelf/issues).
+- **The room is slow.** Choose **Static view** under **View**, or on a Mac with Apple Silicon the 3D view.
+- **The 3D view or the Serbian voice does not download.** The message says why. Try again; it starts from the beginning. The voice can also be put into your Downloads folder by hand, as `bagira-serbian-voice.zip`, before you choose Serbian again.
+- **Something else.** Open **List of Books → Log**, copy the log, and add it to [a new issue](https://github.com/uNexpectedR/Parallel-Shelf/issues).
 
 ## Build and test
 
@@ -179,7 +246,11 @@ Parallel Shelf is two packages:
 | Package | Folder | What it does |
 | --- | --- | --- |
 | `parallel_shelf` | `src/qml` | The app you see, in QML |
-| `parallel_shelf_core` | `core` | Reads files, draws covers and pages, and fetches free books, in C++ |
+| `parallel_shelf_core` | `core` | Reads files, draws covers and pages, plays sounds, and fetches from the web, in C++ |
+
+The 3D view is a third part and not a package: [room-window](room-window) has its source and says how it is packed.
+
+The room is drawn by one shader. Its source is in [shader](shader), and `shader/build.sh` compiles it into `src/qml/room`.
 
 Build both with [Nix](https://nixos.org/download/). Each command makes an `.lgx` package for the computer you run it on:
 
@@ -209,4 +280,4 @@ To measure speed with a big shelf, run `tests/run-bench.sh 10000`.
 
 [Apache 2.0](LICENSE).
 
-The bundled fonts, Public Sans and Fira Code, are under the SIL Open Font License. Their licenses are in [src/qml/fonts](src/qml/fonts).
+The bundled fonts, Public Sans and Fira Code, are under the SIL Open Font License. Their licenses are in [src/qml/fonts](src/qml/fonts). The icons of the wiki pages are [Phosphor](https://phosphoricons.com) icons under the [MIT License](src/qml/room/Phosphor-MIT.txt). The 3D view is drawn by [Godot](https://godotengine.org), under the MIT License; [its licences](room-window/GODOT-LICENSES.txt) come with the download. The recordings of the cat are from "Cat Purr & Meow" by Kerzoven (opengameart.org), CC0. Her recorded Serbian lines, an optional extra in a file of their own, were made with the text-to-speech model "Serbian StyleTTS2-76M" by Viktor Skliznev (Apache 2.0; StyleTTS2 is under the MIT License), trained on recordings by daremc86 (CC BY 4.0); the voice is no real person's. The same credits are in that file.

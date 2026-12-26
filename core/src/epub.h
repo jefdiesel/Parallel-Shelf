@@ -398,7 +398,7 @@ inline bool parallelShelfZipReadEntry(ParallelShelfZipArchive *arc,
         zs.next_in = const_cast<Bytef *>(reinterpret_cast<const Bytef *>(bytes + dataPos));
         zs.avail_in = static_cast<uInt>(e.compSize);
         if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) {
-            if (errorOut) *errorOut = QStringLiteral("Could not initialize EPUB decompressor.");
+            if (errorOut) *errorOut = QStringLiteral("Could not initialise EPUB decompressor.");
             return false;
         }
         struct InflateGuard {

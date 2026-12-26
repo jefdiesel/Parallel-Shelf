@@ -1,22 +1,31 @@
 #include "parallel_shelf_core_impl.h"
 #include "cover_draw.h"
 #include "epub.h"
+#include "errands.h"
 #include "file_meta.h"
 #include "file_read.h"
 #include "free_books.h"
+#include "parallel_wiki.h"
 #include "incoming.h"
 #include "lez_file.h"
+#include "node_files.h"
 #include "page_render.h"
 #include "path_guard.h"
 #include "pdf_text.h"
+#include "pointer.h"
+#include "room_window.h"
 #include "seed.h"
+#include "recorded_voice.h"
+#include "sound.h"
 #include "version.h"
 
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
+#include <QTemporaryDir>
 
 namespace {
 
@@ -41,6 +50,28 @@ std::string ParallelShelfCoreImpl::snapshot()
     QJsonObject v;
     v.insert(QStringLiteral("version"), QStringLiteral(PARALLEL_SHELF_VERSION));
     return reply(true, v, QString());
+}
+
+std::string ParallelShelfCoreImpl::nodeFiles()
+{
+    const ParallelShelfNodeFiles files = parallelShelfNodeFiles();
+    if (files.config.isEmpty())
+        return reply(false, QJsonValue(), QStringLiteral("No node is set up on this machine."));
+    if (files.deploymentGone)
+        return reply(false, QJsonValue(), QStringLiteral("The network file chosen for the node is gone."));
+    QJsonObject v;
+    v.insert(QStringLiteral("config"), files.config);
+    v.insert(QStringLiteral("deployment"), files.deployment);
+    return reply(true, v, QString());
+}
+
+std::string ParallelShelfCoreImpl::nodeLog(int64_t lines)
+{
+    const QString path = parallelShelfNodeLogPath(parallelShelfNodeFiles().config);
+    if (path.isEmpty())
+        return reply(false, QJsonValue(), QStringLiteral("The node has written no log yet."));
+    const int wanted = int(qBound(qint64(1), qint64(lines), qint64(kParallelShelfNodeLogLines)));
+    return reply(true, QJsonArray::fromStringList(parallelShelfNodeLog(path, wanted)), QString());
 }
 
 std::string ParallelShelfCoreImpl::fetchDest(const std::string& id, const std::string& ext)
@@ -541,6 +572,29 @@ std::string ParallelShelfCoreImpl::openAccessByDoi(const std::string& doi)
     return reply(true, QJsonValue(res), QString());
 }
 
+std::string ParallelShelfCoreImpl::wikiRead(const std::string& path)
+{
+    QString err;
+    const QJsonObject page = parallelWikiRead(QString::fromStdString(path), &err);
+    if (page.isEmpty())
+        return reply(false, QJsonValue(), err.isEmpty() ? QStringLiteral("Could not read Parallel Wiki.") : err);
+    return reply(true, QJsonValue(page), QString());
+}
+
+std::string ParallelShelfCoreImpl::openAccessSearch(const std::string& words, const std::string& limit)
+{
+    bool ok = false;
+    QString err;
+    const QJsonArray res = parallelShelfOpenAccessSearch(
+        QString::fromStdString(words),
+        QString::fromStdString(limit),
+        &ok,
+        &err);
+    if (!ok)
+        return reply(false, QJsonValue(), err.isEmpty() ? QStringLiteral("Could not search OpenAlex.") : err);
+    return reply(true, QJsonValue(res), QString());
+}
+
 std::string ParallelShelfCoreImpl::fetchPdfUrlToDir(const std::string& url, const std::string& title)
 {
     QString err;
@@ -554,6 +608,137 @@ std::string ParallelShelfCoreImpl::fetchPdfUrlToDir(const std::string& url, cons
         return reply(false, errValue.isEmpty() ? QJsonValue() : QJsonValue(errValue),
                      err.isEmpty() ? QStringLiteral("Could not download the PDF.") : err);
     return reply(true, QJsonValue(res), QString());
+}
+
+// Where the core keeps the sounds it makes itself.
+static QString parallelShelfSoundFolder()
+{
+    const QString root = parallelShelfModuleDataRoot();
+    QString dir = root.isEmpty() ? QString() : QDir(root).filePath(QStringLiteral("sound"));
+    if (dir.isEmpty()) {
+        // No folder of this core's own (Basecamp itself is running from a temporary place, where nothing
+        // of the Shelf's is kept): the sounds, which this core makes itself, go in a private folder of
+        // this run's, made here and gone with it.
+        static QTemporaryDir own(QDir(QDir::tempPath()).filePath(QStringLiteral("parallel-shelf-sound-XXXXXX")));
+        if (own.isValid())
+            dir = own.path();
+    }
+    return dir;
+}
+
+std::string ParallelShelfCoreImpl::playSound(const std::string& name)
+{
+    QString err;
+    if (!parallelShelfPlaySound(QString::fromStdString(name), parallelShelfSoundFolder(), &err))
+        return reply(false, QJsonValue(), err);
+    return reply(true, QJsonValue(true), QString());
+}
+
+std::string ParallelShelfCoreImpl::roomWindow(const std::string& what, const std::string& data)
+{
+    if (what == "here") {
+        QJsonObject v;
+        v.insert(QStringLiteral("here"), parallelShelfIsRoomWindow(ParallelShelfRoomWindow::home()));
+        v.insert(QStringLiteral("can"), parallelShelfRoomExtraFits());
+        v.insert(QStringLiteral("got"), double(parallelShelfRoomState().got));
+        v.insert(QStringLiteral("size"), double(parallelShelfRoomExtra().size));
+        return reply(true, v, QString());
+    }
+    ParallelShelfRoomWindow &w = ParallelShelfRoomWindow::one();
+    QString err;
+    bool told = false;
+    if (what == "open" || what == "tell") {
+        const QJsonDocument books = QJsonDocument::fromJson(QByteArray::fromStdString(data));
+        if (!books.isArray() || data.size() > 400000)
+            return reply(false, QJsonValue(), QStringLiteral("There is no list of books."));
+        if (what == "tell")
+            told = w.tell(books.toJson(QJsonDocument::Compact));
+        else if (!w.open(books.toJson(QJsonDocument::Compact), &err))
+            return reply(false, QJsonValue(), err);
+    } else if (what == "front") {
+        ParallelShelfRoomWindow::basecampForward();
+    } else if (what == "close") {
+        w.close();
+    } else if (what != "news") {
+        return reply(false, QJsonValue(), QStringLiteral("There is no such order."));
+    }
+    QJsonObject v;
+    if (what == "tell")
+        v.insert(QStringLiteral("told"), told);
+    v.insert(QStringLiteral("news"), w.news());
+    v.insert(QStringLiteral("running"), w.running());
+    return reply(true, v, QString());
+}
+
+std::string ParallelShelfCoreImpl::speak(const std::string& text)
+{
+    QString err;
+    if (!parallelShelfSpeak(QString::fromStdString(text), &err))
+        return reply(false, QJsonValue(), err);
+    return reply(true, QJsonValue(true), QString());
+}
+
+static QString parallelShelfVoiceFolder()
+{
+    const QString root = parallelShelfModuleDataRoot();
+    return root.isEmpty() ? QString() : QDir(root).filePath(QStringLiteral("voice"));
+}
+
+std::string ParallelShelfCoreImpl::sayRecorded(const std::string& what)
+{
+    QString err;
+    int rate = 0;
+    const QByteArray pcm = parallelShelfRecordedLine(QString::fromStdString(what), parallelShelfVoiceFolder(), &rate, &err);
+    if (pcm.isEmpty() || !parallelShelfSayRecorded(pcm, rate, parallelShelfSoundFolder(), &err))
+        return reply(false, QJsonValue(), err);
+    return reply(true, QJsonValue(true), QString());
+}
+
+std::string ParallelShelfCoreImpl::voiceFile(const std::string& what)
+{
+    const ParallelShelfVoiceFile &is = parallelShelfVoiceFile();
+    const QString folder = parallelShelfVoiceFolder(), name = QLatin1String(is.name);
+    QString err;
+    if (what == "add") {
+        const QString own = parallelShelfDownloadsDir();
+        QStringList places;
+        if (!own.isEmpty())
+            places << QDir(own).filePath(name) << QDir(QFileInfo(own).path()).filePath(name);
+        if (!parallelShelfAddVoice(places, folder, &err))
+            return reply(false, QJsonValue(), err);
+    } else if (what != "here") {
+        return reply(false, QJsonValue(), QStringLiteral("There is no such order."));
+    }
+    QJsonObject v;
+    v.insert(QStringLiteral("here"), !folder.isEmpty() && QFileInfo(QDir(folder).filePath(name)).size() == is.size);
+    v.insert(QStringLiteral("name"), name);
+    v.insert(QStringLiteral("size"), double(is.size));
+    v.insert(QStringLiteral("got"), double(parallelShelfVoiceState().got));
+    return reply(true, v, QString());
+}
+
+static std::string parallelShelfFetchExtraByName(const std::string &name)
+{
+    QString err;
+    if (name != "voice" && name != "room")
+        return reply(false, QJsonValue(), QStringLiteral("There is no such download."));
+    const QString root = parallelShelfModuleDataRoot();
+    const bool ok = name == "voice" ? parallelShelfFetchVoice(parallelShelfVoiceFolder(), &err)
+        : parallelShelfFetchRoom(root.isEmpty() ? QString() : QDir(root).filePath(QStringLiteral("room-window")), &err);
+    return reply(ok, QJsonValue(ok), err);
+}
+
+std::string ParallelShelfCoreImpl::speaking()
+{
+    return reply(true, QJsonValue(parallelShelfSpeaking()), QString());
+}
+
+std::string ParallelShelfCoreImpl::movePointer(int64_t x, int64_t y)
+{
+    QString err;
+    if (!parallelShelfMovePointer(x, y, &err))
+        return reply(false, QJsonValue(), err);
+    return reply(true, QJsonValue(true), QString());
 }
 
 std::string ParallelShelfCoreImpl::iaSearch(const std::string& query, const std::string& limit)
@@ -598,4 +783,44 @@ std::string ParallelShelfCoreImpl::iaCover(const std::string& identifier)
     if (res.isEmpty())
         return reply(false, QJsonValue(), err.isEmpty() ? QStringLiteral("Could not get a cover from the Internet Archive.") : err);
     return reply(true, QJsonValue(res), QString());
+}
+
+std::string ParallelShelfCoreImpl::fromWeb(const std::string& ticket, const std::string& method, const std::string& args)
+{
+    ParallelShelfErrands &errands = ParallelShelfErrands::one();
+    if (method == "cancel") {
+        errands.cancel(ticket);
+        return reply(true, QJsonValue(true), QString());
+    }
+    // A file nobody waits for any more does not stay behind.
+    errands.unclaimed = [](const std::string &answer) {
+        const QJsonObject said = QJsonDocument::fromJson(QByteArray::fromStdString(answer)).object();
+        const QString path = said.value(QStringLiteral("value")).toObject().value(QStringLiteral("path")).toString();
+        if (!path.isEmpty())
+            parallelShelfDiscardStaged(path);
+    };
+    const QJsonArray list = QJsonDocument::fromJson(QByteArray::fromStdString(args)).array();
+    const auto text = [list](int i) { return list.at(i).toVariant().toString().toStdString(); };
+    const std::map<std::string, std::function<std::string()>> calls = {
+        { "freeCatalogUpdate", [this, text] { return freeCatalogUpdate(text(0)); } },
+        { "fetchGutenbergToDir", [this, text] { return fetchGutenbergToDir(text(0)); } },
+        { "openAccessByDoi", [this, text] { return openAccessByDoi(text(0)); } },
+        { "wikiRead", [this, text] { return wikiRead(text(0)); } },
+        { "openAccessSearch", [this, text] { return openAccessSearch(text(0), text(1)); } },
+        { "fetchPdfUrlToDir", [this, text] { return fetchPdfUrlToDir(text(0), text(1)); } },
+        { "iaSearch", [this, text] { return iaSearch(text(0), text(1)); } },
+        { "iaFiles", [this, text] { return iaFiles(text(0)); } },
+        { "fetchArchiveToDir", [this, text] { return fetchArchiveToDir(text(0), text(1)); } },
+        { "iaCover", [this, text] { return iaCover(text(0)); } },
+        { "fetchExtra", [text] { return parallelShelfFetchExtraByName(text(0)); } },
+        { "fetchLezToDir", [this, text, list] { return fetchLezToDir(text(0), text(1), list.at(2).toVariant().toLongLong()); } },
+    };
+    const auto call = calls.find(method);
+    if (ticket.empty() || call == calls.end())
+        return reply(false, QJsonValue(), QStringLiteral("Not a call to the web."));
+    QJsonObject v;
+    std::string answer;
+    if (errands.ask(ticket, call->second, &answer))
+        v.insert(QStringLiteral("answer"), QString::fromStdString(answer));
+    return reply(true, v, QString());
 }

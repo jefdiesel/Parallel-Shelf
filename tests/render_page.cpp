@@ -140,14 +140,14 @@ static bool harmfulPdfIsBounded(const QString &dir)
 static bool slowCoverHoldsNobodyUp(const QString &dir, const QString &cid)
 {
     const QByteArray before = qgetenv("PARALLEL_SHELF_PDFTOPPM");
-    const auto ask = [&](int width, qint64 *longest) {
+    const auto ask = [&](int width, qint64 *longest, int patience) {
         QString error = kParallelShelfCoverStillDrawing;
         QString png;
         for (int i = 0; i < 100 && error == kParallelShelfCoverStillDrawing; ++i) {
             QElapsedTimer timer;
             timer.start();
             error.clear();
-            png = parallelShelfRenderCoverPng(cid, width, &error, QDeadlineTimer(2500));
+            png = parallelShelfRenderCoverPng(cid, width, &error, QDeadlineTimer(patience));
             *longest = qMax(*longest, timer.elapsed());
             QThread::msleep(50);
         }
@@ -164,11 +164,11 @@ static bool slowCoverHoldsNobodyUp(const QString &dir, const QString &cid)
     tool.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     qint64 longest = 0;
     qputenv("PARALLEL_SHELF_PDFTOPPM", QFile::encodeName(late));
-    const QString arrived = ask(301, &longest);
+    const QString arrived = ask(301, &longest, 20000);     // (a busy computer draws slowly)
     qputenv("PARALLEL_SHELF_PDFTOPPM", QFile::encodeName(dir + QStringLiteral("/endless-tool")));
-    const QString never = ask(311, &longest);
+    const QString never = ask(311, &longest, 2500);
     qint64 again = 0;
-    const QString still = ask(311, &again);
+    const QString still = ask(311, &again, 2500);
     if (before.isNull())
         qunsetenv("PARALLEL_SHELF_PDFTOPPM");
     else

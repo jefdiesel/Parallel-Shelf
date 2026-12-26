@@ -1,4 +1,5 @@
 #include "path_guard.h"
+#include "sound.h"
 #include "file_read.h"
 #include "page_render.h"
 
@@ -67,6 +68,10 @@ int main(int argc, char **argv)
 
     const QString home = QFileInfo(tmpHome.path()).canonicalFilePath();
     check(!home.isEmpty(), "temporary HOME canonicalized");
+    // What a stranger wrote reaches the voice as words, never as an option.
+    check(parallelShelfSpokenWords(QStringLiteral(" - -- -o /tmp/x.aiff")) == QStringLiteral("o tmpx.aiff")
+              && parallelShelfSpokenWords(QStringLiteral("Well-known, isn't it?")) == QStringLiteral("Well-known, isn't it?")
+              && parallelShelfSpokenWords(QStringLiteral("- - -")).isEmpty(), "the voice gets words only");
     check(parallelShelfGuardHome() == home, "guard home matches temporary HOME");
 
     // Set up fixture files inside the temporary HOME.

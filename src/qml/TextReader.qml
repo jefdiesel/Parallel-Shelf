@@ -22,7 +22,6 @@ Item {
     readonly property int screenCount: screens.length
     readonly property var currentScreen: (screenIndex >= 0 && screenIndex < screens.length)
                                          ? screens[screenIndex] : null
-    readonly property var currentItems: currentScreen ? currentScreen.items : []
     readonly property int currentBlockIndex: currentScreen ? currentScreen.firstBlock : _pendingBlock
     readonly property int currentBlockPart: currentScreen ? currentScreen.firstPart : _pendingPart
 

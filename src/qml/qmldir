@@ -1,1 +1,2 @@
 module com.logos.module.parallel_shelf
+singleton Lang 1.0 Lang.qml

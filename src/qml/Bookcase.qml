@@ -1,5 +1,6 @@
 import QtQuick 2.15
 import "catalog.js" as Catalog
+import "palette.js" as Palette
 
 Item {
     id: bay
@@ -104,6 +105,27 @@ Item {
         return bay.library.isOpenReady(work)
     }
 
+    // The books on screen now (Availability.qml looks for these first).
+    function cidsInView() {
+        var view = isSpines ? spineList : grid, out = []
+        var from = Math.floor(Math.max(0, view.contentY) / grid.cellHeight), to = Math.ceil((view.contentY + view.height) / grid.cellHeight)
+        if (isSpines) {
+            for (var r = from; r < Math.min(to, spineRows.length); r++) spineRows[r].forEach(function (one) { out.push(String(one.cid)) })
+            return out
+        }
+        var across = Math.max(1, Math.floor(grid.width / grid.cellWidth))
+        for (var i = from * across; i < Math.min(to * across, workModel.count); i++) out.push(workModel.get(i).cid)
+        return out
+    }
+
+    // Can it be opened now? "" while the switch "Available" is off (Availability.qml).
+    readonly property bool showReach: !!(library && library.showReach)
+    function workReach(work) {
+        if (!showReach || !work) return ""
+        var _r = library.reach.rev, _d = library.downloadedRev, _k = library.keptRev
+        return library.reach.of(work) || "unknown"
+    }
+
     function workFetchPending(cid) {
         var lib = bay.library
         cid = String(cid || "")
@@ -163,7 +185,7 @@ Item {
         onTriggered: {
             bay.retrying = false
             bay.retryNote = bay.canRetry
-                ? "Still not connected. Open Dashboard to see what failed."
+                ? "Still not connected. The log in List of Books says what failed."
                 : "Connected."
             retryNoteClear.restart()
         }
@@ -819,7 +841,7 @@ Item {
             color: "#f5fbff"
             font.pixelSize: 12
             font.family: "Public Sans"
-            text: bay.note
+            text: Lang.t(bay.note)
         }
 
         MouseArea {
@@ -843,7 +865,7 @@ Item {
         elide: Text.ElideRight
         style: Text.Outline
         styleColor: "#071018"
-        text: bay.heading
+        text: Lang.t(bay.heading)
         z: 6
     }
 
@@ -1019,6 +1041,7 @@ Item {
                     return false
                 }
                 readonly property bool cardLoading: card.fetchPending && !card.openReady
+                readonly property string reach: bay.workReach(card.modelData)
                 // Bumped by Bookcase when this book's progress changes, so
                 // a progress tick re-evaluates only this card's loadPct.
                 property int progressRev: 0
@@ -1087,15 +1110,18 @@ Item {
                         Image {
                             id: coverArt
                             objectName: "cardCoverImage"
-                            anchors.fill: parent
+                            anchors.centerIn: parent
                             // Fill the face when the picture's shape is close to it;
                             // a much wider or taller picture is shown whole on the
                             // cloth instead of losing its title or edges to the crop.
-                            readonly property real faceRatio: (width > 0 && height > 0) ? width / height : 0.7
+                            // By its size: another fillMode would decode it once more.
+                            readonly property real faceRatio: parent.width / parent.height
                             readonly property real picRatio: (implicitWidth > 0 && implicitHeight > 0)
                                                              ? implicitWidth / implicitHeight : faceRatio
                             readonly property bool showWhole: Math.abs(picRatio / faceRatio - 1) > 0.08
-                            fillMode: showWhole ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+                            width: showWhole ? Math.min(parent.width, parent.height * picRatio) : parent.width
+                            height: showWhole ? Math.min(parent.height, parent.width / picRatio) : parent.height
+                            fillMode: Image.PreserveAspectCrop
                             sourceSize: bay.coverDecodeSize
                             // Synchronous on purpose: the preload already put
                             // this pixmap in the cache, so the card is Ready in
@@ -1188,11 +1214,6 @@ Item {
                                         if (was && was !== warmed
                                                 && typeof bay.app.releaseSandboxImageUrl === "function")
                                             bay.app.releaseSandboxImageUrl(was)
-                                        // A preloaded small thumbnail: ask for a sharp cover too.
-                                        if (card.modelData && !Catalog.cleanText(card.modelData.cover, 200)
-                                                && Catalog.cleanInlineCover(card.modelData.coverPng)
-                                                && bay.app && typeof bay.app.fetchCoverSource === "function")
-                                            bay.app.fetchCoverSource(card.modelData)
                                         return
                                     }
                                     var ext = card.modelData ? Catalog.extensionOf(card.modelData.filename) : ""
@@ -1230,11 +1251,6 @@ Item {
                                             if (prev && prev !== gotUrl && bay.app
                                                     && typeof bay.app.releaseSandboxImageUrl === "function")
                                                 bay.app.releaseSandboxImageUrl(prev)
-                                            // Only the sharer's small thumbnail: show it now, and
-                                            // draw a sharp cover from the book file when one can be
-                                            // had (same quiet one-at-a-time fetch as cover-less books).
-                                            if (res && res.small)
-                                                askForSource()
                                             return
                                         }
                                         if (coverArt.holdReadyCover())
@@ -1242,7 +1258,7 @@ Item {
                                         if (coverArt.triedCatalogCover) {
                                             if (useDrawnCover())
                                                 return
-                                            askForSource()
+                                            bay.noteCoverless(card.modelData, "no cover found")
                                             coverArt.releaseCoverSandbox()
                                             return
                                         }
@@ -1251,17 +1267,8 @@ Item {
                                             return
                                         if (useDrawnCover())
                                             return
-                                        askForSource()
-                                        coverArt.releaseCoverSandbox()
-                                    }
-                                    // Every route failed: the picture is only inside the book.
-                                    // Ask for the file (one card on screen at a time, small
-                                    // books only); coverSourceFetched re-arms this card.
-                                    function askForSource() {
                                         bay.noteCoverless(card.modelData, "no cover found")
-                                        if (bay.app && typeof bay.app.fetchCoverSource === "function"
-                                                && card.modelData)
-                                            bay.app.fetchCoverSource(card.modelData)
+                                        coverArt.releaseCoverSandbox()
                                     }
                                     // The cover saved on disk the last time this book was
                                     // drawn here. Every other route failing (EPUB no longer
@@ -1344,7 +1351,7 @@ Item {
                                         return
                                     if (coverArt.holdReadyCover())
                                         return
-                                    askForSource()
+                                    bay.noteCoverless(card.modelData, "no cover found")
                                     coverArt.releaseCoverSandbox()
                                     coverArt.setCoverSrc("")
                                     coverWait = false
@@ -1377,11 +1384,6 @@ Item {
                                     if (bay.isSpines || savedCid !== card.cardCid || coverArt.everReady || coverArt.coverWait)
                                         return
                                     coverArt.triedDrawnCid = ""
-                                    coverArt.armCover()
-                                }
-                                function onCoverSourceFetched(savedCid) {
-                                    if (bay.isSpines || savedCid !== card.cardCid || coverArt.everReady || coverArt.coverWait)
-                                        return
                                     coverArt.armCover()
                                 }
                             }
@@ -1490,7 +1492,7 @@ Item {
                                 font.pixelSize: 13
                                 font.family: "Georgia"
                                 font.bold: true
-                                text: card.modelData ? (card.modelData.title || "") : ""
+                                text: card.modelData ? (card.modelData.short || card.modelData.title || "") : ""
                             }
 
                             Text {
@@ -1514,7 +1516,7 @@ Item {
                                 color: "#ffe7b3"
                                 font.pixelSize: 10
                                 font.family: "Public Sans"
-                                text: "Audio playback is not available in this Basecamp. Open it and use Download."
+                                text: Lang.t("Audio playback is not available in this Basecamp. Open it and use Download.")
                             }
                         }
                     }
@@ -1555,7 +1557,7 @@ Item {
                             id: lezMarkText
                             objectName: "cardLezMarkText"
                             anchors.centerIn: parent
-                            text: "on LEZ"
+                            text: Lang.t("on LEZ")
                             textFormat: Text.PlainText
                             color: "#f5fbff"
                             font.pixelSize: 9
@@ -1580,7 +1582,7 @@ Item {
                         Text {
                             id: editedMarkText
                             anchors.centerIn: parent
-                            text: "edited"
+                            text: Lang.t("edited")
                             textFormat: Text.PlainText
                             color: "#f5fbff"
                             font.pixelSize: 9
@@ -1608,11 +1610,54 @@ Item {
                             id: keptMarkText
                             objectName: "cardKeptMarkText"
                             anchors.centerIn: parent
-                            text: "kept"
+                            text: Lang.t("kept")
                             textFormat: Text.PlainText
                             color: "#f5fbff"
                             font.pixelSize: 9
                             font.family: "Public Sans"
+                        }
+                    }
+
+                    // A book nobody can send right now stands back.
+                    Rectangle {
+                        objectName: "cardReachShade"
+                        z: 2
+                        anchors.fill: parent
+                        visible: card.reach === "no"
+                        color: "#80100a07"
+                    }
+
+                    Rectangle {
+                        objectName: "cardReachMark"
+                        z: 3
+                        visible: card.reach !== "" && !cardFetchBar.visible && !cardSaveBar.visible
+                        anchors.bottom: cover.bottom
+                        anchors.left: cover.left
+                        anchors.bottomMargin: 10
+                        anchors.leftMargin: 6
+                        width: reachRow.width + 10
+                        height: reachRow.height + 4
+                        radius: 3
+                        color: "#e0071018"
+
+                        Row {
+                            id: reachRow
+                            anchors.centerIn: parent
+                            spacing: 4
+                            Rectangle {
+                                width: 6; height: 6; radius: 3
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: Palette.reachColor(card.reach)
+                            }
+                            Text {
+                                objectName: "cardReachText"
+                                text: Lang.t(card.reach === "here" ? "on your computer" : card.reach === "yes" ? "available"
+                                             : card.reach === "no" ? "not available" : card.reach === "maybe" ? "not found yet" : "not known")
+                                textFormat: Text.PlainText
+                                color: "#f5fbff"
+                                font.pixelSize: 10
+                                font.family: "Public Sans"
+                            }
                         }
                     }
 
@@ -1738,7 +1783,7 @@ Item {
                             font.pixelSize: 14
                             font.family: "Public Sans"
                             font.weight: Font.DemiBold
-                            text: card.modelData ? (card.modelData.title || "") : ""
+                            text: card.modelData ? (card.modelData.short || card.modelData.title || "") : ""
                         }
 
                         Text {
@@ -1794,7 +1839,7 @@ Item {
 
                             Text {
                                 anchors.centerIn: parent
-                                text: "Private download"
+                                text: Lang.t("Private download")
                                 textFormat: Text.PlainText
                                 color: "#ffffff"
                                 font.pixelSize: 12
@@ -1855,6 +1900,7 @@ Item {
                                        && bay.app.saving && liveWork
                                        && bay.app.saving.id === liveWork.id)
                             saveProgress: bay.library ? bay.library.saveProgress : 0
+                            reach: bay.workReach(liveWork)
                             onClicked: bay.openWork(liveWork)
                             onHoverChanged: function (isHovered) {
                                 if (isHovered)
@@ -1897,7 +1943,7 @@ Item {
                 styleColor: "#071018"
                 font.pixelSize: 14
                 font.family: "Public Sans"
-                text: parent.holding ? bay.loadingLine : bay.emptyLine
+                text: Lang.t(parent.holding ? bay.loadingLine : bay.emptyLine)
             }
 
             ShelfButton {
@@ -1906,7 +1952,7 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 pal: bay.app ? bay.app.roomPal : bay.pal
                 primary: true
-                text: bay.actionText
+                text: Lang.t(bay.actionText)
                 onClicked: bay.actionRequested()
             }
 
@@ -1923,7 +1969,7 @@ Item {
                 Text {
                     id: retryLabel
                     anchors.centerIn: parent
-                    text: bay.retrying ? "Retrying…" : "Retry"
+                    text: Lang.t(bay.retrying ? "Retrying…" : "Retry")
                     color: "#1c120c"
                     font.pixelSize: 13
                     font.family: "Public Sans"
@@ -1940,7 +1986,7 @@ Item {
             Text {
                 objectName: "shelfRetryNote"
                 visible: bay.retryNote.length > 0 && (bay.canRetry || bay.retryNote === "Connected.")
-                text: bay.retryNote
+                text: Lang.t(bay.retryNote)
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap

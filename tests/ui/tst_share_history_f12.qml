@@ -220,7 +220,7 @@ Item {
             ana.basecamp.holdUploadDone = false
             ana.basecamp.flushUploadDone()
             tryVerify(function () { return !ana.shelf.library.sharing }, 10000, "Share completed")
-            tryVerify(function () { return network.history.length > histBeforeFlush }, 5000,
+            tryVerify(function () { return network.history.length > histBeforeFlush }, 12000,     // (8 s after the list before it)
                       "share announced updated catalog")
             var finalAnn = Catalog.readAnnouncement(network.history[network.history.length - 1].body)
             verify(finalAnn !== null && hasCid(finalAnn.works, expectedCid),

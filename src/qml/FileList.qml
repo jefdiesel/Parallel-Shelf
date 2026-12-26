@@ -129,7 +129,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: box.pal ? box.pal.white : "#fffcf7"
-        radius: 10
+        radius: box.pal && box.pal.square ? 0 : 10
         border.color: box.pal ? box.pal.line : "#d5cec0"
 
         MouseArea {
@@ -155,7 +155,7 @@ Item {
                 height: 34
                 pal: box.pal
                 captureNavKeys: true
-                placeholder: box.recentMode ? "Search recent books" : "Search this folder"
+                placeholder: Lang.t(box.recentMode ? "Search recent books" : "Search this folder")
                 onTextChanged: box.searched()
                 onDownPressed: box.moveSelection(1)
                 onUpPressed: box.moveSelection(-1)
@@ -181,7 +181,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     pal: box.pal
                     compact: true
-                    text: "Up"
+                    text: Lang.t("Up")
                     enabled: !box.recentMode && box.here !== "/" && box.here !== ""
                     onClicked: box.up()
                 }
@@ -195,7 +195,7 @@ Item {
                     textFormat: Text.PlainText
                     color: box.pal ? box.pal.mute : "#5c675f"
                     font.pixelSize: 12
-                    text: box.recentMode ? "Recent · Downloads, Desktop, Documents" : box.here
+                    text: Lang.t(box.recentMode ? "Recent · Downloads, Desktop, Documents" : box.here)
                 }
             }
         }
@@ -269,7 +269,7 @@ Item {
                 Rectangle {
                     anchors.fill: parent
                     visible: !rowItem.isHeading
-                    radius: 5
+                    radius: box.pal && box.pal.square ? 0 : 5
                     color: rowItem.isSelected
                            ? (box.pal ? box.pal.paperDeep : "#e7dfd0")
                            : (tap.containsMouse ? (box.pal ? box.pal.paper : "#f3eee4") : "transparent")
@@ -304,7 +304,7 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: kindLabel.implicitWidth + 10
                                 height: 16
-                                radius: 3
+                                radius: box.pal && box.pal.square ? 0 : 3
                                 color: box.pal ? box.pal.paper : "#f3eee4"
                                 border.width: 1
                                 border.color: box.pal ? box.pal.line : "#d5cec0"
@@ -325,12 +325,12 @@ Item {
                                 color: box.pal ? box.pal.mute : "#5c675f"
                                 font.pixelSize: 11
                                 visible: text.length > 0
-                                text: {
+                                text: Lang.t((() => {
                                     var parts = []
                                     if (rowItem.modelData.sizeText) parts.push(rowItem.modelData.sizeText)
                                     if (rowItem.modelData.dateText) parts.push(rowItem.modelData.dateText)
                                     return parts.join(" · ")
-                                }
+                                })())
                             }
 
                             ShelfText {
@@ -390,7 +390,7 @@ Item {
                 textFormat: Text.PlainText
                 color: box.pal ? box.pal.mute : "#5c675f"
                 font.pixelSize: 13
-                text: Catalog.pickerEmptyText(searchField.text, box.loading)
+                text: Lang.t(Catalog.pickerEmptyText(searchField.text, box.loading))
             }
         }
 
@@ -416,7 +416,7 @@ Item {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 pal: box.pal
-                text: "Close"
+                text: Lang.t("Close")
                 onClicked: box.close()
             }
 
@@ -428,7 +428,7 @@ Item {
                 primary: true
                 visible: !box.saveFolder
                 enabled: box.canOpenSelected
-                text: "Open"
+                text: Lang.t("Open")
                 onClicked: box.activateSelected()
             }
 
@@ -438,7 +438,7 @@ Item {
                 pal: box.pal
                 primary: true
                 visible: box.saveFolder
-                text: "Save here"
+                text: Lang.t("Save here")
                 onClicked: {
                     box.picking = false
                     box.folderChosen(box.here)

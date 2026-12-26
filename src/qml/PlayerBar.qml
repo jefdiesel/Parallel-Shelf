@@ -28,7 +28,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         pal: bar.pal
         visible: bar.ready
-        text: bar.player && bar.player.playing ? "Pause" : "Play"
+        text: Lang.t(bar.player && bar.player.playing ? "Pause" : "Play")
         color: bar.pal.white
         onClicked: bar.player.toggle()
     }
@@ -42,7 +42,7 @@ Rectangle {
         pal: bar.pal
         visible: !bar.ready && bar.work !== null
         enabled: !bar.saving
-        text: bar.saving ? "Downloading…" : "Download"
+        text: Lang.t(bar.saving ? "Downloading…" : "Download")
         color: bar.pal.white
         onClicked: bar.downloadRequested(bar.work)
     }
@@ -53,7 +53,7 @@ Rectangle {
         anchors.rightMargin: 14
         anchors.verticalCenter: parent.verticalCenter
         pal: bar.pal
-        text: "Close"
+        text: Lang.t("Close")
         color: bar.pal.white
         onClicked: bar.closed()
     }
@@ -113,8 +113,8 @@ Rectangle {
             color: bar.pal.white
             opacity: 0.85
             font.pixelSize: 11
-            text: bar.ready ? Catalog.clock(bar.player.position) + " / " + Catalog.clock(bar.player.duration)
-                            : bar.note
+            text: Lang.t(bar.ready ? Catalog.clock(bar.player.position) + " / " + Catalog.clock(bar.player.duration)
+                            : bar.note)
         }
     }
 }

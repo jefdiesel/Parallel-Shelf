@@ -93,6 +93,9 @@ Item {
     property real chainFetchProgress: 0
     property int chainFetchGen: 0
     property int chainReadGen: 0
+    property var chainFetchCall             // ticket of the running download for the add form, for dropWeb()
+    property var chainReadCall              // and of the one that opens or saves a book
+    readonly property int webTimeoutMs: 600000      // a big book on a slow line; the core gives up a little earlier
     property int chainFallbackMs: 20000
     property bool freeCatalogChecked: false
     // Internet Archive: the identifier of each staged IA download (by path) for its cover at
@@ -143,7 +146,6 @@ Item {
     // plain face pick it up).
     signal drawnCoverSaved(string cid)
     // A book's file was fetched only to draw its cover: cards re-arm.
-    signal coverSourceFetched(string cid)
     // This book's download progress changed (cidPct, or fetchProgress while
     // it is the book being opened). Only its card listens (Bookcase).
     signal cidProgressTouched(string cid)
@@ -239,6 +241,7 @@ Item {
     property var seenMessages: ({})
     property var seenMessageOrder: []
     property string unannounced: ""
+    property bool announceWaits: false        // the list goes out once the node has a connection
     property string lastAnnounceCid: ""
     property string lastAnnounceHash: ""
     property int announceBackoffStep: 0
@@ -247,7 +250,7 @@ Item {
     property int periodicAnnounceMs: 900000
     property bool announcePending: false
     property int announceMinMs: 8000
-    property int lastAnnounceAt: 0
+    property real lastAnnounceAt: 0                 // (a moment in ms does not fit into an int)
     property var coverSourceBound: ({})
     property var coverFileOk: ({})
     property var coverFileChecked: ({})
@@ -319,7 +322,8 @@ Item {
     property var coverRetryBackoffMs: [15000, 45000, 120000]
     property var coverRetryStep: ({})
     property var coverRetryDue: ({})
-    property var _delayQ: []
+    readonly property var _delayQ: new Set()    // { at, fn }
+    property double delayNext: Infinity
     property var cidProgress: ({})
     property int cidProgressRev: 0
     property string coverSession: ""
@@ -454,6 +458,29 @@ Item {
         property string kept: ""
         // CIDs of books downloaded privately. JSON array.
         property string privates: ""
+        // Cover packs sent from here: [[CID, size, [book CIDs]], …]. JSON.
+        property string packs: ""
+        // On: nothing is fetched in the open that you did not ask for (covers).
+        property bool privacy: true
+        // The room opens as a picture, unless the full room was chosen.
+        property bool roomFull: false
+        property bool roomWindow: false     // the room in a window of its own (RoomWindow.qml)
+        // Bagira is seen and read, not heard.
+        property bool catMuted: false
+        property bool voiceLater: false
+        // The language of the app: Serbian, or English (Lang.qml).
+        property bool serbian: false
+        // How fast the view turns in the room: -4 to 4, 0 as it was built.
+        property int lookStep: 0
+        // The bookcases show which books can be opened right now, and what was found out about them (Availability.qml).
+        property bool showReach: false
+        property string reach: ""
+        // The fewest darts you finished each game with, JSON.
+        property string darts: ""
+        // The leaderboard of the dartboard (Scores.qml). JSON.
+        property string scores: ""
+        // Likes for shared pictures (Likes.qml). JSON.
+        property string likes: ""
         // Dest files under module_data (Your Shelf and Parallel). Survives quit.
         property string dests: ""
         // Book CIDs whose cover was drawn here from the book file, saved as
@@ -467,6 +494,16 @@ Item {
         property bool dropFolderAsk: false
         property string dropFolderPlan: ""      // approved, not shared yet: { mark: [title, author] }
         property string stored: ""              // what Storage got and when: { cid: [ms, name] } (renewNext)
+        // The ledger of book requests (Requests.qml). JSON.
+        property string requests: ""
+        // The pictures of the room's wall frame (Gallery.qml). JSON.
+        property string art: ""
+        // Notes and pictures you took down that other readers still have to be told of (SharedList.qml). JSON.
+        property string takedowns: ""
+        // The Reading Shelf: the content ids of the books you put on it. JSON.
+        property string readingShelf: ""
+        // The books you like, as their content ids. JSON.
+        property string likedBooks: ""
     }
 
     DropFolder {
@@ -477,6 +514,135 @@ Item {
         onOnChanged: saved.dropFolderOn = on
         onAskFirstChanged: saved.dropFolderAsk = askFirst
     }
+
+    // Book requests: readers write down what they are looking for (the notes
+    // board in the room). On its own Delivery topic, beside the book lists.
+    property QtObject ledger: Requests { library: lib; store: saved }
+    // Share your art: pictures painted at the room's easel. Kept here; sent to
+    // other readers only when the painter shares one, on a topic of their own.
+    property QtObject gallery: Gallery { library: lib; store: saved }
+    property QtObject scores: Scores { library: lib; store: saved }
+    property QtObject likes: Likes { library: lib; store: saved }
+    // Pointer lock for the room: the core puts the pointer at a point of the
+    // screen (core/src/pointer.h). False once the core says this system cannot.
+    property bool pointerHeld: true
+    function holdPointerAt(x, y, done) {
+        call("parallel_shelf_core", "movePointer", [Math.round(x), Math.round(y)], function (r) {
+            var ok = !!(r && r.ok)
+            if (!ok && r && (/cannot be held/i.test(String(r.error || "")) || Catalog.isNoSuchMethodError(r.error))) {
+                if (pointerHeld) log("pointer lock: " + String(r.error))
+                pointerHeld = false
+            }
+            if (typeof done === "function") done(ok)
+        }, 3000)
+    }
+    // Sound for the room: the core starts the system's own player (core/src/sound.h) and does not wait.
+    // False once the core says this system has none, so the room stops asking.
+    property bool soundWorks: true
+    property bool voiceWorks: true
+    // (one at a time: while the core is busy a footstep is left out, and of the others the last one waits, for as long as it still fits what you see)
+    property bool soundAsked: false
+    property var soundNext: null
+    function playSound(name) {
+        if (!soundWorks) return
+        if (soundAsked) { if (!/^step/.test(name)) soundNext = { name: String(name), at: Date.now() }; return }
+        soundAsked = true
+        call("parallel_shelf_core", "playSound", [String(name)], function (r) {
+            soundAsked = false
+            if (!(r && r.ok) && r && (/cannot be played|nowhere to keep/i.test(String(r.error || "")) || Catalog.isNoSuchMethodError(r.error))) {
+                if (soundWorks) log("sound: " + String(r.error))
+                soundWorks = false
+            }
+            var next = soundNext; soundNext = null
+            if (next && Date.now() - next.at < 600) playSound(next.name)
+        }, 3000)
+    }
+    // The party's music, on or off. The core ends it by itself when nobody asks for it any more, so while it is on it is
+    // asked for again and again; "off" is said until the core has heard it.
+    property bool musicOn: false
+    property bool musicHeard: false             // the core was told to play, and not yet to stop
+    property bool musicAsked: false
+    property bool musicWorks: true              // (an older core knows no such sound)
+    function music(on) { musicOn = on; tellMusic() }
+    function tellMusic() {
+        if (!soundWorks || !musicWorks || musicAsked || !(musicOn || musicHeard)) return
+        var on = musicOn
+        musicAsked = true
+        if (on) musicHeard = true
+        call("parallel_shelf_core", "playSound", [on ? "party" : "party-off"], function (r) {
+            musicAsked = false
+            var ok = !!(r && r.ok), why = String(r && r.error || "")
+            if (ok && !on) musicHeard = false
+            if (!ok && (/no such sound|cannot be played|nowhere to keep/i.test(why) || Catalog.isNoSuchMethodError(why))) { musicWorks = musicHeard = false; return }
+            if (on !== musicOn) tellMusic()
+        }, 3000)
+    }
+    property Timer musicTimer: Timer {
+        interval: lib.musicOn ? 6000 : 1000
+        running: lib.musicWorks && (lib.musicOn || lib.musicHeard); repeat: true
+        onTriggered: lib.tellMusic()
+    }
+    function speak(text) {
+        if (!voiceWorks) return
+        call("parallel_shelf_core", "speak", [String(text)], function (r) {
+            if (!(r && r.ok) && r && (/can speak/i.test(String(r.error || "")) || Catalog.isNoSuchMethodError(r.error))) {
+                if (voiceWorks) log("voice: " + String(r.error))
+                voiceWorks = false
+            }
+        }, 3000)
+    }
+    // Whether the voice is still on what it was last given. done(true / false), or done(null) where this
+    // core cannot tell (an older one, or no voice here): the room then keeps its own time.
+    function speaking(done) {
+        if (!voiceWorks && herVoice !== "here") { done(null); return }
+        call("parallel_shelf_core", "speaking", [], function (r) { done(r && r.ok ? r.value === true : null) }, 2000)
+    }
+    // Bagira's recorded Serbian lines (the core's voiceFile): "here"; "none", and it could be added; "" where that is not known, or
+    // this core has no place for it. voiceLater: the reader was offered it and did not want it now.
+    property string herVoice: ""
+    property alias voiceLater: saved.voiceLater
+    readonly property bool voiceOffer: serbian && herVoice === "none" && !voiceLater && !voiceExtra.busy
+    property int voiceTries: 0
+    function lookForVoice() {
+        call("parallel_shelf_core", "voiceFile", ["here"], function (r) {
+            if (r && r.ok && r.value) herVoice = r.value.here ? "here" : "none"
+            else if (!(r && Catalog.isNoSuchMethodError(r.error)) && serbian && voiceTries++ < 5) voiceAgain.restart()
+        }, 3000)
+    }
+    property Timer voiceAgain: Timer { interval: 4000; onTriggered: lib.lookForVoice() }
+    onSerbianChanged: if (serbian && herVoice !== "here") { voiceTries = 0; lookForVoice() }
+    // The two extras: that voice, and the 3D view. canWindow: whether this computer can have the 3D view, or has it already.
+    property Extra voiceExtra: Extra { library: lib; what: "voice"; asks: "voiceFile"; onEnded: (why) => lib.voiceCame(why) }
+    property Extra roomExtra: Extra { library: lib; what: "room"; asks: "roomWindow" }
+    property bool canWindow: Qt.platform.os === "osx"
+    function lookForWindow() {
+        call("parallel_shelf_core", "roomWindow", ["here", ""], function (r) { if (r && r.ok && r.value) canWindow = r.value.here === true || r.value.can === true }, 3000)
+    }
+    function lacksCall(error) { return Catalog.isNoSuchMethodError(error) }
+    // The answer to that offer. done(ok, words) is called once it is over: the words say how it went. Without a way to
+    // GitHub, the same file put into the Downloads folder by hand is taken too.
+    property var voiceDone: null
+    function answerVoice(yes, done) {
+        if (!yes) { voiceLater = true; return }
+        voiceDone = done
+        voiceExtra.start()
+    }
+    function voiceCame(why) {
+        const done = voiceDone, over = function (ok, words) { if (ok) herVoice = "here"; else voiceLater = true; if (done) done(ok, words) }      // (Srpski, chosen again, offers it again)
+        voiceDone = null
+        if (!why) { over(true, "Bagira's Serbian voice is here."); return }
+        call("parallel_shelf_core", "voiceFile", ["add"], function (r) {
+            const ok = !!(r && r.ok && r.value && r.value.here)
+            over(ok, ok ? "Bagira's Serbian voice is here." : "Her voice did not come: " + why)
+        }, 20000)
+    }
+    function sayRecorded(what) {
+        call("parallel_shelf_core", "sayRecorded", [String(what)], function (r) {
+            if (r && !r.ok && /not on this machine/i.test(String(r.error || ""))) herVoice = "none"
+        }, 3000)
+    }
+    function alreadySubscribed(error) { return Catalog.alreadyDone(error) }
+    function storePage(value) { return typeof value === "string" ? Catalog.readJson(value) : value }
 
     property var publisher: null
     property string publishersJson: "{}"
@@ -544,8 +710,61 @@ Item {
         } catch (e) {}
     }
 
+    // The Reading Shelf (the small bookcase by the chair, in the room): only the books you put there
+    // yourself. Kept on this machine, as their content ids; nothing about it leaves it.
+    property var readingShelf: []
+    property bool readingShelfLoaded: false
+    function loadReadingShelf() {
+        if (readingShelfLoaded) return
+        readingShelfLoaded = true
+        readingShelf = Catalog.readingShelfList(saved.readingShelf)
+    }
+    // (Asked from a binding, so it must not write: until the list is loaded it reads what was saved, and loads after.)
+    function onReadingShelf(cid) {
+        if (!cid) return false
+        if (!readingShelfLoaded) { Qt.callLater(loadReadingShelf); return Catalog.readingShelfList(saved.readingShelf).indexOf(String(cid)) >= 0 }
+        return readingShelf.indexOf(String(cid)) >= 0
+    }
+    function setOnReadingShelf(cid, on) {
+        loadReadingShelf()
+        var next = Catalog.readingShelfWith(readingShelf, String(cid || ""), !!on)
+        if (JSON.stringify(next) === JSON.stringify(readingShelf)) return
+        readingShelf = next
+        saved.readingShelf = JSON.stringify(next)
+    }
+    // The books you like, kept the same way: on this machine, and told to nobody.
+    property var likedBooks: []
+    property bool likedBooksLoaded: false
+    function loadLikedBooks() {
+        if (likedBooksLoaded) return
+        likedBooksLoaded = true
+        likedBooks = Catalog.readingShelfList(saved.likedBooks)
+    }
+    function likesBook(cid) {
+        if (!cid) return false
+        if (!likedBooksLoaded) { Qt.callLater(loadLikedBooks); return Catalog.readingShelfList(saved.likedBooks).indexOf(String(cid)) >= 0 }
+        return likedBooks.indexOf(String(cid)) >= 0
+    }
+    function setLikesBook(cid, on) {
+        loadLikedBooks()
+        var next = Catalog.readingShelfWith(likedBooks, String(cid || ""), !!on)
+        if (JSON.stringify(next) === JSON.stringify(likedBooks)) return
+        likedBooks = next
+        saved.likedBooks = JSON.stringify(next)
+    }
+    // Read once per change of its text: the reading corner asks for every book.
+    property var _positionsParsed: ({ text: null, map: {} })
     function savedReadingPosition(cid) {
-        return Catalog.positionFor(saved.readingPositions, cid)
+        var text = String(saved.readingPositions || "")
+        if (_positionsParsed.text !== text) {       // (filled in place: a binding that asks here must not be told that what it read has changed)
+            _positionsParsed.map = Catalog.readPositions(text)
+            _positionsParsed.text = text
+        }
+        return Catalog.positionIn(_positionsParsed.map, cid)
+    }
+
+    function readAt(cid) {                       // when it was last read here (0: never)
+        return savedReadingPosition(cid) ? Number(_positionsParsed.map[Catalog.cleanText(cid, 200)].updatedAt) || 1 : 0
     }
 
     function saveReadingPosition(cid, chapter, block, part, screen, width) {
@@ -1003,6 +1222,36 @@ Item {
         })
     }
 
+    // When a reader's own list last came in, by their public key: an open Shelf sends it every few minutes, and an
+    // open Shelf keeps its files from running out (see "Books stay available"). A list also passes on what others
+    // share, so being listed says nothing about whether the one who holds the book is still there; this does.
+    // Kept for this session: the Store's answer brings the last weeks again at every start.
+    property var heardFrom: new Map()
+    readonly property alias reach: reach
+    Availability {
+        id: reach
+        shelf: lib
+        on: lib.showReach && lib.cardsShown && lib.viewVisible
+        onLearned: reachSave.start()
+    }
+    function savedReach() { return Object.assign({}, parsedSaved("reach", saved.reach || "{}", {})) }
+    Timer { id: reachSave; interval: 3000; onTriggered: saved.reach = JSON.stringify(reach.answers) }
+    property int heardFromMax: 5000
+    function noteHeard(pub, timestamp, source) {
+        var at = Math.min(Date.now(), Catalog.stampAddedAt(timestamp) || (source === "history" ? 0 : Date.now()))
+        if (!pub || at <= (heardFrom.get(pub) || 0)) return
+        heardFrom.delete(pub)
+        heardFrom.set(pub, at)
+        if (heardFrom.size > heardFromMax) heardFrom.delete(heardFrom.keys().next().value)
+    }
+    // How long nobody who shares this book has been heard, in ms; -1 when that is not known (books from old versions
+    // are not signed). Nothing is asked and nothing is sent for this.
+    function quietFor(cid) {
+        var at = 0
+        claimsThatCount(Catalog.cleanText(cid, 200)).forEach(function (c) { at = Math.max(at, heardFrom.get(c.pub) || 0) })
+        return at ? Math.max(0, Date.now() - at) : -1
+    }
+
     // The claims of others for a book that still count.
     function claimsThatCount(cid) {
         return (claimsByCid.get(cid) || []).filter(function (c) {
@@ -1245,7 +1494,7 @@ Item {
     property int connectionPollStaleMs: 30000
     Timer { id: connectedGiveUp; interval: 120000; repeat: false; onTriggered: lib.onConnectedGiveUp() }
     Timer { id: persistSyncLogTimer; interval: 800; repeat: false; onTriggered: lib.flushSyncLog() }
-    Timer { id: delayTick; interval: 100; repeat: true; onTriggered: lib.flushDelayQ() }
+    Timer { id: delayTick; objectName: "delay"; onTriggered: lib.flushDelayQ() }
     Timer { id: historyPump; interval: 1; repeat: false; onTriggered: lib.pumpHistory() }
     Timer { id: signStateSave; interval: 400; repeat: false; onTriggered: lib.writeSignState() }
     Timer { id: coverRetryWatch; interval: 2000; repeat: true; onTriggered: lib.runCoverRetries() }
@@ -1285,6 +1534,8 @@ Item {
     Timer { id: jobGrace; interval: 800; onTriggered: lib.jobStreamClosed() }
     Timer { id: bgRetry; interval: 20000; repeat: true; onTriggered: lib.runBgRetry() }
     Timer { id: republish; onTriggered: if (!lib.shareActive && !lib.stoppingShare && lib.works.length > lib.largestCatalog) lib.publishCatalog() }
+    Timer { id: packFetch; interval: lib.packStepMs; onTriggered: lib.fetchNextPack() }
+    Timer { id: packSend; interval: lib.packSendMs; onTriggered: lib.sendPack() }
     Timer { id: saveShelf; interval: 500; onTriggered: lib.persistShelf() }
     Timer { id: lastShelfSave; interval: 5000; onTriggered: lib.saveLastParallelShelf() }
     Timer { id: openWatch; interval: 1800; onTriggered: lib.openTimedOut() }
@@ -1305,6 +1556,53 @@ Item {
     // The only way this view talks to a module. Copied from backpack_ui
     // Main.qml: logos.callModuleAsync, and if that is missing, a deferred
     // logos.callModule so the current frame still paints.
+    // The core answers one call at a time, and the web can take minutes. These run beside it: the first
+    // ask starts one, and it is asked again until the answer is there.
+    readonly property var webCalls: ["freeCatalogUpdate", "fetchGutenbergToDir", "openAccessByDoi", "openAccessSearch", "fetchPdfUrlToDir", "wikiRead",
+                                     "iaSearch", "iaFiles", "fetchArchiveToDir", "iaCover", "fetchLezToDir", "fetchExtra"]
+    property int webAsks: 0
+    property var webWaiting: new Map()      // ticket -> true: its answer is still wanted
+
+    // Gives back the call's ticket, for dropWeb().
+    function callWeb(module, method, args, cb, timeoutMs) {
+        var ticket = Date.now() + "-" + (++webAsks), list = JSON.stringify(args)
+        var until = Date.now() + (timeoutMs || callTimeoutMs), pause = 100
+        function answered(raw) {
+            if (webWaiting.delete(ticket)) {
+                cb(raw)
+                return
+            }
+            var late = Catalog.unwrapJson(Catalog.readResult(raw).value)       // dropped: its file is not kept
+            if (late && late.path) discardStagedPath(late.path)
+        }
+        function ask(first) {
+            if (!webWaiting.has(ticket)) return
+            callVia(module, "fromWeb", [ticket, method, list], function (raw) {
+                var r = Catalog.readResult(raw)
+                var known = r.ok && r.value && typeof r.value === "object"
+                if (known && r.value.answer !== undefined) {
+                    answered(r.value.answer)
+                } else if (!known && first) {
+                    callVia(module, method, args, answered, timeoutMs)     // an older core: it waits for the web itself
+                } else if (Date.now() < until) {
+                    afterMs(pause, function () { ask(false) })
+                    pause = Math.min(800, pause * 2)
+                } else {
+                    answered(JSON.stringify({ success: false, value: null, error: module + "." + method + ": no answer" }))
+                }
+            }, 20000)
+        }
+        webWaiting.set(ticket, true)
+        ask(true)
+        return ticket
+    }
+
+    // Nobody waits for this call any more: the core stops it and deletes what it brought.
+    function dropWeb(ticket) {
+        if (webWaiting.delete(ticket))
+            callVia("parallel_shelf_core", "fromWeb", [ticket, "cancel", "[]"], function () {}, 20000)
+    }
+
     function callVia(module, method, args, cb, timeoutMs) {
         var a = args || []
         var ms = timeoutMs || lib.callTimeoutMs
@@ -1330,9 +1628,9 @@ Item {
         if (isCore) lib.coreInFlight++
         var settled = false
         // A call that never answers must not hold its queue slot forever.
-        if (isCore && typeof lib.afterMs === "function")
-            lib.afterMs(ms + 2000, function () {
-                if (settled) return
+        // (Let go once it has answered: it would keep the call's bytes until then.)
+        var watch = !isCore ? null
+            : lib.afterMs(ms + 2000, function () {
                 settled = true
                 lib.coreInFlight = Math.max(0, lib.coreInFlight - 1)
                 lib.pumpCoreQueue()
@@ -1340,6 +1638,7 @@ Item {
         function wrap(raw) {
             if (isCore && !settled) {
                 settled = true
+                lib.dropDelayed(watch)
                 lib.coreInFlight = Math.max(0, lib.coreInFlight - 1)
                 Qt.callLater(lib.pumpCoreQueue)
             }
@@ -1421,7 +1720,6 @@ Item {
                 || s.indexOf("delivery_module.getConnectionStatus") === 0
                 || s.indexOf("delivery_module.getNodeInfo") === 0
                 || s.indexOf("delivery_module.getAvailableConfigs") === 0
-                || s.indexOf("delivery_module.rlnState") === 0
                 || s.indexOf("delivery_module.storeQuery") === 0)
             return
         lastCallError = msg
@@ -1431,7 +1729,7 @@ Item {
         var s = String(why || "")
         if (!s)
             return Catalog.OFFLINE_BOOK
-        if (s === Catalog.OFFLINE_BOOK || s === Catalog.STALLED_BOOK || s === Catalog.CHOOSE_AGAIN)
+        if (s === Catalog.OFFLINE_BOOK || s === Catalog.CHOOSE_AGAIN)
             return s
         var low = s.toLowerCase()
         if (s.indexOf("no writable dest") >= 0 || s.indexOf("fetchDest") >= 0
@@ -1463,7 +1761,8 @@ Item {
         var label = module + "." + method
         lastCall = label
         lastStorageNoise = false
-        lib.callVia(module, method, args, function (raw) {
+        var ask = module === "parallel_shelf_core" && webCalls.indexOf(method) >= 0 ? lib.callWeb : lib.callVia
+        return ask(module, method, args, function (raw) {
             var r = Catalog.readResult(raw)
             if (module === "storage_module" && Catalog.storageNoise(r, raw)) {
                 lastStorageNoise = true
@@ -1865,37 +2164,36 @@ Item {
         var mine = onlyMine(works)
         var i
         for (i = 0; i < mine.length; i++) add(mine[i].cid)
-        // A book only here for its cover is not on your shelf: you never chose to share it.
-        var shelf = indexOfWorks().byCid
-        readKeptList().map(function (w) { return w.cid }).concat(readDownloaded().filter(function (cid) {
-            return !shelf.has(cid)
-        })).forEach(function (cid) {
-            if (!isPrivate(cid)) add(cid)
-        })
+        readKeptList().forEach(function (w) { if (!isPrivate(w.cid)) add(w.cid) })
         if (saved.catalog) add(saved.catalog)
+        sentPacks().forEach(function (p) { add(p[0]) })
         return out
     }
 
     // What Storage says about the files it has here: their real sizes, and
-    // which of ours to offer to others again.
+    // which of ours to offer to others again. A book here that is not on Your
+    // Shelf is not offered: it was put back, or came only for its cover.
+    // Said at every start: Storage may not have been running when it changed.
     function readvertiseLocalCids() {
         if (shareActive) {
             bgReadvertiseDeferred = true
             return
         }
-        var wanted = {}
-        wantedReadvertiseCids().forEach(function (cid) { wanted[cid] = true })
-        if (!(works || []).length && !Object.keys(wanted).length) return
+        if (!(works || []).length && !wantedReadvertiseCids().length) return
         call("storage_module", "manifests", [], function (listed) {
             if (!listed || !listed.ok) return
+            var wanted = {}
+            wantedReadvertiseCids().forEach(function (cid) { wanted[cid] = true })
+            var shelf = indexOfWorks().byCid
             var found = Catalog.listedCids(listed.value)
             for (var i = 0; i < found.length; i++) {
                 var cid = Catalog.cleanText(found[i].cid, 200)
                 if (!cid) continue
                 if (found[i].size > 0) storedSizes[cid] = Number(found[i].size)
-                if (!wanted[cid]) continue
+                if (wanted[cid] === undefined && !(downloadedSet()[cid] && shelf.has(cid))) continue
+                if (wanted[cid] === false) continue
+                call("storage_module", "setAdvertise", [cid, !!wanted[cid]], function () {})
                 wanted[cid] = false
-                call("storage_module", "setAdvertise", [cid, true], function () {})
             }
             refetchDamagedCovers()
         })
@@ -1910,6 +2208,7 @@ Item {
     property int renewRoundMs: 6 * 3600000     // nothing to do: looked at again after this
     property var renewQueue: []
     property var renewing: null                // { book, cid, name, size, paths(), staged, session, early, from }
+    property var packsDue: ({})                // cover packs to be made again (sendPack)
     property var renewOther: ({})              // the file here is another one: not tried again until the next start
 
     readonly property alias renewWaitMs: renewTimer.interval
@@ -1973,6 +2272,12 @@ Item {
                 if (item.name) notes[item.cid] = [note ? note[0] : 0, item.name]
                 return due(item.cid)
             })
+            packsDue = {}
+            sentPacks().forEach(function (p) {
+                if (had[p[0]]) notes[p[0]] = had[p[0]]
+                if (due(p[0])) packsDue[p[0]] = true
+            })
+            if (Object.keys(packsDue).length) packSend.start()
             if (had[saved.catalog]) notes[saved.catalog] = had[saved.catalog]
             var text = JSON.stringify(notes)
             if (text !== saved.stored) saved.stored = text
@@ -2047,6 +2352,11 @@ Item {
         storageStartPoll.stop()
         if (storageState === "running") return
         storageState = "running"
+        // Without a mixnet key the mixnet is off. No answer: taken as on.
+        call("storage_module", "debug", [], function (r) {
+            var info = r.ok ? Catalog.unwrapJson(r.value) : null
+            mixnetOff = !!info && info.mixPubKey === null
+        })
         if (deliveryState === "running" && deliveryConnected && historyStoreStarted)
             reconnectCleared()
         restoreShelf()
@@ -2160,11 +2470,24 @@ Item {
         return n >= destReadyBytes(work)
     }
 
+    // Asked from a card's binding. Looking for the file on disk counts, and writes where the file is
+    // once it is found: writes that would come back into the binding that asked. So the book is
+    // noted here and looked for after the binding is done.
+    readonly property var destClaimsDue: new Map()      // cid -> work
     function isOpenReady(work) {
         if (isOpenReadyQuiet(work))
             return true
-        claimDestFromDisk(work)
+        var cid = Catalog.cleanText(work && work.cid, 200)
+        if (cid && !destClaim[cid]) {
+            destClaimsDue.set(cid, work)
+            if (destClaimsDue.size === 1) Qt.callLater(claimDue)
+        }
         return false
+    }
+    function claimDue() {
+        var due = Array.from(destClaimsDue.values())
+        destClaimsDue.clear()
+        for (var i = 0; i < due.length; i++) claimDestFromDisk(due[i])
     }
 
     function cidPct(cid) {
@@ -2281,6 +2604,9 @@ Item {
         claimDestFromDisk(work)
         saved.kept = Catalog.removeKept(saved.kept, cid)
         keptRev++
+        // Not running yet: readvertiseLocalCids says it when Storage is up.
+        if (storageState === "running")
+            call("storage_module", "setAdvertise", [cid, false], function () {})
 
         function finish() {
             keptRemoved(cid, title)
@@ -2589,9 +2915,9 @@ Item {
         if (!job || (p.sessionId && p.sessionId !== job.cid)) return
         if (job.kind === "catalog") {
             if (p.success === false && !Catalog.alreadyInitialized(p.error))
-                finishJob(false, p.error || "The catalog could not be read.")
+                finishJob(false, p.error || "The catalogue could not be read.")
             else
-                finishJob(!!jobBytes.length, jobBytes.length ? "" : "The catalog was empty.")
+                finishJob(!!jobBytes.length, jobBytes.length ? "" : "The catalogue was empty.")
             return
         }
         if (job.kind === "save" || job.kind === "add") {
@@ -2678,7 +3004,7 @@ Item {
                 return
             }
             var sid = Catalog.cleanText(p.sessionId, 200)
-            if (sid && (coverFetches[sid] || epubPrefetchCid === sid) && p.total > 0)
+            if (sid && coverFetches[sid] && p.total > 0)
                 storedSizes[sid] = Number(p.total)
             if (sid && coverFetches[sid]) return
             if (privateFetches[sid]) {
@@ -2704,7 +3030,8 @@ Item {
             }
             onDownloadDone(p)
         } else if (event === "storageDownloadManifestDone") {
-            onManifest(p)
+            if (routes[p.cid]) routeAnswered(p.cid, p.success === true)
+            if (!reach.answered(p)) onManifest(p)
         } else if (event === "storageRemoveDone") {
             onRemoveDone(p)
         }
@@ -2840,36 +3167,37 @@ Item {
     }
 
     function flushDelayQ() {
-        var now = Date.now()
-        var keep = []
-        var due = []
-        var q = _delayQ || []
-        var i
-        for (i = 0; i < q.length; i++) {
-            if (!q[i]) continue
-            if (q[i].at <= now) due.push(q[i])
-            else keep.push(q[i])
-        }
+        var now = Date.now(), due = []
+        _delayQ.forEach(function (one) { if (one.at <= now) due.push(one) })
         // Take the due calls out before running them: a call that schedules
         // another (afterMs) adds to _delayQ, and that must not be lost.
-        _delayQ = keep
-        for (i = 0; i < due.length; i++) {
-            try { due[i].fn() } catch (e) {}
-        }
-        if (!(_delayQ || []).length)
-            delayTick.stop()
-        else if (!delayTick.running)
-            delayTick.start()
+        due.forEach(function (one) { _delayQ.delete(one) })
+        due.forEach(function (one) { try { one.fn() } catch (e) {} })
+        armDelay()
     }
 
+    // Wakes for the next one due. (Every five seconds at least: the timer stands still while the computer sleeps.)
+    function armDelay() {
+        delayNext = Infinity
+        _delayQ.forEach(function (one) { delayNext = Math.min(delayNext, one.at) })
+        delayTick.stop()
+        if (!_delayQ.size) return
+        delayTick.interval = Math.max(20, Math.min(5000, delayNext - Date.now()))
+        delayTick.start()
+    }
+
+    // Runs fn later. Gives back what dropDelayed() takes it out with.
     function afterMs(ms, fn) {
         if (typeof fn !== "function")
-            return
-        var next = (_delayQ || []).slice()
-        next.push({ at: Date.now() + Math.max(0, Number(ms) || 0), fn: fn })
-        _delayQ = next
-        if (!delayTick.running)
-            delayTick.start()
+            return null
+        var one = { at: Date.now() + Math.max(0, Number(ms) || 0), fn: fn }
+        _delayQ.add(one)
+        if (!delayTick.running || one.at < delayNext) armDelay()
+        return one
+    }
+
+    function dropDelayed(one) {
+        if (_delayQ.delete(one) && !_delayQ.size) delayTick.stop()
     }
 
     function clearCoverRetry(coverCid) {
@@ -3021,14 +3349,6 @@ Item {
         return s.substring(0, n) + "..."
     }
 
-    function stringifySmall(v) {
-        if (v === null || v === undefined)
-            return ""
-        if (typeof v === "string")
-            return v
-        try { return JSON.stringify(v) } catch (e) { return String(v) }
-    }
-
     function unwrapValue(v) {
         if (v === null || v === undefined)
             return v
@@ -3088,23 +3408,6 @@ Item {
         return s.length > 28 ? s.substring(0, 24) + "..." : s
     }
 
-    function guessNetwork(rln, configs, metrics, enr) {
-        var blob = (stringifySmall(rln) + " " + stringifySmall(configs)
-            + " " + stringifySmall(metrics) + " " + stringifySmall(enr)).toLowerCase()
-        if (blob.indexOf("logos.test") >= 0 || blob.indexOf("logostest") >= 0)
-            return "logos.test"
-        if (blob.indexOf("twn") >= 0)
-            return "twn"
-        if (blob.indexOf("logos.dev") >= 0 || blob.indexOf("logosdev") >= 0)
-            return "logos.dev"
-        var r = stringifySmall(rln).toLowerCase()
-        if (r.indexOf("disabled") >= 0)
-            return "logos.dev"
-        if (r.indexOf("ready") >= 0 || r.indexOf("initializ") >= 0)
-            return "logos.test"
-        return ""
-    }
-
     function connectionLabel(raw) {
         var v = unwrapValue(raw)
         if (v && typeof v === "object") {
@@ -3132,6 +3435,11 @@ Item {
         if (!s)
             return
         if (s !== deliveryConnection) {
+            // Back again: no need to wait out the 30 s.
+            if (deliveryConnection === "Disconnected" && reconnectTimer.running && reconnectTimer.interval > 10000) {
+                reconnectTimer.interval = 5000
+                reconnectTimer.restart()
+            }
             deliveryConnection = s
             stampLog("Delivery " + s)
         }
@@ -3141,6 +3449,11 @@ Item {
         else if (s === "Disconnected" && deliveryState === "running") {
             deliveryState = "down"
             scheduleReconnect()
+        }
+        if (announceWaits && deliveryState === "running") {
+            announceWaits = false
+            if (unannounced) announce(true)
+            else reannounceOwn()
         }
     }
 
@@ -3245,7 +3558,7 @@ Item {
     function inspectDeliveryNode(reused) {
         deliveryNodeReused = !!reused
         stampLog(reused
-            ? "Delivery was already running on this computer."
+            ? "Delivery was already running on this machine."
             : "Starting Delivery with the logos.dev preset.")
         if (!reused)
             deliveryNetwork = "logos.dev"
@@ -3260,39 +3573,20 @@ Item {
                 stampLog("Delivery version " + clipLog(deliveryVersion, 80))
             call("delivery_module", "getNodeInfo", ["PeerId"], function (pid) {
                 deliveryPeerId = String((pid && pid.value) || "")
-                call("delivery_module", "rlnState", [], function (rln) {
-                    var rlnVal = unwrapValue(rln && rln.value)
-                    call("delivery_module", "getAvailableConfigs", [], function (cfg) {
-                        var configs = unwrapValue(cfg && cfg.value)
-                        var addrs = []
-                        var seen = ({})
-                        collectStoreAddrs(configs, addrs, seen, false)
-                        if (addrs.length) {
-                            liveStorePeers = addrs
-                            stampLog("Using " + addrs.length + " Store node"
-                                + (addrs.length === 1 ? "" : "s") + " from this node.")
-                        } else {
-                            liveStorePeers = []
-                            stampLog("This node did not list Store nodes. Using the logos.dev list ("
-                                + storePeers.length + ").")
-                        }
-                        var guessed = guessNetwork(rlnVal, configs, "", "")
-                        if (reused) {
-                            deliveryNetwork = guessed || deliveryNetwork || "unknown"
-                            stampLog("Network: " + deliveryNetwork + ".")
-                        } else {
-                            if (guessed)
-                                deliveryNetwork = guessed
-                            stampLog("Network: " + (deliveryNetwork || "logos.dev") + ".")
-                        }
-                        call("delivery_module", "getNodeInfo", ["ENR"], function (enr) {
-                            var enrVal = unwrapValue(enr && enr.value)
-                            var guessed2 = guessNetwork(rlnVal, configs, "", enrVal)
-                            if (guessed2 && guessed2 !== deliveryNetwork) {
-                                deliveryNetwork = guessed2
-                                stampLog("Network: " + deliveryNetwork + ".")
-                            }
-                        })
+                call("delivery_module", "getAvailableConfigs", [], function (cfg) {
+                    var addrs = []
+                    collectStoreAddrs(unwrapValue(cfg && cfg.value), addrs, ({}), false)
+                    liveStorePeers = addrs
+                    if (addrs.length)
+                        stampLog("Using " + addrs.length + " Store node"
+                            + (addrs.length === 1 ? "" : "s") + " from this node.")
+                    else
+                        stampLog("This node did not list Store nodes. Using the logos.dev list ("
+                            + storePeers.length + ").")
+                    call("delivery_module", "getNodeInfo", ["ENR"], function (enr) {
+                        deliveryNetwork = Catalog.enrNetwork(unwrapValue(enr && enr.value))
+                            || deliveryNetwork || "unknown"
+                        stampLog("Network: " + deliveryNetwork + ".")
                     })
                 })
             })
@@ -3503,10 +3797,10 @@ Item {
             deliverySubscribed = true
             deliveryTries = 0
             deliveryState = "running"
+            announceWaits = true
             storePeer = 0
             historyWaitingConnected = true
             historyStoreStarted = false
-            historyBackoffStep = 0
             stampLog("Listening for books. Waiting until Connected, then asking Store.")
             stampLog("Reconnect waits 5–10s, then every 30s.")
             pollConnection()
@@ -3514,8 +3808,10 @@ Item {
                 connectionPoll.start()
             connectedGiveUp.restart()
             startStoreWhenReady()
-            if (unannounced) announce(true)
-            else if (hasAnnounceWorks) reannounceOwn()
+            ledger.listen()
+            gallery.listen()
+            scores.listen()
+            likes.listen()
         })
     }
 
@@ -3549,6 +3845,7 @@ Item {
         if (!ann) return
         if (source === "history" && Catalog.isStaleHistoryCatalog(ann.cid, saved.catalog))
             return
+        noteHeard(ann.pub, timestamp, source)
         rememberClaims(ann)
         rememberRetracts(ann.retracts)
         checkTakeBacks()
@@ -3561,6 +3858,7 @@ Item {
                     job.inlineApplied = true
             }
             applyCatalogList(ann.works, ann.cid, timestamp)
+            notePacks(ann.packs)
             if (storageState === "running" && !job && !queue.length)
                 shelfSettled()
             if (!ann.more) return
@@ -3570,6 +3868,15 @@ Item {
     }
 
     function onMessage(hash, topic, body, timestamp, source) {
+        var board = topic === ledger.topic ? ledger : topic === gallery.topic ? gallery : topic === scores.topic ? scores : topic === likes.topic ? likes : null
+        if (board) {
+            if (hash) {
+                if (seenMessages[hash]) return
+                rememberSeenMessage(hash)
+            }
+            board.hear([body])
+            return
+        }
         if (topic && topic !== lib.catalogTopic) return
         if (source === "history") {
             deliveryHistoryReceived = true
@@ -3640,6 +3947,10 @@ Item {
             cachedStoreAddr = peer
             failedStoreAddrs = ({})
             historyAnswered = true
+            afterMs(800, function () { ledger.readHistory(peer) })
+            afterMs(1900, function () { gallery.readHistory(peer) })
+            afterMs(3000, function () { scores.readHistory(peer) })
+            afterMs(4100, function () { likes.readHistory(peer) })
             stampLog("Store answered with "
                 + messages.length + " message" + (messages.length === 1 ? "" : "s")
                 + " (" + ms + " ms).")
@@ -3706,7 +4017,7 @@ Item {
             if (isMine(w)) ownMap[cid] = true
             else if (isKept(w) && !isPrivate(cid)) keptMap[cid] = true
         }
-        return { ownCids: ownMap, keptCids: keptMap, coverTurn: announceCoverTurn++ }
+        return { ownCids: ownMap, keptCids: keptMap, coverTurn: announceCoverTurn++, packOf: packOf }
     }
 
     // The list others get. A private book is in it only while others list it
@@ -3735,20 +4046,22 @@ Item {
         announce(false)
     }
 
+    // Milliseconds until the next list may go out. (A clock that was set back does not hold it up.)
+    function announceHold() {
+        var since = Date.now() - lastAnnounceAt
+        return since >= 0 && since < announceMinMs ? announceMinMs - since : 0
+    }
+
+    // (With no book left there is still a list to send: the one that says so.)
     function scheduleReannounceOwn() {
-        if (deliveryState !== "running" || !hasAnnounceWorks) return
+        if (deliveryState !== "running" || !(hasAnnounceWorks || unannounced)) return
         if (reannounceSoon.running) return
-        var wait = 1500
-        if (lastAnnounceAt) {
-            var remain = announceMinMs - (Date.now() - lastAnnounceAt)
-            if (remain > wait) wait = remain
-        }
-        reannounceSoon.interval = Math.max(1500, wait)
+        reannounceSoon.interval = Math.max(1500, announceHold())
         reannounceSoon.start()
     }
 
     function reannounceOwn() {
-        if (deliveryState !== "running" || !hasAnnounceWorks) return
+        if (deliveryState !== "running" || !(hasAnnounceWorks || unannounced)) return
         if (shareActive) {
             announcePending = true
             scheduleReannounceOwn()
@@ -3773,16 +4086,24 @@ Item {
             scheduleReannounceOwn()
             return
         }
-        if (lastAnnounceAt && (Date.now() - lastAnnounceAt) < announceMinMs) {
+        if (announceHold() > 0) {
             announcePending = true
-            scheduleReannounceOwn()
+            if (resetBackoff) {
+                scheduleReannounceOwn()
+            } else {                                // a retry stays one, and its pauses keep growing
+                announceRetry.interval = announceHold()
+                announceRetry.restart()
+            }
             return
         }
         var cid = unannounced || (announcePending ? (lastAnnounceCid || Catalog.cleanText(saved.catalog, 200)) : "")
         if (!cid && !(announcePending && hasAnnounceWorks)) return
         lastAnnounceAt = Date.now()
+        // The saved shelf can turn up late: the core says where its folder is.
+        if (!works.length) restoreShelf()
         // This sends the whole list, so one waiting to be sent is not needed.
         reannounceSoon.stop()
+        announceWaits = false
         if (resetBackoff) {
             announceBackoffStep = 0
             announceRetry.stop()
@@ -3831,6 +4152,7 @@ Item {
         var payload = Catalog.catalogPointer(cid, worksToSend(), announcePriority(), signOpts())
         if (Catalog.cryptoTakeSignedDirty())
             persistSignState()
+        if (!packSend.running) packSend.start()
         var inlineN = 0
         var listed = Catalog.readAnnouncement(payload)
         var i
@@ -4165,6 +4487,7 @@ Item {
         if (!fromLastTime) listed = listed.slice(-Catalog.LIST_WORKS_MAX)
         var h
         if (!fromLastTime) {
+            if (heardCids.size > heardMax) forgetUnshown()
             for (h = 0; h < listed.length; h++) {
                 var heardCid = listed[h] && Catalog.cleanText(listed[h].cid, 200)
                 if (heardCid) heardCids.set(heardCid, true)
@@ -4444,6 +4767,14 @@ Item {
     // thumbnails, newest kept when it outgrows CATALOG_BYTES_MAX, a few
     // seconds after the shelf stops changing, and only when it changed.
     property var heardCids: new Map()
+    property int heardMax: 2 * Catalog.WORKS_MAX
+
+    // Those that found no place on the shelf are forgotten.
+    function forgetUnshown() {
+        var here = new Set(privateCids())
+        works.forEach(function (w) { here.add(String(w.cid)) })
+        heardCids.forEach(function (yes, cid) { if (!here.has(cid)) heardCids.delete(cid) })
+    }
     property bool lastShelfLoaded: false
     property string lastShelfWritten: ""
 
@@ -4471,10 +4802,10 @@ Item {
                 list.push(w)
         }
         var heard = Catalog.heardClaims(works, claimsThatCount, Catalog.HEARD_KEPT_MAX)
-        var text = Catalog.catalogDocument(list, heard)
+        var text = Catalog.catalogDocument(list, heard, packOf)
         while (text.length > Catalog.CATALOG_BYTES_MAX && list.length > 1) {
             list = list.slice(Math.ceil(list.length / 4))      // oldest first out
-            text = Catalog.catalogDocument(list, heard)
+            text = Catalog.catalogDocument(list, heard, packOf)
         }
         if (text === lastShelfWritten)
             return
@@ -4489,6 +4820,7 @@ Item {
     function loadLastParallelShelf() {
         if (lastShelfLoaded) return
         lastShelfLoaded = true
+        sentPacks().forEach(function (p) { p[2].forEach(function (cid) { packOf.set(cid, [p[0], p[1]]) }) })
         var path = lastShelfPath()
         if (!path || !files || typeof files.readAll !== "function")
             return
@@ -4504,6 +4836,8 @@ Item {
                 return
             lastShelfWritten = String(bytes)
             applyCatalogList(listed, "", 0, true)
+            notePacks(Catalog.listedPacks(doc))
+            if (lastAnnounceAt && hasAnnounceWorks) scheduleReannounceOwn()    // sent without these
             log("last Parallel Shelf: " + listed.length + " books from the last session")
         }, Catalog.BLOCK)
     }
@@ -4776,129 +5110,6 @@ Item {
         drawnCoverSaved(cid)
     }
 
-    // ---- Last-resort cover source ---------------------------------------
-    // Any Parallel book (PDF or EPUB) whose card found no cover by any other
-    // route (no cover CID or it can't be fetched, no real thumbnail, nothing
-    // saved here) has its picture only inside the book. Cards on screen ask
-    // for it; the file is fetched quietly, one book at a time, and the card
-    // draws the cover from it (and saves it, so this happens once per book).
-    property int epubPrefetchMaxBytes: 12 * 1024 * 1024
-    property var epubPrefetchTried: ({})
-    property bool epubPrefetchBusy: false
-    property string epubPrefetchCid: ""
-    property var epubPrefetchQueue: []
-
-    // Why a book's cover is not fetched from its file ("" when it is).
-    function epubPrefetchBlock(work) {
-        if (!work || !work.cid || String(work.cid).indexOf("zBigShelfTest") === 0) return "no book"
-        var ext = Catalog.extensionOf(work.filename)
-        if (work.kind === "audiobook") return "audiobook"
-        if (ext !== "epub" && ext !== "pdf") return "file type ." + (ext || "none")
-        if (isMine(work)) return "your own book"
-        // Whoever holds the book sees who asks for it.
-        if (privateCids().length) return "you download privately"
-        if (hasDrawnCover(work.cid)) return "cover already saved"
-        if (epubPrefetchTried[work.cid]) return "already tried"
-        if (destLooksReady(work)) return "file already here"
-        var n = Number(work.size) || 0
-        if (n <= 0) return "size unknown"
-        if (n > epubPrefetchMaxBytes) return "file too big (" + Math.round(n / 1048576) + " MB)"
-        return ""
-    }
-    property var epubPrefetchSkipLogged: ({})
-
-    function prefetchEpubCover(work, done) {
-        if (typeof done !== "function") done = function () {}
-        var block = epubPrefetchBlock(work)
-        if (block) {
-            var cidKey = work && work.cid ? String(work.cid) : ""
-            if (cidKey && block !== "already tried" && !epubPrefetchSkipLogged[cidKey]) {
-                epubPrefetchSkipLogged[cidKey] = true
-                console.log("parallel-shelf: no cover from file for \""
-                            + Catalog.cleanText(work.title || work.filename, 60) + "\": " + block)
-            }
-            done(false)
-            return
-        }
-        var tried = Object.assign({}, epubPrefetchTried)
-        tried[work.cid] = true
-        epubPrefetchTried = tried
-        // Newest first, a short list: cards scrolled past long ago drop off
-        // (they ask again when they come back on screen).
-        var q = [{ work: work, done: done }].concat(epubPrefetchQueue)
-        while (q.length > 24) {
-            var dropped = q.pop()
-            epubPrefetchTried = Catalog.without(epubPrefetchTried, dropped.work.cid)
-        }
-        epubPrefetchQueue = q
-        pumpEpubPrefetch()
-    }
-
-    // Stops a download nobody asked for, unless you want that same book by now.
-    function stopDownload(cid) {
-        if (findInFlightJob(cid) || privateFetches[cid]) return
-        call("storage_module", "downloadCancel", [cid], function () {})
-    }
-
-    function pumpEpubPrefetch() {
-        if (epubPrefetchBusy || !epubPrefetchQueue.length) return
-        // A share is running: no book downloads for covers until it ends.
-        // They compete with the share for Logos Storage.
-        if (storageState !== "running" || shareActive) {
-            afterMs(3000, pumpEpubPrefetch)
-            return
-        }
-        var job = epubPrefetchQueue[0]
-        epubPrefetchQueue = epubPrefetchQueue.slice(1)
-        epubPrefetchBusy = true
-        var work = job.work
-        var want = Number(work.size) || 0
-        var dest = destKnownPath(work)
-        function finish(ok) {
-            epubPrefetchBusy = false
-            epubPrefetchCid = ""
-            if (ok) {
-                rememberDest(work, dest)
-                coverSourceFetched(work.cid)
-            }
-            try { job.done(ok, dest) } catch (e) {}
-            afterMs(500, pumpEpubPrefetch)
-        }
-        if (!dest || dest.charAt(0) !== "/" || !files || typeof files.probe !== "function") {
-            finish(false)
-            return
-        }
-        files.probe(dest, function (have) {
-            if (have >= want) { finish(true); return }
-            log("cover prefetch " + work.cid + " " + want + " bytes")
-            var t0 = Date.now()
-            function poll() {
-                files.probe(dest, function (n) {
-                    // The size in a stranger's list may be a lie; Storage tells the real one.
-                    var size = storedSizes[work.cid] || want
-                    var tooBig = Math.max(n, size) > epubPrefetchMaxBytes
-                    if (n >= size && !tooBig) { files.remember(dest, n); finish(true); return }
-                    if (tooBig || Date.now() - t0 > 60000) {
-                        stopDownload(work.cid)
-                        finish(false)
-                        return
-                    }
-                    afterMs(1000, poll)
-                })
-            }
-            var go = function () {
-                epubPrefetchCid = work.cid
-                call("storage_module", "downloadToUrl",
-                     [work.cid, dest, false, Catalog.BLOCK, false, false], function (r) {
-                    if (r && r.ok) poll()
-                    else finish(false)
-                }, 90000)
-            }
-            if (typeof files.ensureDir === "function") files.ensureDir(dest, go)
-            else go()
-        })
-    }
-
     function bigShelfTestCount() { return Number(saved.bigShelfTest) || 0 }
 
     property var coverCheckSeen: ({})
@@ -5054,6 +5265,11 @@ Item {
 
     property int destClaimCount: 0
     property int destClaimMax: 80
+
+    // The book's file is on this computer. (A book on Your Shelf may still have to be fetched.)
+    function isFileHere(work) {
+        return isMine(work) || !!downloadedSet()[Catalog.cleanText(work.cid, 200)] || destLooksReady(work)
+    }
 
     function isOpenReadyQuiet(work) {
         if (!work || !work.cid)
@@ -5616,6 +5832,7 @@ Item {
         lastLocalMiss = ""
         lastFetchFrom = ""
         chainReadGen++
+        dropWeb(chainReadCall)
         chainFallbackWatch.stop()
         if (!work || !work.cid) {
             holdLoading = false
@@ -6278,15 +6495,21 @@ Item {
     // the queue, which does one book at a time. A book stays private: see
     // call(), wantedReadvertiseCids() and announcePriority().
     readonly property var privacyArg: ({ downloadToUrl: 4, downloadChunks: 3, downloadManifest: 1, fetch: 1 })
-    readonly property string privateFailed: "The private download did not get through. Maybe nobody who has this book is online, or the mixnet is down. Try again later."
+    // Storage's own setting, one for all apps in Basecamp: read, never changed here.
+    property bool mixnetOff: false
+    readonly property string mixnetOffText: "The mixnet is switched off in Logos Storage on this machine (its setting “mix-enabled”)."
+    readonly property string privateFailed: mixnetOff ? mixnetOffText + " So nothing can be fetched through the mixnet. It was not tried directly, since that would show who asked."
+        : "The download through the mixnet did not get through. Maybe nobody who holds this book is online, or the mixnet cannot be reached right now. It was not tried directly, since that would show who asked. Try again later."
     property var privateFetches: ({})    // cid: { work, size, dest, got, aliveMs, startMs, tries, save, ask, said }
     property int privateRev: 0           // a note changed
     property bool privateAsking: false   // Storage answers nothing else meanwhile, 7-9 s
     property int privateStallMs: 600000
     property int privateRetryMs: 10000
-    // Storage needs about 40 s to connect to the mixnet. Asked before that,
-    // it is blocked for 30 s, and every other download with it.
+    // Storage needs about 40 s to connect to the mixnet; asked before that, it finds nobody.
     property int privateWarmUpMs: 45000
+    property int routeMs: 720000         // Storage itself looks for up to ten minutes
+    property int routeAgainMs: 30000
+    property var routes: ({})            // cid: { done }: being looked for through the mixnet
     signal privateDone(var work, string why)    // why: "" when it is here
 
     Timer {
@@ -6300,13 +6523,37 @@ Item {
 
     function isPrivate(cid) { return privateCids().indexOf(Catalog.cleanText(cid, 200)) >= 0 }
 
+    // The privacy switch, one for the bookcases and the room. Whoever has a file
+    // sees who asks for it, so with it on a cover comes only from what is here
+    // already: the book list, or a file on this computer.
+    property alias roomFull: saved.roomFull
+    property alias roomWindow: saved.roomWindow
+    property alias catMuted: saved.catMuted
+    property alias showReach: saved.showReach
+    readonly property bool serbian: saved.serbian
+    Binding { target: Lang; property: "serbian"; value: saved.serbian }
+    function setSerbian(on) { saved.serbian = !!on; if (on) saved.voiceLater = false; try { saved.sync() } catch (e) {} }
+    property alias lookStep: saved.lookStep
+    property alias dartsBest: saved.darts
+    readonly property bool privacy: saved.privacy
+    property var coversHeld: ({})       // cover CIDs not fetched because of it
+
+    function setPrivacy(on) {
+        if (saved.privacy === !!on) return
+        saved.privacy = !!on
+        try { saved.sync() } catch (e) {}
+        if (on) return
+        for (var cid in coversHeld) coverRetryDue[cid] = Date.now()
+        coversHeld = {}
+        runCoverRetries()
+    }
+
     // Written at once: a mark lost in a crash would share the book at the
     // next start. `on` false: the normal way was chosen for this book.
     function setPrivate(cid, on) {
         if (isPrivate(cid) === on) return
         saved.privates = JSON.stringify(privateCids().filter(function (c) { return c !== cid }).concat(on ? [cid] : []))
         try { saved.sync() } catch (e) {}
-        if (on && epubPrefetchCid === cid) stopDownload(cid)
     }
 
     // The book view waits for a private download.
@@ -6338,6 +6585,35 @@ Item {
         else done(true)
     }
 
+    // Who has this file? Asked through the mixnet that can take minutes, and
+    // downloadToUrl gives up after 30 s and blocks Storage meanwhile. So it is
+    // looked for in the background first; once found, downloadToUrl starts at once.
+    function findRoute(cid, done) {
+        var route = { done: done }
+        routes = Object.assign({}, routes)
+        routes[cid] = route
+        afterMs(routeMs, function () { if (routes[cid] === route) routeAnswered(cid, false, true) })
+        askRoute(cid, route)
+    }
+
+    function askRoute(cid, route) {
+        if (routes[cid] !== route) return
+        call("storage_module", "downloadManifest", [cid, true, false], function (r) {
+            if (routes[cid] === route && !stillGoing(r)) routeAnswered(cid, false)
+        }, 15000)
+    }
+
+    function routeAnswered(cid, found, last) {
+        var route = routes[cid]
+        if (!route) return
+        if (!found && !last) {
+            afterMs(routeAgainMs, function () { askRoute(cid, route) })
+            return
+        }
+        routes = Catalog.without(routes, cid)
+        route.done(found)
+    }
+
     // Someone else's book. `save`: a copy goes to Downloads, as with Download.
     function downloadPrivately(work, save) {
         var cid = Catalog.cleanText(work && work.cid, 200)
@@ -6365,16 +6641,21 @@ Item {
                 waitForStorage(ask, function () { finishPrivate(cid, privateFailed) })
                 return
             }
+            if (mixnetOff) { finishPrivate(cid, privateFailed); return }
             var early = storageStartedAt + privateWarmUpMs - Date.now()
             if (early > 0) {
                 afterMs(early, ask)
                 return
             }
-            privateAsking = true
-            call("storage_module", "downloadToUrl", [cid, entry.dest, false, Catalog.BLOCK, true, false], function (r) {
-                privateAsking = false
-                if (privateFetches[cid] === entry && !stillGoing(r)) askPrivatelyAgain(cid)
-            }, 120000)
+            findRoute(cid, function (found) {
+                if (privateFetches[cid] !== entry) return
+                if (!found) { finishPrivate(cid, privateFailed); return }
+                privateAsking = true
+                call("storage_module", "downloadToUrl", [cid, entry.dest, false, Catalog.BLOCK, true, false], function (r) {
+                    privateAsking = false
+                    if (privateFetches[cid] === entry && !stillGoing(r)) askPrivatelyAgain(cid)
+                }, 120000)
+            })
         }
         destFor(work, function (dest) {
             if (privateFetches[cid] !== entry) return
@@ -6383,7 +6664,12 @@ Item {
                 return
             }
             entry.dest = dest
-            entry.ask()
+            // Kept before, and the file is still here: nothing to ask anyone for.
+            liveSizeOf(dest, function (n) {
+                if (privateFetches[cid] !== entry) return
+                if (entry.size > 0 && n >= entry.size) finishPrivate(cid, "")
+                else entry.ask()
+            })
         })
     }
 
@@ -6402,10 +6688,10 @@ Item {
         var quiet = Date.now() - privateFetches[cid].aliveMs
         if (pct > 0)
             return "Coming through the mixnet: " + pct + "%."
-                 + (quiet > 20000 ? " The route is slow right now, because every piece takes the long way round to cover your tracks. It goes on by itself." : "")
+                 + (quiet > 20000 ? " The route is slow right now: every piece travels through several relays, and that is what makes it hard to tell who asked. It goes on by itself." : "")
         return quiet > 90000
-            ? "Still finding a route through the mixnet. There is no shortcut: going direct would show who is asking. This can take a few minutes."
-            : "Finding a route through the mixnet. Your request hops across several machines, so it is hard to trace back to you. Usually about a minute."
+            ? "Still finding a route through the mixnet. There is no shortcut: fetching directly would show who is asking. This can take a few minutes."
+            : "Finding a route through the mixnet. Your request travels through several relays, so it is hard to tell that it came from you. This often takes about a minute."
     }
 
     function sayPrivate(cid) {
@@ -6430,7 +6716,7 @@ Item {
         liveSizeOf(entry.dest, function (n) {
             if (privateFetches[cid] !== entry) return
             if (Math.max(n, entry.size) > Catalog.FILE_BYTES_MAX) {
-                cancelPrivate(cid, "It is larger than Parallel Shelf will open.")
+                cancelPrivate(cid, Catalog.TOO_LARGE)
                 return
             }
             if (n > entry.got) {
@@ -6450,6 +6736,7 @@ Item {
         var entry = privateFetches[cid]
         if (!entry) return
         privateFetches = Catalog.without(privateFetches, cid)
+        routes = Catalog.without(routes, cid)
         clearCidProgress(cid)
         log("private download " + (why ? "failed" : "done") + " cid=" + cid)
         if (!why) {
@@ -6706,7 +6993,7 @@ Item {
                 if (lastStorageNoise || Catalog.storageNoise(accepted, accepted && accepted.error))
                     return
                 if (stillGoing(accepted)) return
-                finishJob(false, (accepted && accepted.error) || "The catalog could not be read.")
+                finishJob(false, (accepted && accepted.error) || "The catalogue could not be read.")
             }, 65000)
             return
         }
@@ -6719,7 +7006,7 @@ Item {
         var held = privateAsking
         if (held)
             fetchStatusChanged(started.openWork || started.work,
-                               "Your private download is opening its route through the mixnet. Storage does that first, so this book waits a few seconds.")
+                               "Your private download is opening its route through the mixnet. Logos Storage does that first, so this book can wait up to half a minute.")
         function asked(accepted) {
             if (job !== started) return
             if (held) fetchStatusChanged(started.openWork || started.work, "Downloading…")
@@ -6749,7 +7036,7 @@ Item {
     function openHoldThenFinish(started, why) {
         if (!started || job !== started) return
         if (started.kind === "catalog") {
-            finishJob(false, why || "The catalog could not be read.")
+            finishJob(false, why || "The catalogue could not be read.")
             return
         }
         if (started.kind === "save" || started.kind === "add") {
@@ -7130,7 +7417,7 @@ Item {
         if (!job) return
         if (Math.max(size, jobProgressBytes) > job.limit) {
             call("storage_module", "downloadCancel", [job.cid], function () {})
-            finishJob(false, "It is larger than Parallel Shelf will open.")
+            finishJob(false, Catalog.TOO_LARGE)
         }
     }
 
@@ -7175,8 +7462,8 @@ Item {
             return
         }
         var stallMsg = started.kind === "catalog"
-            ? (lastCallError || "The catalog could not be read.")
-            : Catalog.STALLED_BOOK
+            ? (lastCallError || "The catalogue could not be read.")
+            : Catalog.OFFLINE_BOOK
         if (started.path) {
             liveSizeOf(started.path, function (n) {
                 if (job !== started) return
@@ -7357,11 +7644,13 @@ Item {
         var openWork = done.openWork || done.work
 
         if (done.kind === "catalog") {
-            var listed = ok ? Catalog.readCatalog(Catalog.utf8decode(bytes)) : null
+            var doc = ok ? Catalog.readJson(Catalog.utf8decode(bytes)) : null
+            var listed = Catalog.readCatalog(doc)
             if (listed) {
                 clearRetryCatalog(done.cid)
                 rememberDownloaded(done.cid)
                 applyCatalogList(listed, done.cid, done.deliveredAt)
+                notePacks(Catalog.listedPacks(doc))
             } else {
                 log("catalog " + done.cid + " could not be read: " + (why || "empty"))
                 if (done.cid && !done.inlineApplied) {
@@ -7520,7 +7809,7 @@ Item {
             done("Could not save the file from LEZ.")
             return
         }
-        call("parallel_shelf_core", "fetchLezToDir",
+        return call("parallel_shelf_core", "fetchLezToDir",
              [cid, "", Catalog.FILE_BYTES_MAX], function (r) {
             var f = Catalog.readLezFile(r)
             if (!f.ok) {
@@ -7535,7 +7824,7 @@ Item {
                 files.rememberCoreDataDir(f.path)
             files.remember(f.path, f.size)
             done("", f.path, f.size, f.sha256, f.filename, f.contentType, f.source)
-        }, 180000)
+        }, webTimeoutMs)
     }
 
     function fetchFromChain(work, mode, saveDest) {
@@ -7552,6 +7841,7 @@ Item {
             return
         }
         var gen = ++chainReadGen
+        dropWeb(chainReadCall)
         chainFallbackWatch.stop()
         openWatch.stop()
         holdLoading = false
@@ -7559,7 +7849,7 @@ Item {
             saveProgress = Math.max(saveProgress, 0.15)
         } else {
             fetchProgress = 0.15
-            fetchStatusChanged(work, "Fetching from LEZ… (verified piece by piece)")
+            fetchStatusChanged(work, "Fetching from LEZ, the Logos Execution Zone. Every piece is checked.")
         }
 
         function stale() {
@@ -7583,7 +7873,7 @@ Item {
         }
 
         log("fetch from LEZ cid=" + work.cid + " chain=" + chainCid + " mode=" + mode)
-        lezToTempFile(chainCid, function (lezErr, tempPath, byteLen, lezSha) {
+        chainReadCall = lezToTempFile(chainCid, function (lezErr, tempPath, byteLen, lezSha) {
             if (stale()) return
             if (lezErr) {
                 failChain(lezErr)
@@ -7676,6 +7966,7 @@ Item {
 
     function cancelChainFetch() {
         chainFetchGen++
+        dropWeb(chainFetchCall)
         fetchingChain = false
         chainFetchStatus = ""
         chainFetchProgress = 0
@@ -7701,7 +7992,7 @@ Item {
                 return
             }
             if (byteLen > Catalog.FILE_BYTES_MAX) {
-                failAddFetch("It is larger than Parallel Shelf will open.")
+                failAddFetch(Catalog.TOO_LARGE)
                 return
             }
             files.readPiece(tempPath, 0, Math.min(512, byteLen), function (head) {
@@ -7777,9 +8068,9 @@ Item {
 
     function fetchLezForAdd(gen, lezCid, lnsName) {
         if (gen !== chainFetchGen || !fetchingChain) return
-        chainFetchStatus = "Fetching from LEZ… (verified piece by piece)"
+        chainFetchStatus = "Fetching from LEZ, the Logos Execution Zone. Every piece is checked."
         chainFetchProgress = 0.2
-        lezToTempFile(lezCid, function (lezErr, tempPath, byteLen, sha, filename, contentType, source) {
+        chainFetchCall = lezToTempFile(lezCid, function (lezErr, tempPath, byteLen, sha, filename, contentType, source) {
             if (gen !== chainFetchGen || !fetchingChain) return
             if (lezErr) {
                 failAddFetch(lezErr)
@@ -7798,7 +8089,10 @@ Item {
             var slash = tempPath.lastIndexOf("/")
             var finalPath = tempPath.substring(0, slash + 1) + resolvedName
             files.commitVerifiedFile(tempPath, finalPath, sha, function (verifiedPath, vErr) {
-                if (gen !== chainFetchGen || !fetchingChain) return
+                if (gen !== chainFetchGen || !fetchingChain) {
+                    discardStagedPath(verifiedPath)
+                    return
+                }
                 if (!verifiedPath) {
                     failAddFetch(vErr || "This file failed its SHA-256 check.")
                     return
@@ -7818,11 +8112,11 @@ Item {
         if (sharing || fetchingChain) return
         var parsed = Catalog.classifyAddInput(rawInput)
         if (parsed.kind === "empty") {
-            chainFetchFailed("Enter an LNS name or a chain CID.")
+            chainFetchFailed(Catalog.ENTER_NAME)
             return
         }
         if (parsed.kind === "invalid") {
-            chainFetchFailed("Enter a valid LNS name (lowercase letters, digits, hyphens) or CID.")
+            chainFetchFailed("That is neither an LNS name (lowercase letters, digits, hyphens) nor a CID.")
             return
         }
         var gen = ++chainFetchGen
@@ -7900,6 +8194,25 @@ Item {
         if (typeof done !== "function") return
         call("parallel_shelf_core", "openAccessByDoi", [String(doi || "")], function (r) {
             done(Catalog.readOpenAccessDoi(r))
+        }, 45000)
+    }
+
+    // Open-access papers by title or author: one OpenAlex search per call. Each row is a paper as
+    // openAccessByDoi gives it, with every open copy it lists, so nothing is asked again for a row.
+    function openAccessSearch(words, limit, done) {
+        if (typeof done !== "function") return
+        call("parallel_shelf_core", "openAccessSearch", [String(words || ""), String(limit || "")], function (r) {
+            done(Catalog.readOpenAccessSearch(r))
+        }, 45000)
+    }
+
+    // ---- Parallel Wiki, for the room's wiki computer ------------------------
+
+    // One page of parallelwiki.org as plain blocks (Catalog.readWiki), by its path: "/", "/recent", "/wiki/articles/...".
+    function wikiRead(path, done) {
+        if (typeof done !== "function") return
+        call("parallel_shelf_core", "wikiRead", [String(path || "/")], function (r) {
+            done(Catalog.readWiki(r))
         }, 45000)
     }
 
@@ -8087,7 +8400,10 @@ Item {
             var slash = f.path.lastIndexOf("/")
             var finalPath = f.path.substring(0, slash + 1) + resolvedName
             files.commitVerifiedFile(f.path, finalPath, f.sha256, function (verifiedPath, vErr) {
-                if (gen !== chainFetchGen || !fetchingChain) return
+                if (gen !== chainFetchGen || !fetchingChain) {
+                    discardStagedPath(verifiedPath)
+                    return
+                }
                 if (!verifiedPath) {
                     failFreeBookFetch(vErr || "This file failed its SHA-256 check.", fallbackLanding)
                     return
@@ -8113,7 +8429,7 @@ Item {
         if (kind === "gutenberg") {
             chainFetchStatus = "Downloading from Project Gutenberg…"
             chainFetchProgress = 0.2
-            call("parallel_shelf_core", "fetchGutenbergToDir", [String(idOrUrls || "")], function (r) {
+            chainFetchCall = call("parallel_shelf_core", "fetchGutenbergToDir", [String(idOrUrls || "")], function (r) {
                 if (gen !== chainFetchGen || !fetchingChain) return
                 var f = Catalog.readFreeBookFile(r, "Project Gutenberg")
                 if (!f.ok) {
@@ -8121,7 +8437,7 @@ Item {
                     return
                 }
                 commitDownloaded(f, "Project Gutenberg")
-            }, 180000)
+            }, webTimeoutMs)
             return
         }
 
@@ -8131,9 +8447,7 @@ Item {
                 ? String(format) : "auto"
             chainFetchStatus = "Downloading from the Internet Archive…"
             chainFetchProgress = 0.2
-            // The core reads the book's details (30 s), then downloads with a 180 s idle timeout
-            // that restarts as bytes arrive; 10 minutes covers a 30 MB PDF on a slow line.
-            call("parallel_shelf_core", "fetchArchiveToDir", [iaId, iaFormat], function (r) {
+            chainFetchCall = call("parallel_shelf_core", "fetchArchiveToDir", [iaId, iaFormat], function (r) {
                 if (gen !== chainFetchGen || !fetchingChain) return
                 var f = Catalog.readFreeBookFile(r, Catalog.FREE_IA_SOURCE)
                 if (!f.ok) {
@@ -8141,11 +8455,14 @@ Item {
                     return
                 }
                 commitDownloaded(f, Catalog.FREE_IA_SOURCE)
-            }, 600000)
+            }, webTimeoutMs)
             return
         }
 
-        var urls = Array.isArray(idOrUrls) ? idOrUrls.slice() : (idOrUrls ? [String(idOrUrls)] : [])
+        // (a list that came through a QML model is no Array any more, but it still counts and indexes)
+        var urls = []
+        if (idOrUrls && typeof idOrUrls === "object") { for (var u = 0; u < idOrUrls.length; u++) urls.push(String(idOrUrls[u] || "")) }
+        else if (idOrUrls) urls.push(String(idOrUrls))
         if (!urls.length) {
             failFreeBookFetch(Catalog.FREE_DOI_NO_COPY, fallbackLanding)
             return
@@ -8163,7 +8480,7 @@ Item {
                 ? ("Downloading PDF (" + (idx + 1) + " of " + urls.length + ")…")
                 : "Downloading PDF…"
             chainFetchProgress = 0.2
-            call("parallel_shelf_core", "fetchPdfUrlToDir",
+            chainFetchCall = call("parallel_shelf_core", "fetchPdfUrlToDir",
                  [String(urls[idx] || ""), cleanTitle], function (r) {
                 if (gen !== chainFetchGen || !fetchingChain) return
                 var f = Catalog.readFreeBookFile(r, "OpenAlex (open access)")
@@ -8174,7 +8491,7 @@ Item {
                     return
                 }
                 commitDownloaded(f, "OpenAlex (open access)")
-            }, 180000)
+            }, webTimeoutMs)
         }
         tryPdf(0)
     }
@@ -8989,15 +9306,175 @@ Item {
             nextCover.run()
     }
 
+    // ---- Cover packs (catalog.js) -----------------------------------------
+    // One at a time, only for books here without a picture, and each once: a
+    // pack stays on this computer. With the privacy switch on it comes through
+    // the mixnet or not at all.
+
+    property var packOf: new Map()      // book CID -> [pack CID, size]
+    property var packTries: ({})        // pack CID -> tries; 3: not again
+    property var packLooked: ({})       // book CID: its pack was read
+    property string packNow: ""         // the pack being fetched
+    property double packRestUntil: 0    // when one that did not come is asked for again
+    property var packing: null          // the books of the pack being sent
+    property int packsRead: 0           // 20 at most: covers stay in memory
+    property int packStepMs: 3000
+    property int packAgainMs: 600000
+    property int packSendMs: 180000
+
+    // The bookcases fetch the covers of the cards they show. In the room there are none: packs only.
+    property bool cardsShown: true
+    onCardsShownChanged: if (!cardsShown) packFetch.start()
+
+    function sentPacks() { return parsedSaved("packs", saved.packs || "[]", []) }
+
+    // packs: book CID -> [pack CID, size], as somebody's list says. Not asked
+    // about your own books. The first one counts, until it does not come or turns out bad.
+    function notePacks(packs) {
+        var shelf = indexOfWorks().byCid
+        packs.forEach(function (pack, cid) {
+            var had = packOf.get(cid)
+            if (shelf.has(cid) && !isMine(shelf.get(cid)) && !(packTries[pack[0]] >= 3)
+                    && (!had || (packTries[had[0]] > 0 && had[0] !== packNow))) packOf.set(cid, pack)
+        })
+        if (!packNow && !packFetch.running) packFetch.start()
+    }
+
+    function fetchNextPack() {
+        if (packNow || packsRead >= 20 || (privacy && mixnetOff)) return
+        // One that did not come waits behind the others: its sharer may be offline.
+        var pack = null, tries = 3
+        works.forEach(function (w) {
+            var one = packOf.get(w.cid), tried = one && packTries[one[0]] || 0
+            if (one && tried < tries && !w.coverPng && !(w.cover && !privacy && cardsShown)
+                    && !packLooked[w.cid] && !isMine(w) && !hasDrawnCover(w.cid)) { pack = one; tries = tried }
+        })
+        if (!pack) return
+        if (tries && Date.now() < packRestUntil) {
+            packFetch.interval = packRestUntil - Date.now()
+            packFetch.restart()
+            return
+        }
+        var cid = packNow = pack[0]
+        packTries[cid] = tries + 1
+        if (!storedSizes[cid]) storedSizes[cid] = pack[1]
+        function next(wait) {
+            packNow = ""
+            packFetch.interval = wait
+            packFetch.restart()
+        }
+        fetchCatalogCover(cid, function (path) {
+            if (!path) { packRestUntil = Date.now() + packAgainMs; next(packStepMs); return }
+            files.readAll(path, 0, function () {}, function (bytes) {
+                takePack(cid, bytes)
+                next(packStepMs)
+            })
+        })
+    }
+
+    function takePack(cid, bytes) {
+        packsRead++
+        var covers = Catalog.readCoverPack(String(bytes || "")), shelf = indexOfWorks().byCid, fresh = []
+        packTries[cid] = covers ? 0 : 3
+        packOf.forEach(function (pack, book) {
+            if (pack[0] !== cid) return
+            packLooked[book] = !!covers
+            if (!covers || !covers.has(book)) packOf.delete(book)
+        })
+        if (covers) covers.forEach(function (png, book) {
+            var w = shelf.get(book)
+            if (w && !w.coverPng) fresh.push(Object.assign({}, w, { coverPng: png }))
+        })
+        stampLog(covers ? "Small covers for " + fresh.length + " books came in one pack."
+                        : "A pack of small covers was damaged and is not used.")
+        if (fresh.length) applyCatalogList(fresh, "", 0, true)
+    }
+
+    // The covers here that no pack holds yet. A small last pack is made anew
+    // with them; so is one with a book you no longer share, or that is getting old (packsDue).
+    function sendPack() {
+        if (storageState !== "running" || !hasAnnounceWorks) return
+        if (catalogBusy || shareActive || stoppingShare || job) { packSend.restart(); return }
+        var packs = sentPacks(), sent = worksToSend(), gone = []
+        var here = function (w) { return w.coverPng && !isPrivate(w.cid) && !Catalog.inlineCoverLooksBlank(w.coverPng) }
+        packs = packs.filter(function (p) {
+            if (!p[2].some(isWithdrawnCid) && !packsDue[p[0]]) return true
+            gone.push(p)
+            return false
+        })
+        var held = {}
+        packs.forEach(function (p) { p[2].forEach(function (cid) { held[cid] = true }) })
+        gone.forEach(function (p) { p[2].forEach(function (cid) { packOf.delete(cid) }) })
+        // A book you share on goes in although somebody else's pack has it: theirs can go offline.
+        var books = sent.filter(function (w) { return here(w) && !held[w.cid] && (!packOf.has(w.cid) || isKept(w)) })
+        if (!books.length && !gone.length) return
+        var last = packs[packs.length - 1]
+        var again = last ? sent.filter(function (w) { return here(w) && last[2].indexOf(w.cid) >= 0 }) : []
+        if (books.length && last && again.length === last[2].length && again.length + books.length <= Catalog.PACK_BOOKS_MAX) {
+            books = again.concat(books)
+            gone.push(packs.pop())
+        }
+        books = books.slice(0, Catalog.PACK_BOOKS_MAX)
+        packing = { books: books.map(function (w) { return w.cid }), packs: packs, gone: gone, size: 0 }
+        if (!books.length) { packSent(""); return }
+        var text = Catalog.coverPack(books)
+        packing.size = text.length
+        catalogShareGen = 0
+        uploadList("parallel-shelf-covers.json", text, Math.max(200, lib.catalogTimeoutMs))
+    }
+
+    // cid: "" when it did not get through; the old packs then stay.
+    function packSent(cid) {
+        var sent = packing
+        packing = null
+        catalogWatch.stop()
+        catalogChunkWatch.stop()
+        catalogBusy = false
+        catalogSession = ""
+        catalogChunkGen = 0
+        catalogGen++
+        if (cid || !sent.size) {
+            if (cid) {
+                sent.packs.push([cid, sent.size, sent.books])
+                noteStored(cid, "parallel-shelf-covers.json")
+            }
+            packsDue = {}
+            saved.packs = JSON.stringify(sent.packs)
+            sent.books.forEach(function (book) { packOf.set(book, [cid, sent.size]) })
+            sent.gone.forEach(function (p) { if (p[0] !== cid) call("storage_module", "setAdvertise", [p[0], false], function () {}) })
+            packSend.start()
+            publishCatalog(catalogStaleAllowEmpty)
+        } else if (catalogStale) publishCatalog(catalogStaleAllowEmpty)
+    }
+
+    // Stops a download nobody asked for, unless you want that same file by now.
+    function stopDownload(cid) {
+        if (findInFlightJob(cid) || privateFetches[cid]) return
+        call("storage_module", "downloadCancel", [cid], function () {})
+    }
+
+    // The cover's file when it lies whole on this disk, "" when not. Asks nobody for it.
+    function heldCover(coverCid, done) {
+        coverCid = Catalog.cleanText(coverCid, 200)
+        var dest = coverCid && files && !coverFetches[coverCid] ? coverDestPath(coverCid) : ""
+        if (!dest) { done(""); return }
+        files.coreFileSize(dest, function (r) {
+            done(r && r.ok && coverWhole(coverCid, Number(r.value)) ? dest : "")
+        }, 4000)
+    }
+
+    // Also fetches a cover pack (packNow).
     function fetchCatalogCover(coverCid, done) {
         if (typeof done !== "function") return
         coverCid = Catalog.cleanText(coverCid, 200)
+        var pack = coverCid === packNow, most = pack ? Catalog.PACK_BYTES_MAX : coverMaxBytes
+        var hidden = false              // it comes through the mixnet
         if (!coverCid) {
             done("")
             return
         }
         var dest = coverDestPath(coverCid)
-        if (!dest || !files || storedSizes[coverCid] > coverMaxBytes) {
+        if (!dest || !files || storedSizes[coverCid] > most) {
             done("")
             return
         }
@@ -9010,7 +9487,7 @@ Item {
         // the shelf preload ask again often; only the retry schedule
         // (15 s, 45 s, then every 2 min) downloads it again.
         var dueAt = coverRetryDue ? Number(coverRetryDue[coverCid] || 0) : 0
-        if (dueAt > Date.now() && !coverWhole(coverCid, files.fileSize(dest))) {
+        if ((dueAt > Date.now() || (privacy && !pack && coversHeld[coverCid])) && !coverWhole(coverCid, files.fileSize(dest))) {
             done("")
             return
         }
@@ -9020,6 +9497,7 @@ Item {
         coverFetches = next
         var coverSettled = false
         var coverSlotClaimed = false
+        var routeFound = false
 
         // fresh: the cover was just downloaded. One already on disk is not
         // news: announcing it made every card ask again, find it again, and
@@ -9041,11 +9519,11 @@ Item {
             }
             if (path) {
                 clearCoverRetry(coverCid)
-                if (fresh) {
+                if (fresh && !pack) {
                     stampLog("Cover arrived for " + bookPhraseForCid(coverCid) + ".")
                     catalogCoverReady(coverCid)
                 }
-            } else {
+            } else if (!pack && !coversHeld[coverCid]) {
                 stampLog("Could not fetch a cover for " + bookPhraseForCid(coverCid) + ".")
             }
             var i
@@ -9064,7 +9542,14 @@ Item {
 
         function failCover(timedOut) {
             settle("", false, !!timedOut)
-            scheduleCoverRetry(coverCid)
+            if (!pack) scheduleCoverRetry(coverCid)
+        }
+
+        function heldBack() {
+            if (!privacy || pack) return false
+            coversHeld[coverCid] = true
+            settle("")
+            return true
         }
 
         // Storage writes the file piece by piece. Without its size, the file
@@ -9072,6 +9557,11 @@ Item {
         function pollUntil(t0, before) {
             if (coverSettled)
                 return
+            if (privacy && !hidden) {   // switched on meanwhile
+                stopDownload(coverCid)
+                if (!heldBack()) settle("")
+                return
+            }
             if (shareActive) {
                 // Pause disk polling while a share is active; resume via retry after share ends.
                 failCover(false)
@@ -9079,7 +9569,7 @@ Item {
             }
             files.coreFileSize(dest, function (r) {
                 var n = Number(r && r.ok ? r.value : -1)
-                if (n > coverMaxBytes || storedSizes[coverCid] > coverMaxBytes) {
+                if (n > most || storedSizes[coverCid] > most) {
                     storedSizes[coverCid] = Math.max(n, storedSizes[coverCid] || 0)
                     log("cover " + coverCid + " is too big: stopped")
                     stopDownload(coverCid)
@@ -9093,12 +9583,12 @@ Item {
                 }
                 if (n > before)
                     t0 = Date.now()
-                if (Date.now() - t0 >= lib.coverTimeoutMs) {
+                if (Date.now() - t0 >= (hidden ? lib.privateStallMs : lib.coverTimeoutMs)) {
                     stopDownload(coverCid)
                     failCover(true)
                     return
                 }
-                afterMs(400, function () { pollUntil(t0, n) })
+                afterMs(hidden ? lib.fetchPollIntervalMs : 400, function () { pollUntil(t0, n) })
             }, 4000)
         }
 
@@ -9108,6 +9598,7 @@ Item {
             // look on disk again (core answers by then) and download only a
             // cover that is really missing. Still down at the deadline: fail
             // and retry as before.
+            if (heldBack()) return
             if (storageState !== "running") {
                 waitForStorage(function () {
                     if (coverSettled) return
@@ -9122,7 +9613,19 @@ Item {
                 return
             }
             function go() {
-                if (coverSettled) return
+                if (coverSettled || heldBack()) return
+                hidden = pack && privacy
+                var early = hidden ? storageStartedAt + privateWarmUpMs - Date.now() : 0
+                if (early > 0) { afterMs(early, go); return }
+                if (hidden && !routeFound) {
+                    stampLog("Looking for a pack of small covers through the mixnet.")
+                    findRoute(coverCid, function (found) {
+                        routeFound = found
+                        if (found) go()
+                        else failCover()
+                    })
+                    return
+                }
                 if (!Catalog.canStartBackgroundStorage({
                         storageRunning: storageState === "running",
                         shareActive: shareActive,
@@ -9138,18 +9641,23 @@ Item {
                     return
                 }
                 coverSlotClaimed = true
-                stampLog("Fetching a cover for " + bookPhraseForCid(coverCid) + ".")
+                stampLog(pack ? "Fetching a pack of small covers" + (hidden ? " through the mixnet." : ".")
+                              : "Fetching a cover for " + bookPhraseForCid(coverCid) + ".")
+                privateAsking = privateAsking || hidden
                 call("storage_module", "downloadToUrl",
-                     [coverCid, dest, false, Catalog.BLOCK, false, true], function (accepted) {
+                     [coverCid, dest, false, Catalog.BLOCK, hidden, !hidden], function (accepted) {
+                    if (hidden) privateAsking = false
                     if (coverSettled)
                         return
+                    // It takes minutes: other work goes on meanwhile.
+                    if (hidden && coverSlotClaimed) { coverSlotClaimed = false; releaseBgStorageSlot(coverCid) }
                     if (accepted && (accepted.ok || Catalog.alreadyInitialized(accepted.error))) {
                         pollUntil(Date.now(), -1)
                         return
                     }
                     var err = accepted && accepted.error ? String(accepted.error) : ""
                     failCover(Catalog.isTimeoutError(err) || Catalog.isNoAnswerError(err))
-                }, Math.max(200, lib.coverTimeoutMs + 2000))
+                }, hidden ? 120000 : Math.max(200, lib.coverTimeoutMs + 2000))
             }
             if (shareActive) {
                 pendingCoverQueue = pendingCoverQueue.concat([{ cid: coverCid, run: startDownload }])
@@ -9225,21 +9733,25 @@ Item {
             if (forThisShare) armShareWatch("catalog")
             return
         }
-        catalogBusy = true
         catalogHeld = listHeld
         listHeld = 0
         catalogStale = false
         catalogStaleAllowEmpty = false
         catalogShareGen = forThisShare ? shareGen : 0
         catalogCount = works.length
-        catalogParts = Catalog.split(Catalog.catalogDocument(worksToSend()), 60000)
+        if (forThisShare) armShareWatch("catalog")
+        uploadList("parallel-shelf.json", Catalog.catalogDocument(worksToSend(), null, packOf),
+                   Math.max(200, forThisShare ? lib.shareTimeoutMs : lib.catalogTimeoutMs))
+    }
+
+    function uploadList(name, text, stepMs) {
+        catalogBusy = true
+        catalogParts = Catalog.split(text, 60000)
         catalogPart = 0
         var initGen = ++catalogGen
-        var stepMs = Math.max(200, forThisShare ? lib.shareTimeoutMs : lib.catalogTimeoutMs)
         catalogWatch.interval = stepMs
         catalogWatch.restart()
-        if (forThisShare) armShareWatch("catalog")
-        call("storage_module", "uploadInit", ["parallel-shelf.json", Catalog.BLOCK, true], function (opened) {
+        call("storage_module", "uploadInit", [name, Catalog.BLOCK, true], function (opened) {
             if (initGen !== catalogGen || !catalogBusy) return
             catalogWatch.stop()
             if (!opened.ok || !opened.value) {
@@ -9279,7 +9791,7 @@ Item {
         catalogChunkGen = 0
         catalogChunkWatch.stop()
         if (p.success === false) {
-            catalogFailed(p.error || "A piece of the catalog did not upload.", Catalog.isTimeoutError(p.error))
+            catalogFailed(p.error || "A piece of the catalogue did not upload.", Catalog.isTimeoutError(p.error))
             return
         }
         commitCatalogPart(gen)
@@ -9328,6 +9840,7 @@ Item {
     }
 
     function catalogPublished(cid) {
+        if (packing) { packSent(cid); return }
         catalogWatch.stop()
         catalogChunkWatch.stop()
         catalogFailures = 0
@@ -9366,6 +9879,7 @@ Item {
     function catalogFailed(why, timedOut) {
         if (!catalogBusy) return
         log("catalog upload: " + why)
+        if (packing) { packSent(""); return }
         catalogFailures++
         catalogBusy = false
         catalogSession = ""
@@ -9402,13 +9916,15 @@ Item {
 
     // ---- Stopping a share -------------------------------------------------
 
+    readonly property string stopNotRemoved: "Logos Storage did not delete its copy."
+
     function onRemoveDone(p) {
         if (!stoppingShare || !stoppingCid) return
         var evCid = p && p.cid ? Catalog.cleanText(String(p.cid), 200) : ""
         if (evCid && evCid !== stoppingCid) return
         stopRemoveWatch.stop()
         if (p && p.success === false && !Catalog.alreadyInitialized(p.error))
-            stopRemoveError = "Could not remove the stored copy"
+            stopRemoveError = stopNotRemoved
         var cb = _stopFinish
         _stopFinish = null
         if (typeof cb === "function") cb()
@@ -9417,7 +9933,7 @@ Item {
     function onStopRemoveTimeout() {
         if (!stoppingShare || !_stopFinish) return
         log("stopSharing remove timeout cid=" + stoppingCid)
-        stopRemoveError = "Could not remove the stored copy"
+        stopRemoveError = stopNotRemoved
         var cb = _stopFinish
         _stopFinish = null
         if (typeof cb === "function") cb()
@@ -9470,7 +9986,7 @@ Item {
         var shownWork = work ? (displayWork(work) || work) : null
         var title = shownWork && shownWork.title ? String(shownWork.title) : ""
         if (!work || !cid || !(isMine(work) || isKept(work))) {
-            stopShareDone(cid, title, false, "Only books you shared can be stopped.")
+            stopShareDone(cid, title, false, "This book is not on your shelf.")
             return
         }
         var gen = ++stopShareGen
@@ -9522,10 +10038,10 @@ Item {
                 _stopPublishDone = null
                 var ok = !remErr
                 var msg = remErr
-                    ? (remErr + ". Removed from your shelf.")
+                    ? ("“" + title + "” is off your shelf. " + remErr)
                     : (published
                        ? ("Stopped sharing “" + title + "”.")
-                       : ("Stopped sharing “" + title + "”. Removed from your shelf."))
+                       : ("Stopped sharing “" + title + "”. Others will see it go once the new list has been sent."))
                 stopShareDone(cid, title, ok, msg)
             }
             function afterRetract() {
@@ -9562,7 +10078,7 @@ Item {
         }
         // Step 1: setAdvertise(cid, false), then remove(cid), wait on storageRemoveDone.
         if (storageState !== "running") {
-            stopRemoveError = "Could not remove the stored copy"
+            stopRemoveError = stopNotRemoved
             afterStorageRemove()
             return
         }
@@ -9575,7 +10091,7 @@ Item {
                 if (gen !== stopShareGen) return
                 if (rm && !rm.ok && !Catalog.alreadyInitialized(rm.error) && _stopFinish) {
                     stopRemoveWatch.stop()
-                    stopRemoveError = "Could not remove the stored copy"
+                    stopRemoveError = stopNotRemoved
                     var cb = _stopFinish
                     _stopFinish = null
                     cb()

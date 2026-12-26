@@ -84,6 +84,64 @@ Item {
             return person.shelf.uploadPanel.picker
         }
 
+        // What waits for the web does not keep the core: it is asked again until the answer is there.
+        function test_web_calls_run_beside_the_core() {
+            var ana = install({ iaSearchRows: [], holdFreeBookCalls: true }), lib = ana.shelf.library
+            tryVerify(function () { return lib.coreInFlight === 0 }, 5000)
+            var got = null, status = null, asked = 0
+            lib.iaSearch("whale", "", function (r) { got = r })
+            tryVerify(function () { return ana.basecamp.heldFreeBookSteps.length === 1 }, 5000, "on its way")
+            tryVerify(function () { return lib.coreInFlight === 0 }, 1000, "and the core is free")
+            wait(900)
+            compare(got, null)
+            compare(countCalls(ana, "parallel_shelf_core", "iaSearch"), 1, "asked for again, not started again")
+            flushFree(ana)
+            tryVerify(function () { return got !== null }, 3000, "the answer")
+            verify(got.ok, got.error)
+
+            // One that never answers is given up on.
+            got = null
+            lib.callWeb("parallel_shelf_core", "iaSearch", ["whale", "30"], function (raw) { got = Catalog.readResult(raw) }, 500)
+            tryVerify(function () { return got !== null }, 4000, "given up")
+            compare(got.ok, false)
+            compare(got.error, "parallel_shelf_core.iaSearch: no answer")
+        }
+
+        // Cancelled: the core stops the download and deletes its file. An older core goes on to the end;
+        // the file it brings then is deleted.
+        function test_a_cancelled_download_leaves_no_file_data() {
+            return [{ tag: "core stops it", errands: true }, { tag: "older core", errands: false }]
+        }
+        function test_a_cancelled_download_leaves_no_file(row) {
+            var ana = install({ gutenbergFiles: { "1342": { base64: "Ym9vaw==", filename: "Pride and Prejudice - pg1342.epub",
+                                contentType: "application/epub+zip", source: "Project Gutenberg" } },
+                                holdFreeBookCalls: true, errands: row.errands }), lib = ana.shelf.library
+            lib.startFreeBookFetch("gutenberg", "1342", "Pride and Prejudice", "Jane Austen", "", false, "")
+            tryVerify(function () { return ana.basecamp.heldFreeBookSteps.length === 1 }, 5000, "on its way")
+            var before = ana.basecamp.discardCalls.length
+            lib.cancelChainFetch()
+            compare(lib.fetchingChain, false)
+            if (row.errands) {
+                tryVerify(function () { return ana.basecamp.errandsCancelled === 1 }, 3000, "the core is told")
+                wait(1200)
+                tryVerify(function () { return lib.coreInFlight === 0 }, 3000, "and is free")
+            }
+            ana.basecamp.flushFreeBookCalls()
+            if (!row.errands)
+                tryVerify(function () { return ana.basecamp.discardCalls.length === before + 1 }, 3000, "its late file is deleted")
+            compare(lib.fetchedForAdd, "", "and nothing lands in the form")
+            compare(lib.webWaiting.size, 0)
+        }
+
+        // The view can be newer than the core: that one is asked the old way.
+        function test_an_older_core_still_gets_the_books() {
+            var ana = install({ iaSearchRows: [], errands: false }), got = null
+            ana.shelf.library.iaSearch("whale", "", function (r) { got = r })
+            tryVerify(function () { return got !== null }, 5000, "an answer")
+            verify(got.ok, got.error)
+            compare(countCalls(ana, "parallel_shelf_core", "iaSearch"), 1)
+        }
+
         function test_gutenberg_search_get_fills_add_form_and_enables_share() {
             var rows = [
                 { id: 1342, title: "Pride and Prejudice", authors: "Austen, Jane, 1775-1817", language: "en", issued: "1998-06-01" },
@@ -1726,7 +1784,7 @@ Item {
             fb.close()
             compare(fb.iaInfoInFlight, 0, "in-flight counter cleared on close")
             ana.basecamp.flushIaFiles()
-            wait(50)
+            tryVerify(function () { return ana.shelf.library.iaFilesCache["cached_ia_book"] !== undefined }, 3000, "the late reply is kept for the next search")
             compare(Object.keys(fb.iaFileInfo).length, 0, "late iaFiles reply ignored after close")
 
             // 2. Re-open and start search for "other", then start a new search for "cached" while "other" is in flight.

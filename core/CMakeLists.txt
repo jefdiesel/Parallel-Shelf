@@ -38,10 +38,20 @@ logos_module(
         src/parallel_shelf_core_impl.h
         src/parallel_shelf_core_impl.cpp
         src/path_guard.h
+        src/room_window.h
+        src/pointer.h
+        src/sound.h
+        src/party_music.h
+        src/sound_player.h
+        src/recorded_voice.h
+        src/extras.h
+        src/cat_voice.h
         src/file_read.h
         src/version.h
         src/seed.h
+        src/errands.h
         src/free_books.h
+        src/parallel_wiki.h
         src/incoming.h
         src/lez_network.h
         src/lez_file.h
@@ -50,6 +60,7 @@ logos_module(
         src/epub.h
         src/pdf_text.h
         src/file_meta.h
+        src/node_files.h
     INCLUDE_DIRS src
 )
 
@@ -57,6 +68,21 @@ if(TARGET ${MODULE_NAME}_plugin)
     target_link_libraries(${MODULE_NAME}_plugin PRIVATE ZLIB::ZLIB Qt6::Network ${PARALLELSHELF_ZSTD_TARGET})
 elseif(TARGET ${MODULE_NAME})
     target_link_libraries(${MODULE_NAME} PRIVATE ZLIB::ZLIB Qt6::Network ${PARALLELSHELF_ZSTD_TARGET})
+endif()
+
+# The room's sounds on a Mac (src/sound_player.h). Left out, the core would still link and then fail with the first
+# sound, so a target that is not found stops the build. (The module builder names it <name>_module_plugin.)
+if(APPLE)
+    set(PARALLELSHELF_SOUND_LINKED FALSE)
+    foreach(t ${MODULE_NAME}_module_plugin ${MODULE_NAME}_plugin ${MODULE_NAME})
+        if(TARGET ${t} AND NOT PARALLELSHELF_SOUND_LINKED)
+            target_link_libraries(${t} PRIVATE "-framework AudioToolbox")
+            set(PARALLELSHELF_SOUND_LINKED TRUE)
+        endif()
+    endforeach()
+    if(NOT PARALLELSHELF_SOUND_LINKED)
+        message(FATAL_ERROR "The core's target was not found: AudioToolbox is not linked.")
+    endif()
 endif()
 
 # Do not find_package Qt6 Pdf or WebEngine. Linking those into this

@@ -117,7 +117,7 @@ Item {
 
             var warning = findNamed(upload, "shelf.add.warning")
             verify(warning !== null)
-            verify(warning.text.indexOf("You can stop sharing later, but copies people already downloaded stay with them.") >= 0)
+            verify(warning.text.indexOf("You can stop sharing later, but copies already fetched stay with their readers.") >= 0)
 
             var epubPath = dir + "/pride-and-prejudice-pg1342-noimages.epub"
             upload.setSource(epubPath)
@@ -290,7 +290,7 @@ Item {
             compare(dlg.authorInput.text, "Original Author")
             var explain = findNamed(dlg, "shelf.edit.explain")
             verify(explain !== null)
-            compare(explain.text, "Changes show only on this computer. Other people still see the title it was shared with.")
+            compare(explain.text, "Changes show only on this machine. Other readers still see the title it was shared with.")
 
             dlg.titleInput.text = "Corrected Title"
             dlg.authorInput.text = "Corrected Author"
@@ -456,9 +456,11 @@ Item {
 
             // Re-announce went out without anaCid.
             verify(network.history.length > historyBefore, "re-announce sent")
-            var latestMsg = network.history[network.history.length - 1]
-            var latestAnn = Catalog.readAnnouncement(latestMsg.body)
-            verify(latestAnn !== null && latestAnn.cid.length > 0, "new catalog CID announced")
+            var latestAnn = null                            // (8 s after the list before it)
+            tryVerify(function () {
+                latestAnn = Catalog.readAnnouncement(network.history[network.history.length - 1].body)
+                return latestAnn !== null && latestAnn.cid.length > 0
+            }, 12000, "new catalog CID announced")
             var latestCat = Catalog.readCatalog(network.files[latestAnn.cid])
             verify(latestCat !== null)
             for (i = 0; i < latestCat.length; i++)
@@ -514,7 +516,7 @@ Item {
             mouseClick(stopDlg.confirmButton)
 
             tryVerify(function () { return stopDlg.finished }, 5000, "Stop sharing finished after timeout")
-            verify(stopDlg.resultText.indexOf("Could not remove the stored copy") >= 0)
+            verify(stopDlg.resultText.indexOf("Logos Storage did not delete its copy") >= 0)
             tryVerify(function () { return ana.shelf.shownMine.length === 0 }, 2000, "book still removed from shelf after timeout")
             compare(Catalog.isWithdrawn(ana.shelf.library.savedWithdrawn, cid), true)
         }

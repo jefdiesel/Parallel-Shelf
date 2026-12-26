@@ -1,6 +1,6 @@
 import QtQuick 2.15
 
-// The drop folder in the Dashboard: turn it on, and the list of its books.
+// The drop folder in the List of Books: turn it on, and the list of its books.
 Column {
     id: panel
 
@@ -20,13 +20,13 @@ Column {
             if (!d.looked) return "Looking in the folder…"
             if (!d.review.count)
                 return "There are no new books in it. If the folder is not there yet, make it: " + d.folder
-            return "Everyone will be able to get the books you tick. Check the titles and authors: they come from the files. "
+            return "Every reader will be able to get the books you tick, and whoever fetches one sees this machine's network address. Tick only works you have the right to share. Check the titles and authors: they come from the files. "
                 + "Books you leave out are not asked about again. "
                 + (d.askFirst ? "Books you put in later wait here for you." : "Books you put in later are shared by themselves.")
         }
         if (!d.on)
             return "Put books in the folder “" + d.folderName + "” in your home folder, also over SSH, and they are shared by themselves while Parallel Shelf is open. "
-                + "Made for a computer that is always on. You see the list before anything is shared."
+                + "Put in only works you have the right to share. Made for a machine that is always on. You see the first list before anything is shared."
         var parts = ["On", books(d.added) + " added"]
         if (d.skipped) parts.push(d.skipped + " skipped")
         var waiting = d.queue.length + (d.job ? 1 : 0)
@@ -36,10 +36,10 @@ Column {
     }
 
     Text {
-        text: "Drop folder"
+        text: Lang.t("Drop folder")
         color: panel.pal.ink
         font.pixelSize: 16
-        font.family: "Georgia"
+        font.family: panel.pal && panel.pal.display ? panel.pal.display : "Georgia"
     }
     ShelfText {
         objectName: "shelf.dashboard.dropText"
@@ -48,7 +48,7 @@ Column {
         textFormat: Text.PlainText
         color: panel.pal.mute
         font.pixelSize: 13
-        text: panel.stateText()
+        text: Lang.t(panel.stateText())
     }
 
     Flow {
@@ -61,8 +61,8 @@ Column {
             pal: panel.pal
             compact: true
             primary: panel.listing
-            text: !panel.drop ? "" : !panel.listing ? (panel.drop.on ? "Turn off" : "Turn on")
-                : panel.drop.picked ? "Share " + panel.books(panel.drop.picked) : panel.drop.on ? "Leave these out" : "Turn on"
+            text: Lang.t(!panel.drop ? "" : !panel.listing ? (panel.drop.on ? "Turn off" : "Turn on")
+                : panel.drop.picked ? "Share " + panel.books(panel.drop.picked) : panel.drop.on ? "Leave these out" : "Turn on")
             onClicked: {
                 if (panel.listing) panel.drop.approve()
                 else if (panel.drop.on) panel.drop.setOn(false)
@@ -74,7 +74,7 @@ Column {
             visible: panel.listing
             pal: panel.pal
             compact: true
-            text: panel.drop && panel.drop.on ? "Turn off" : "Cancel"
+            text: Lang.t(panel.drop && panel.drop.on ? "Turn off" : "Cancel")
             onClicked: panel.drop.on ? panel.drop.setOn(false) : panel.drop.cancelReview()
         }
         ShelfCheck {
@@ -83,7 +83,7 @@ Column {
             height: 44
             pal: panel.pal
             checked: !!panel.drop && panel.drop.askFirst
-            text: "Ask me before sharing books I put in later"
+            text: Lang.t("Ask me before sharing books I put in later")
             onToggled: panel.drop.askFirst = !panel.drop.askFirst
         }
     }
@@ -94,8 +94,8 @@ Column {
         width: parent.width
         pal: panel.pal
         checked: visible && panel.drop.picked === panel.drop.review.count
-        text: panel.drop ? panel.drop.picked + " of " + panel.books(panel.drop.review.count) + " ticked"
-                           + (panel.drop.unread.length ? "  ·  reading titles, " + panel.drop.unread.length + " to go" : "") : ""
+        text: Lang.t(panel.drop ? panel.drop.picked + " of " + panel.books(panel.drop.review.count) + " ticked"
+                           + (panel.drop.unread.length ? "  ·  reading titles, " + panel.drop.unread.length + " to go" : "") : "")
         onToggled: panel.drop.pickAll(!checked)
     }
 
@@ -140,7 +140,7 @@ Column {
                     objectName: "shelf.drop.title"
                     width: fields.each
                     pal: panel.pal
-                    placeholder: "Title"
+                    placeholder: Lang.t("Title")
                     text: row.title
                     onTextChanged: if (editing) panel.drop.change(row.index, "title", text)
                 }
@@ -148,7 +148,7 @@ Column {
                     objectName: "shelf.drop.author"
                     width: fields.each
                     pal: panel.pal
-                    placeholder: "Author"
+                    placeholder: Lang.t("Author")
                     text: row.author
                     onTextChanged: if (editing) panel.drop.change(row.index, "author", text)
                 }

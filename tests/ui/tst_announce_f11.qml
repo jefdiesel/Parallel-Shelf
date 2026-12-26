@@ -111,6 +111,89 @@ Item {
             tryVerify(function () { return !lib.connectionPollBusy }, 30000, "an answer clears the stuck check")
         }
 
+        // Subscribing works without any connection, so it does not count as being
+        // connected again: the pause stays at 30 s and the list is kept until then.
+        function test_without_a_connection_the_pause_grows_and_the_list_waits() {
+            var ana = install()
+            running(ana)
+            var lib = ana.shelf.library
+            share(ana, "Offline Book", "Ana", file("f11-offline.txt", "Words for later."))
+            tryVerify(function () { return network.history.length === 1 }, 5000, "sent while connected")
+
+            ana.basecamp.connectionStatus = "Disconnected"
+            for (var i = 0; i < 4; i++) {
+                lib.reconnectDelayMs = 0
+                if (i === 0) lib.pollConnection()
+                else lib.onReconnectTimer()
+                tryVerify(function () { return lib.reconnectDelayMs > 0 }, 5000, "try " + i + " finds no connection")
+                verify(i === 0 ? lib.reconnectDelayMs <= 10000 : lib.reconnectDelayMs === 30000,
+                       "pause after try " + i + ": " + lib.reconnectDelayMs)
+            }
+            wait(500)
+            compare(network.history.length, 1, "nothing is sent without a connection")
+
+            // Back again: it does not wait out the 30 s, and now the list goes out.
+            ana.basecamp.connectionStatus = "Connected"
+            lib.pollConnection()
+            tryVerify(function () { return lib.deliveryState === "running" && network.history.length === 2 },
+                      9000, "connected again, and the list is sent")
+
+            // A list sent before the node said that it is connected is not sent twice.
+            lib.announceWaits = true
+            lib.reannounceOwn()
+            tryVerify(function () { return network.history.length === 3 }, 5000, "sent by itself")
+            lib.pollConnection()
+            wait(500)
+            compare(network.history.length, 3, "one list, not two")
+        }
+
+        // Lists that follow each other closely go out as one, a moment later.
+        function test_two_lists_keep_their_distance() {
+            var ana = install()
+            running(ana)
+            function lists() { return network.history.filter(function (m) { return !Catalog.readRetract(Catalog.readJson(m.body)) }) }
+            var lib = ana.shelf.library
+            share(ana, "First Book", "Ana", file("f11-first.txt", "The first words."))
+            tryVerify(function () { return lists().length === 1 && !lib.unannounced }, 5000, "the first list")
+
+            lib.announceMinMs = 2500
+            verify(lib.announceHold() > 0, "the moment of the last list is known")
+            for (var i = 0; i < 3; i++) lib.reannounceOwn()
+            wait(400)
+            compare(lists().length, 1, "held")
+            tryVerify(function () { return lists().length === 2 }, 5000, "sent when it is time")
+            wait(400)
+            compare(lists().length, 2, "one for all three")
+
+            // The last book goes: the list that says so is held too, and still sent.
+            lib.announceMinMs = 4000
+            lib.lastAnnounceAt = Date.now()
+            lib.stopSharing(lib.works[0])
+            tryVerify(function () { return lib.works.length === 0 && !!lib.unannounced }, 5000, "no book left")
+            compare(lists().length, 2, "held")
+            tryVerify(function () { return lists().length === 3 }, 6000, "others hear that it is gone")
+            compare(Catalog.readAnnouncement(lists()[2].body).works.length, 0)
+
+            // A clock that was set back does not silence it.
+            lib.lastAnnounceAt = Date.now() + 3600000
+            compare(lib.announceHold(), 0)
+        }
+
+        // A list that could not be sent is tried again after longer and longer pauses, held or not.
+        function test_a_held_retry_keeps_its_pauses() {
+            var ana = install()
+            running(ana)
+            var lib = ana.shelf.library
+            lib.announceBackoffMs = [60, 60, 60, 60000]
+            lib.announceMinMs = 300
+            ana.basecamp.sendFails = true
+            function tries() { return ana.basecamp.calls.filter(function (c) { return c.method === "send" && c.args[0] === Catalog.TOPIC }).length }
+            share(ana, "Stubborn Book", "Ana", file("f11-stubborn.txt", "Nobody hears it."))
+            tryVerify(function () { return lib.announceBackoffStep === 3 && tries() === 4 }, 8000, "every retry waits longer than the one before")
+            wait(2000)
+            compare(tries(), 4, "now it waits a minute")
+        }
+
         function test_messageError_NotPropagated_resends_with_backoff() {
             var ana = install()
             running(ana)

@@ -310,7 +310,7 @@ FileList {
             compact: true
             visible: !box.saveFolder
             active: box.recentMode
-            text: "Recent"
+            text: Lang.t("Recent")
             onClicked: box.openRecent()
         },
         Repeater {
@@ -323,7 +323,7 @@ FileList {
                 compact: true
                 active: !box.recentMode && box.here !== ""
                         && box.here === box.placeDir(placeBtn.modelData)
-                text: placeBtn.modelData.label
+                text: Lang.t(placeBtn.modelData.label)
                 onClicked: {
                     var d = box.placeDir(placeBtn.modelData)
                     if (d) box.go(d)

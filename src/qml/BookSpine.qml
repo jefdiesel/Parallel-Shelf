@@ -17,6 +17,7 @@ Item {
     property real loadPct: 0
     property bool saving: false
     property real saveProgress: 0
+    property string reach: ""          // "here", "yes", "no", "maybe", "unknown"; "": not shown
 
     readonly property bool hovered: area.containsMouse
     readonly property string workCid: work && work.cid ? String(work.cid) : ""
@@ -169,6 +170,7 @@ Item {
             anchors.bottomMargin: 4
             height: 4
             radius: 2
+            z: 3
             color: "#99071018"
             visible: (!spine.openReady && spine.fetchPending) || spine.saving
 
@@ -178,6 +180,24 @@ Item {
                 color: spine.saving ? (spine.pal ? spine.pal.teal : "#6a838b") : "#7ec8c4"
                 width: parent.width * Math.max(0.06, Math.min(1, spine.saving ? spine.saveProgress : spine.loadPct))
             }
+        }
+
+        Rectangle {
+            objectName: "spineReachShade"
+            anchors.fill: parent
+            visible: spine.reach === "no"
+            color: "#80100a07"
+        }
+        Rectangle {
+            objectName: "spineReachDot"
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 10
+            width: 9; height: 9; radius: 5
+            visible: spine.reach !== ""
+            color: Palette.reachColor(spine.reach)
+            border.width: 1
+            border.color: "#071018"
         }
     }
 

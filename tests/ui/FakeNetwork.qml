@@ -6,6 +6,7 @@ import "bytes.js" as Bytes
 QtObject {
     id: network
 
+    property int seedStarts: 0       // installs that made a key or an id here
     property var files: ({})        // address -> bytes
     property var names: ({})        // address -> the name the file came with
     property bool namesCount: false // the real Storage makes the address from the name too

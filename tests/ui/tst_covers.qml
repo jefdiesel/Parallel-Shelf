@@ -64,6 +64,24 @@ Item {
         onPainted: done = true
     }
 
+    // A cover of any shape, big enough to be decoded smaller for a card.
+    Canvas {
+        id: shaped
+        renderTarget: Canvas.Image
+        renderStrategy: Canvas.Immediate
+        property bool done: false
+        onPaint: {
+            var ctx = getContext("2d")
+            ctx.reset()
+            ctx.fillStyle = "#1b2a4a"
+            ctx.fillRect(0, 0, width, height)
+        }
+        onPainted: done = true
+    }
+
+    SignalSpy { id: decodedWidth; signalName: "implicitWidthChanged" }
+    SignalSpy { id: decodedHeight; signalName: "implicitHeightChanged" }
+
     TestCase {
         id: check
         name: "Covers"
@@ -85,6 +103,7 @@ Item {
             memory.setValue("holds", "")
             memory.setValue("epoch", "")
             memory.setValue("downloaded", "")
+            memory.setValue("drawnCovers", "")
             memory.sync()
         }
 
@@ -144,6 +163,40 @@ Item {
                                                              SandboxImg.epubCoverCacheKey(work.cid))
             verify(epubUrl, "the EPUB's own cover was drawn for the card")
             compare(String(cover.source), epubUrl, "the card shows the EPUB's own cover, not an inline thumbnail")
+        }
+
+        // A cover close to the card's shape fills it, any other is shown whole,
+        // and neither is decoded a second time to find that out.
+        function test_a_cover_of_any_shape_is_decoded_once() {
+            failOnWarning(/Binding loop/)
+            var ana = install({ sandboxImagesEnabled: true })
+            running(ana)
+            share(ana, "Pride and Prejudice", "Jane Austen", dir + "/pride-and-prejudice-pg1342-noimages.epub")
+            var cover = null
+            tryVerify(function () {
+                cover = findChild(ana.shelf, "cardCoverImage")
+                return cover && cover.status === Image.Ready
+            }, 20000, "the card cover loads")
+            var shapes = [[840, 1200, 138, 196], [880, 1200, 144, 196], [1000, 1000, 138, 138],
+                          [1500, 1000, 138, 92], [600, 1200, 98, 196]]
+            for (var i = 0; i < shapes.length; i++) {
+                var s = shapes[i]
+                var name = s[0] + "x" + s[1]
+                shaped.done = false
+                shaped.width = s[0]
+                shaped.height = s[1]
+                shaped.requestPaint()
+                tryVerify(function () { return shaped.done }, 5000, "the test picture is painted")
+                verify(shaped.save(dir + "/cover-" + name + ".png"), "the test picture is saved")
+                decodedWidth.target = decodedHeight.target = cover
+                decodedWidth.clear()
+                decodedHeight.clear()
+                cover.setCoverSrc("file://" + dir + "/cover-" + name + ".png")
+                compare(cover.status, Image.Ready, name)
+                fuzzyCompare(cover.paintedWidth, s[2], 1, name + " width")
+                fuzzyCompare(cover.paintedHeight, s[3], 1.1, name + " height")
+                verify(decodedWidth.count <= 1 && decodedHeight.count <= 1, name + " is decoded once")
+            }
         }
 
         // A cover-file check put off because a share runs is done after it

@@ -12,6 +12,8 @@ FocusScope {
     property bool captureNavKeys: false
     property string placeholder: ""
     property var pal
+    property real radius: 6
+    property string family: "Public Sans"
 
     signal accepted()
     signal upPressed()
@@ -26,7 +28,7 @@ FocusScope {
 
     Rectangle {
         anchors.fill: parent
-        radius: 6
+        radius: box.pal && box.pal.square ? 0 : box.radius
         color: box.pal ? box.pal.white : "#fffcf7"
         border.width: input.activeFocus ? 2 : 1
         border.color: input.activeFocus ? (box.pal ? box.pal.teal : "#6a838b")
@@ -44,8 +46,8 @@ FocusScope {
         anchors.topMargin: box.wrap ? 8 : 0
         color: box.pal ? box.pal.ink : "#1c2321"
         selectionColor: box.pal ? box.pal.teal : "#6a838b"
-        font.pixelSize: 14
-        font.family: "Public Sans"
+        font.pixelSize: box.family === "Public Sans" ? 14 : 12
+        font.family: box.family
         clip: true
         wrapMode: box.wrap ? TextInput.WrapAnywhere : TextInput.NoWrap
         selectByMouse: true
@@ -80,10 +82,11 @@ FocusScope {
     ShelfText {
         anchors.fill: input
         verticalAlignment: box.wrap ? Text.AlignTop : Text.AlignVCenter
-        text: box.placeholder
+        text: Lang.t(box.placeholder)
         textFormat: Text.PlainText
         color: box.pal ? box.pal.mute : "#5c675f"
-        font.pixelSize: 14
+        font.family: box.family
+        font.pixelSize: box.family === "Public Sans" ? 14 : 12
         elide: Text.ElideRight
         visible: input.text.length === 0
     }

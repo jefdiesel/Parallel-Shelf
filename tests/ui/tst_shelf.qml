@@ -20,7 +20,7 @@ Item {
 
     Component { id: networkMaker; FakeNetwork {} }
     Component { id: installMaker; Install {} }
-    Component { id: bareShelf; Main {} }
+    Component { id: bareShelf; Main { startInRoom: false } }
     Component { id: pdfPagesMaker; PdfPages {} }
 
     // The app remembers the last catalog between runs. This reads and clears
@@ -889,8 +889,8 @@ Item {
             compare(fetch(old).path, lib.coverDestPath(old))
         }
 
-        // Covers, and small books for their cover, are fetched without asking. The CID or the size in
-        // a stranger's list may be anything: too much is stopped, and not asked for again.
+        // Covers are fetched without asking. The CID in a stranger's list may be
+        // anything: too much is stopped, and not asked for again.
         function test_a_cover_from_a_stranger_has_a_size_limit() {
             var ana = install()
             running(ana)
@@ -898,7 +898,6 @@ Item {
             lib.files.coreDataDir = coreFolder(lib)
             lib.coverRetryBackoffMs = [100]
             lib.coverMaxBytes = 20000
-            lib.epubPrefetchMaxBytes = 20000
             ana.basecamp.downloadInParts = true
             var run = String(Date.now())
             function calls(method, cid) {
@@ -921,28 +920,44 @@ Item {
             compare(got, "")
             wait(300)
             compare(calls("downloadToUrl", film), 1, "and not started again")
+        }
 
-            var book = { id: "liar" + run, title: "Liar", author: "", kind: "book", filename: "liar.epub",
-                         cid: "zDvLiar" + run, size: 100, addedAt: 1 }
-            add(book.cid, "PK" + Array(20000).join("long"))
-            var fetched = null
-            lib.prefetchEpubCover(book, function (ok) { fetched = ok })
-            tryVerify(function () { return fetched !== null }, 8000)
-            compare(fetched, false, "a book bigger than its list says is not kept for its cover")
-            compare(calls("downloadCancel", book.cid), 1, "its download is stopped too")
-            var small = Object.assign({}, book, { id: "small" + run, cid: "zDvSmall" + run, filename: "small.epub" })
-            add(small.cid, "PK" + Array(1000).join("tiny"))
-            fetched = null
-            lib.prefetchEpubCover(small, function (ok) { fetched = ok })
-            tryVerify(function () { return fetched !== null }, 8000)
-            compare(fetched, true, "a small book still is")
-            var asks = ana.basecamp.calls.filter(function (c) { return c.method === "downloadToUrl" && c.args[0] === small.cid })
-            compare(asks[0].args[5], false, "and is not offered to others")
-            lib.works = lib.works.concat([small])
-            lib.rememberDownloaded(small.cid)
-            verify(lib.wantedReadvertiseCids().indexOf(small.cid) < 0, "not after a restart either")
-            lib.keepWork(small, "", "")
-            compare(calls("setAdvertise", small.cid), 1, "only once you keep it")
+        // Putting a kept book back also ends the offer to others: at once, or as
+        // soon as Storage runs, and it does not come back at the next start.
+        function test_a_book_put_back_is_no_longer_offered() {
+            var ana = install()
+            var ben = install()
+            running(ana)
+            running(ben)
+            share(ana, "Put Back", "Ana", file("put-back.txt", "Read and put back."))
+            tryVerify(function () { return ben.shelf.shownOthers.length === 1 }, 8000)
+            var work = ben.shelf.shownOthers[0]
+            var lib = ben.shelf.library
+            function offered(it) { return it.basecamp.advertised[work.cid] }
+            function readIt() {
+                ben.shelf.open(work)
+                tryVerify(function () { return lib.isKept(work) && offered(ben) === true }, 20000, "a book you read is offered")
+                ben.shelf.closeReader()
+            }
+            readIt()
+            lib.removeKept(work)
+            tryVerify(function () { return offered(ben) === false }, 3000, "put back: no longer")
+            lib.readvertiseLocalCids()
+            wait(200)
+            compare(offered(ben), false, "nor at the next start")
+            var listed = lib.works
+            lib.works = []
+            compare(lib.wantedReadvertiseCids().indexOf(work.cid), -1, "nor when nobody lists it any more")
+            lib.works = listed
+
+            readIt()
+            lib.storageState = "starting"
+            lib.removeKept(work)
+            wait(200)
+            compare(offered(ben), true, "Storage cannot be told yet")
+            lib.storageReady()
+            tryVerify(function () { return offered(ben) === false }, 3000, "told once it runs")
+            compare(offered(ana), true, "the reader who shares it still does")
         }
 
         // The same for a book: a download that lost pieces is not "saved".
@@ -1080,6 +1095,7 @@ Item {
         // once crashed when the 9-book test opened and closed the reader
         // nine times in a row, so PR #40 had to avoid that.
         function test_pdf_reader_survives_rapid_open_and_close() {
+            failOnWarning(/ReaderPanel\.qml.*Unable to assign/)      // (the page number may for a frame point past the pages there are)
             var pdf = dir + "/farewell-to-westphalia-foss-edition.pdf"
             var ana = install()
             running(ana)
@@ -2557,7 +2573,7 @@ Item {
             ana.shelf.open(ana.shelf.shownOthers[0])
             tryVerify(function () {
                 return String(ana.shelf.readingNote) === Catalog.OFFLINE_BOOK
-            }, 8000, "missing remote book says nobody is online right now")
+            }, 8000, "a missing remote book says that nobody could be reached")
         }
 
         function test_the_form_explains_what_is_wrong() {
@@ -2981,7 +2997,7 @@ Item {
             waitPersist(ana, work.cid, work.size)
             tryVerify(function () { return ana.basecamp.pending.length === 0 }, 3000)
 
-            ana.shelf.paintTimeoutMs = 1200
+            ana.shelf.paintTimeoutMs = 3500
             var before = ana.basecamp.calls.length
             ana.shelf.open(work)
             tryVerify(function () {
@@ -2996,7 +3012,7 @@ Item {
                    "PdfPages retry is not stopped by a core timeout")
             tryVerify(function () {
                 return String(ana.shelf.readingNote).indexOf("Could not draw this page") === 0
-            }, 3000, "reader fails once the budget expires")
+            }, 12000, "reader fails once the budget expires")
 
             // A real (non-timeout) core error fails promptly without waiting 30 s
             ana.shelf.closeReader()

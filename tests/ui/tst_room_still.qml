@@ -1,0 +1,520 @@
+import QtQuick
+import QtCore
+import QtTest
+import "../../src/qml"
+import "../../src/qml/room/logic.mjs" as Logic
+
+// The room opens as a picture. The full room comes when it is asked for, and only then.
+Item {
+    id: bench
+    width: 1280
+    height: 720
+
+    FakeNetwork { id: network }
+    Component { id: installMaker; Install {} }
+    Component { id: memoryMaker; Settings { category: "parallel_shelf_v1" } }
+
+    // The Shelf as Basecamp opens it: straight into the room, while its saved settings are still being read.
+    Component {
+        id: basecampMaker
+        Item {
+            id: opened
+            property var network
+            property alias basecamp: logos
+            property alias shelf: shelf
+            width: bench.width; height: bench.height
+            FakeBasecamp { id: logos; network: opened.network; app: shelf }
+            Main { id: shelf; anchors.fill: parent; logosHost: logos; canDrawRoom: true }
+        }
+    }
+
+    TestCase {
+        name: "RoomStill"
+        when: windowShown
+
+        function initTestCase() {
+            Qt.application.organization = "parallel-shelf-tests"
+            Qt.application.domain = "parallel-shelf.test"
+        }
+
+        function init() {
+            failOnWarning(/room\/\w+\.(qml|mjs):\d+.*(Error|not an lvalue|Unable to assign)/)
+        }
+
+        function find(item, name) {
+            if (!item) return null
+            if (item.objectName === name) return item
+            for (var i = 0; i < item.children.length; i++) {
+                var got = find(item.children[i], name)
+                if (got) return got
+            }
+            return null
+        }
+
+        // shader: how it stands when the room asks for it ("ready", or "working" until ready() is called)
+        property var waiting: null
+        function ready() { verify(waiting !== null); waiting("ready"); waiting = null }
+        function start(shader, full) {
+            var memory = memoryMaker.createObject(bench)
+            memory.setValue("roomFull", !!full)
+            memory.setValue("roomWindow", false)
+            memory.sync()
+            memory.destroy()
+            var reader = createTemporaryObject(installMaker, bench, { network: network, width: bench.width, height: bench.height })
+            reader.shelf.canDrawRoom = true
+            reader.shelf.openRoom()
+            waiting = null
+            tryVerify(function () { return reader.shelf.roomView.item }, 25000)
+            reader.shelf.roomView.item.warmer = function (url, done) { if (shader === "ready") done("ready"); else { waiting = done; done("working") } }
+            tryVerify(function () { return reader.shelf.roomView.item && reader.shelf.roomView.item.mode === "menu" }, 25000)
+            return reader
+        }
+
+        // The doorway in every window: what can be pressed or read in it stands inside the window, and clear of the rest.
+        // What the picture does not show (it is behind you, or this window cuts it off) has a plain line under the list of
+        // places, and what it does show has its small lamp: one or the other, and never a line across a lamp.
+        function test_the_doorway_keeps_clear_of_itself_data() {
+            return [{ tag: "2000 x 1071", w: 2000, h: 1071 }, { tag: "1490 x 803", w: 1490, h: 803 }, { tag: "1200 x 760", w: 1200, h: 760 }, { tag: "1100 x 660", w: 1100, h: 660 },
+                    { tag: "1000 x 620", w: 1000, h: 620 }, { tag: "900 x 600", w: 900, h: 600 }, { tag: "760 x 540", w: 760, h: 540 }, { tag: "700 x 480", w: 700, h: 480 }]
+        }
+        function test_the_doorway_keeps_clear_of_itself(size) {
+            var reader = start("ready", false)
+            reader.width = size.w; reader.height = size.h
+            var room = reader.shelf.roomView.item
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            wait(400)          // (she makes way for the buttons)
+            tryVerify(function () { return find(room, "hero.go.contributors") }, 3000, "the lines under the places are there")
+            var names = ["hero.roam", "hero.privacy", "hero.language", "hero.room", "hero.keys", "hero.tour.words", "hero.tour.words.left", "nav.door", "nav.shelves", "nav.desk", "nav.chair", "nav.easel", "nav.hatch", "nav.roam",
+                         "place.shelves", "place.desk", "place.chair", "place.easel", "hero.go.painting", "hero.go.artwork", "hero.go.canvases", "hero.go.contributors"], boxes = []
+            for (var i = 0; i < names.length; i++) {
+                var it = find(room, names[i])
+                if (names[i].indexOf("hero.go.") !== 0) verify(it, names[i] + " is there")          // (those only stand where the picture does not show the thing itself)
+                if (it && it.visible) { var p = it.mapToItem(room, 0, 0); boxes.push({ name: names[i], x: p.x, y: p.y, r: p.x + it.width, b: p.y + it.height }) }
+            }
+            // a lamp or a line for each of the four that no place of the menu leads to, and the lamps clear of the lines
+            var still = find(room, "stillView").item, door = find(room, "hero"), list = find(room, "hero.list"), lines = 0
+            ;["painting", "artwork", "canvases", "contributors"].forEach(function (name) {
+                var lamp = find(room, "still." + name), line = find(room, "hero.go." + name)
+                var lit = !!lamp && lamp.visible, said = !!line && line.visible
+                verify(lit !== said, name + ": a lamp in the picture (" + lit + ") or a line under the places (" + said + "), one of the two")
+                compare(door.unseen.indexOf(name) >= 0, said, name)
+                if (said) { lines++; var at = line.mapToItem(room, 0, 0), edge = list.mapToItem(room, list.width, 0).x
+                            verify(at.x + line.width <= edge + 0.5, name + " ends where the list ends: " + (at.x + line.width) + ", " + edge) }
+            })
+            verify(lines >= 2 && find(room, "hero.go.canvases").visible && find(room, "hero.go.contributors").visible, "the collection and the contributors are behind you in every window")
+            still.spots.forEach(function (spot) {
+                var lamp = find(room, "still." + spot[0])
+                if (!lamp || !lamp.visible) return
+                var c = lamp.mapToItem(room, lamp.width / 2, lamp.height / 2)
+                boxes.forEach(function (box) {          // (the lamp and its ring, and a little air round them)
+                    verify(c.x + 10 <= box.x || c.x - 10 >= box.r || c.y + 10 <= box.y || c.y - 10 >= box.b, "the lamp of " + spot[0] + " touches " + box.name + ": " + JSON.stringify([c, box]))
+                })
+            })
+            var face = find(room, "hero.tour.picture")
+            if (face.visible) { var q = face.mapToItem(room, face.width * 0.12, 8); boxes.push({ name: "her face", x: q.x, y: q.y, r: q.x + face.width * 0.76, b: room.height }) }      // (a whisker may pass over a line)
+            var over = find(room, "hero.tour.way")                // her tour, where it stands over her head (beside her it is a row of the words counted above)
+            verify(over && over.visible, "her tour is offered in every window")
+            if (find(room, "hero.tour").overHead) { var o = over.mapToItem(room, 0, 0); boxes.push({ name: "her tour", x: o.x, y: o.y, r: o.x + over.width, b: o.y + over.height }) }
+            verify(find(room, "hero.wool.way").visible, "and her wool")
+            for (i = 0; i < boxes.length; i++) {
+                var a = boxes[i]
+                verify(a.x >= 0 && a.y >= 0 && a.r <= room.width + 0.5 && a.b <= room.height + 0.5, a.name + " is in the window: " + JSON.stringify(a))
+                for (var j = 0; j < i; j++) {
+                    var b = boxes[j]
+                    verify(a.r <= b.x + 0.5 || b.r <= a.x + 0.5 || a.b <= b.y + 0.5 || b.b <= a.y + 0.5, a.name + " lies on " + b.name + ": " + JSON.stringify([a, b]))
+                }
+            }
+        }
+
+        function press(room) {
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            var label = find(room, "hero.room").label
+            mouseClick(find(room, room.still && !room.wanted ? "hero.room.full" : "hero.room.still"))
+            verify(find(room, "hero.room").label !== label, "the switch answers: " + label)
+        }
+
+        function drawn(room) { return find(room, "roomShader") !== null }
+
+        function test_a_new_reader_gets_the_picture_and_stays_there() {
+            var reader = start("ready"), room = reader.shelf.roomView.item
+            verify(room.still)
+            compare(find(room, "still.picture").status, Image.Ready)
+            tryVerify(function () { return room.warm }, 6000, "the shader is made ready meanwhile")
+            wait(600)
+            verify(room.still, "nobody is moved into the full room")
+            verify(!room.drawing && !drawn(room) && !room.loaded, "and nothing of it is made")
+        }
+
+        function test_the_places_open_the_same_cards() {
+            var reader = start("ready"), room = reader.shelf.roomView.item, still = find(room, "stillView").item
+            room.placeKeys.slice(1).forEach(function (name) {
+                room.go(name)
+                compare(room.panel, Logic.SPOTS[name].show, name)
+                room.closeCard()
+                compare(room.panel, "")
+                compare(room.at, "door")
+            })
+            var seen = 0
+            still.spots.forEach(function (spot) {
+                var p = still.onScreen(spot[2])
+                if (p.x < 0 || p.x > still.width || p.y > still.height || still.covered(p.x, p.y)) return
+                seen++
+                verify(find(room, "still." + spot[0]).visible, spot[0])
+                mouseMove(still, p.x, p.y)
+                verify(still.aim !== "", spot[0])
+                mouseClick(still, p.x, p.y)
+                verify(room.panel !== "", spot[0])
+                room.panel = ""
+            })
+            verify(seen >= 6, "places in the picture: " + seen)
+            tryCompare(find(room, "hero"), "opacity", 1, 3000)
+            compare(still.under(100, 250), "", "not through the words")
+            verify(room.still)
+        }
+
+        // Darts in the still view: the picture of the board, the darts and the chalk over it, and the same game.
+        function test_darts_are_played_over_the_picture() {
+            var room = start("ready").shelf.roomView.item, darts = find(room, "darts"), view = find(room, "still.view")
+            room.go("darts")
+            tryCompare(view, "status", Image.Ready, 5000)
+            tryVerify(function () { return darts.awake }, 3000)
+            verify(view.source.toString().endsWith("/view-darts.jpg"))
+            var p = darts.onScreen(0, 0.134), hand = find(room, "darts.hand")
+            mousePress(hand, p.x, p.y - hand.y); wait(300); mouseRelease(hand, p.x, p.y - hand.y)
+            tryVerify(function () { return darts.game.turn.length === 1 }, 3000)
+            compare(darts.stuck.length, 1)
+            compare(find(room, "darts.slate.0").now, String(darts.game.left[0]))
+            var slate = find(room, "darts.slate.0"), board = darts.onScreen(-0.2255, 0)
+            verify(slate.x + slate.width < board.x, "the slate lies beside the board")
+            room.closeCard()
+            compare(room.panel, ""); compare(room.at, "door"); verify(room.still)
+        }
+
+        function test_every_card_opens_and_you_stay_at_the_door() {
+            var room = start("ready").shelf.roomView.item, still = find(room, "stillView").item
+            var opens = { easel: "studio", canvases: "collection" }, view = find(room, "still.view")
+            compare(view.source.toString(), "", "no second picture while no card is open")
+            Object.keys(Logic.SPOTS).slice(1).forEach(function (name) {
+                if (Logic.SPOTS[name].full) { room.panel = ""; room.go(name); compare(room.panel, "", name + " is for the room you walk in"); return }
+                room.go(name)
+                verify(view.source.toString().endsWith("/view-" + name + ".jpg"), name)
+                tryCompare(view, "status", Image.Ready, 5000)
+            })
+            room.panel = ""
+            still.names.filter(function (n) { return n !== "desk" }).concat(["contributors"]).forEach(function (name) {
+                room.use(name)
+                compare(room.panel, opens[name] || name)
+                room.panel = ""
+                compare(room.at, "door")
+                compare(view.source.toString(), "")
+            })
+            room.seatNow("chair")                         // (as when a book opens)
+            compare(room.me.z, Logic.SPOTS.door.z)
+            compare(room.seat, "")
+            var door = find(room, "hero")
+            tryVerify(function () { return room.fade === 1 && door.shown && door.opacity === 1 }, 5000, "the doorway is back")
+            door.unseen.forEach(function (name) { verify(find(room, "hero.go." + name).visible, name) })
+            verify(door.unseen.indexOf("contributors") >= 0 && door.unseen.indexOf("canvases") >= 0, "what is behind you has a line under the places: " + door.unseen)
+            tryVerify(function () { mouseClick(find(room, "hero.go.contributors")); return room.panel === "contributors" }, 5000)      // (the last card is still fading out)
+            room.panel = ""
+            tryVerify(function () { return door.shown && door.opacity === 1 }, 5000)
+            mouseClick(find(room, "hero.go.canvases"))
+            compare(room.panel, "collection")
+        }
+
+        // A card that has just opened lies over the doorway while that fades away under it. A press on the card is a
+        // press on the card: no row of the page behind it takes it too.
+        function test_a_press_on_a_card_is_not_a_press_on_the_doorway_behind_it() {
+            var room = start("ready").shelf.roomView.item, door = find(room, "hero")
+            tryVerify(function () { return room.fade === 1 && door.opacity === 1 }, 5000)
+            var row = find(room, "place.shelves"), line = find(room, "hero.go.contributors")
+            var at = row.mapToItem(bench, row.width / 2, row.height / 2), under = line.mapToItem(bench, line.width / 2, line.height / 2)
+            room.go("desk")
+            compare(room.panel, "desk")
+            var card = find(room, "desk.card"), on = card.mapFromItem(bench, at.x, at.y)
+            verify(on.x > 0 && on.y > 0 && on.x < card.width && on.y < card.height, "the card lies over that row: " + JSON.stringify(on))
+            verify(door.visible && door.opacity > 0.5, "and the page is still fading away under it")
+            mouseClick(bench, at.x, at.y)
+            compare(room.panel, "desk", "a press on the card where a place of the menu was")
+            compare(room.at, "desk")
+            mouseClick(bench, under.x, under.y)
+            verify(room.panel !== "contributors", "and one where a line under the places was opens at most what the card has there: " + room.panel)
+        }
+
+        function test_nothing_in_the_picture_runs() {
+            var room = start("ready").shelf.roomView.item, still = find(room, "stillView").item, before = room.draws
+            tryCompare(find(room, "hero"), "opacity", 1, 3000)
+            // (a lamp that is to be seen; the armchair's lies under Bagira's rows in some windows, and there the hand is on them)
+            var lit = still.spots.filter(function (s) { return still.inView(still.onScreen(s[2])) }), p = still.onScreen(lit[0][2])
+            verify(lit.length >= 3, lit.length + " lamps in the picture")
+            mouseMove(still, p.x, p.y)
+            verify(find(room, "still.name").visible, "the name of " + lit[0][0])
+            var hidden = still.spots.filter(function (s) { return s[0] === "chair" })[0], q = still.onScreen(hidden[2])
+            if (!still.inView(q)) { compare(still.under(q.x, q.y), "", "under her rows the picture does not answer"); verify(!find(room, "still.chair").visible, "and shows no lamp") }
+            wait(1000)
+            compare(room.draws, before)
+        }
+
+        function test_the_switch_waits_for_the_shader_and_is_remembered() {
+            var reader = start("working"), room = reader.shelf.roomView.item, lib = reader.shelf.library
+            press(room)
+            verify(room.still && room.wanted === "menu" && !room.drawing)
+            verify(/getting ready/.test(room.notice), room.notice)
+            compare(lib.roomFull, true)
+            room.go("shelves")
+            compare(room.panel, "shelves", "everything works meanwhile")
+            ready()
+            tryVerify(function () { return room.warm }, 5000)
+            wait(500)
+            verify(room.still, "an open card is not taken away")
+            room.closeCard()
+            tryVerify(function () { return !room.still }, 20000)
+            verify(drawn(room))
+            compare(room.mode, "menu")
+            compare(find(room, "hero.room").label, "Room view")
+
+            press(room)
+            verify(room.still)
+            compare(lib.roomFull, false)
+            tryVerify(function () { return !room.drawing && !drawn(room) }, 4000)
+        }
+
+        // Static view, Room view and 3D view: the third one opens the window, keeps the picture here, and is kept.
+        function test_the_third_way_is_a_window_of_its_own() {
+            var reader = start("ready"), room = reader.shelf.roomView.item, lib = reader.shelf.library, fake = reader.basecamp
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            function orders(what) { return fake.windowOrders.filter(function (o) { return o[0] === what }).length }
+            compare(room.roomKind, "still")
+            mouseClick(find(room, "hero.room.window"))
+            tryVerify(function () { return room.outsideRoom.on }, 3000)
+            verify(lib.roomWindow && !lib.roomFull && room.still && room.wanted === "")
+            compare(find(room, "hero.room").label, "3D view")
+            compare(orders("open"), 1)
+            mouseClick(find(room, "hero.roam"))
+            tryVerify(function () { return orders("open") === 2 }, 3000, "Walk around goes there")
+            verify(room.still && room.wanted === "", "and the room here is not made for it")
+            fake.windowOpen = false                       // its window was closed
+            tryVerify(function () { return !room.outsideRoom.on }, 3000)
+            compare(room.roomKind, "window", "the choice stays")
+            mouseClick(find(room, "hero.room.still"))
+            verify(!lib.roomWindow && !lib.roomFull)
+            compare(room.roomKind, "still")
+        }
+
+        // The three stand on the right, under the index of the places, one width and one height, each with what draws it.
+        // What is chosen in the 3D view opens the menu it has here: each of them, one after another.
+        function test_every_menu_of_the_3d_view_opens_over_the_picture() {
+            var reader = start("ready"), room = reader.shelf.roomView.item
+            tryCompare(room, "fade", 1, 5000)
+            var card = { easel: "studio", canvases: "collection", liked: "collection" }
+            for (var what of room.outsideRoom.menus) {
+                if (["privacy", "mixnet", "weblink"].indexOf(what) >= 0) continue
+                room.outsideRoom.hear({ did: "open", what: what })
+                compare(room.panel, card[what] || what)
+                verify(room.still)
+            }
+            for (var says of ["mixnet", "weblink"]) {
+                room.notice = ""
+                room.outsideRoom.hear({ did: "open", what: says })
+                compare(room.panel, "")
+                verify(room.notice !== "", says)
+            }
+            var was = room.privacy
+            room.outsideRoom.hear({ did: "open", what: "privacy" })
+            compare(room.privacy, !was)
+            // a book left open would lie over the menu
+            reader.shelf.reading = { cid: "left-open", title: "Left open" }
+            verify(room.covered)
+            room.outsideRoom.hear({ did: "open", what: "wiki" })
+            verify(!room.covered && !reader.shelf.reading)
+            compare(room.panel, "wiki")
+        }
+        function test_the_three_views_stand_on_the_right() {
+            var reader = start("ready"), room = reader.shelf.roomView.item
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            var frame = find(room, "hero.room"), nav = find(room, "roomNav"), at = frame.mapToItem(room, 0, 0)
+            verify(frame.visible && at.x > room.width / 2 && at.y >= nav.y + nav.height)
+            compare(at.x + frame.width, nav.x + nav.width)
+            compare(frame.label, "Static view")
+            compare(["still", "full", "window"].map(function (k) { return find(room, "hero.room.by." + k).text }).join(), "Picture,QML,Godot, 233 MB")
+            for (var key of ["still", "full", "window"]) { var row = find(room, "hero.room." + key); verify(row.width >= row.needs && row.width === frame.width && row.height === find(room, "hero.room.still").height, key) }
+            // a head line that says what the three are, a small drawing on each, and the light on the chosen one alone
+            compare(find(room, "hero.room.head").text, "View"); compare(find(room, "hero.room.head").visible, room.height >= 580)
+            for (key of ["still", "full", "window"]) { var sign = find(room, "hero.room.sign." + key); verify(sign && sign.width === 22 && sign.height === 22, key + " has its sign") }
+            tryVerify(function () { return ["still", "full", "window"].filter(function (k) { return find(room, "hero.room.light." + k).opacity > 0.9 }).join() === "still" }, 2000, "the light is on the static view, and on no other")
+            room.panel = "desk"
+            tryVerify(function () { return !frame.visible }, 3000, "with a card open it is gone")
+        }
+
+        function test_the_window_closes_with_another_choice() {
+            var reader = start("ready"), room = reader.shelf.roomView.item, lib = reader.shelf.library, fake = reader.basecamp
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            mouseClick(find(room, "hero.room.window"))
+            tryVerify(function () { return room.outsideRoom.on }, 3000)
+            mouseClick(find(room, "hero.room.full"))
+            tryVerify(function () { return !fake.windowOpen }, 3000)
+            verify(lib.roomFull && !lib.roomWindow)
+            tryVerify(function () { return !room.still }, 20000)
+            compare(room.roomKind, "full")
+        }
+
+        function test_an_install_without_the_window_asks_first() {
+            var reader = start("ready"), room = reader.shelf.roomView.item, lib = reader.shelf.library, fake = reader.basecamp
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            fake.windowThere = false
+            function ask() { mouseClick(find(room, "hero.room.window")); tryVerify(function () { return room.getAsk && find(room, "get3d").opacity === 1 }, 3000) }
+            function gone(how) { tryVerify(function () { return !room.getAsk && !find(room, "get3d").visible }, 3000, how); compare(fake.windowGets, 0, how + ": nothing is downloaded") }
+            ask()
+            verify(!room.outsideRoom.on && !room.outsideRoom.starting && !lib.roomWindow)
+            compare(find(room, "hero.room").label, "Static view")
+            var card = find(room, "get3d.card"), at = card.mapToItem(room, 0, 0)
+            verify(at.x >= 0 && at.y >= 0 && at.y + card.height * card.scale <= room.height)
+            mouseClick(find(room, "get3d.cancel")); gone("Not now")
+            ask(); keyClick(Qt.Key_Escape); gone("Esc")
+            ask(); mouseClick(find(room, "get3d.close")); gone("Close")
+            compare(room.mode, "menu")
+            fake.extraError = { room: "It is not there to download at the moment." }
+            ask(); mouseClick(find(room, "get3d.yes"))
+            tryCompare(find(room, "get3d.why"), "text", fake.extraError.room, 3000)
+            compare(fake.windowGets, 1); verify(room.getAsk && !room.fetching3d)
+            fake.extraError = ({})
+            mouseClick(find(room, "get3d.yes"))
+            tryVerify(function () { return !room.getAsk && room.outsideRoom.on }, 5000, "it opens as soon as it is here")
+            compare(fake.windowGets, 2)
+        }
+        // While it comes: how far it is, on the card and in the row of the views; it goes on behind the card, and stops when told to.
+        function test_the_3d_view_says_how_far_it_is() {
+            var reader = start("ready"), room = reader.shelf.roomView.item, extra = reader.shelf.library.roomExtra
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            var by = find(room, "hero.room.by.window"), far = find(room, "get3d.far"), yes = find(room, "get3d.yes"), stop = find(room, "get3d.cancel")
+            room.getAsk = true
+            compare([yes.label, stop.label, far.visible], ["Download", "Not now", false])
+            extra.busy = true; extra.got = 0.456
+            compare([yes.label, stop.label, far.text, by.text], ["Carry on meanwhile", "Stop", "Downloading, 45%", "Downloading, 45%"])
+            extra.unpacking = true; compare(far.text, "Unpacking"); extra.unpacking = false
+            for (var k of ["yes", "cancel"]) { var b = find(room, "get3d." + k); verify(b.mapToItem(find(room, "get3d.card"), b.width, b.height).x <= find(room, "get3d.card").width) }
+            tryVerify(function () { return find(room, "get3d").opacity === 1 }, 3000)
+            mouseClick(yes); verify(!room.getAsk && extra.busy, "it goes on")
+            mouseClick(find(room, "hero.room.window")); verify(room.getAsk, "the row brings the card back"); compare(room.outsideRoom.on, false)
+            tryVerify(function () { return find(room, "get3d").opacity === 1 }, 3000)
+            mouseClick(stop); verify(!room.getAsk && !extra.busy); compare(by.text, "Godot, 233 MB")
+            extra.ended("The download timed out."); verify(room.notice.indexOf("The 3D view did not come") === 0)
+            extra.ended(""); verify(room.notice.indexOf("The 3D view is here") === 0)
+        }
+        function test_where_the_3d_view_cannot_run_it_is_not_offered() {
+            var reader = start("ready"), room = reader.shelf.roomView.item, lib = reader.shelf.library, fake = reader.basecamp
+            tryVerify(function () { return !!find(room, "hero.room.window") }, 5000)
+            fake.windowThere = fake.windowCan = false; lib.lookForWindow()
+            tryVerify(function () { return !find(room, "hero.room.window") }, 3000)
+            verify(find(room, "hero.room.full") && find(room, "hero.room.still"))
+            fake.windowThere = true; lib.lookForWindow()
+            tryVerify(function () { return !!find(room, "hero.room.window") }, 3000)
+        }
+
+        function test_pressed_again_it_stays_a_picture() {
+            var reader = start("working"), room = reader.shelf.roomView.item
+            press(room)
+            press(room)
+            compare(room.wanted, "")
+            compare(reader.shelf.library.roomFull, false)
+            ready()
+            tryVerify(function () { return room.warm }, 5000)
+            wait(400)
+            verify(room.still)
+        }
+
+        function test_whoever_chose_the_full_room_gets_it_behind_the_picture() {
+            var room = start("working", true).shelf.roomView.item
+            verify(room.still && room.opened, "the picture is there first")
+            compare(room.notice, "")
+        }
+
+        function test_the_choice_is_there_again_at_the_next_start_data() { return [{ tag: "full", full: true }, { tag: "still", full: false }] }
+        function test_the_choice_is_there_again_at_the_next_start(data) {
+            var memory = memoryMaker.createObject(bench)
+            memory.setValue("roomFull", data.full)
+            memory.sync()
+            memory.destroy()
+            var reader = createTemporaryObject(basecampMaker, bench, { network: network })
+            tryVerify(function () { return reader.shelf.roomView.item && reader.shelf.roomView.item.warm }, 25000)
+            var room = reader.shelf.roomView.item
+            compare(reader.shelf.library.roomFull, data.full)
+            if (data.full) tryVerify(function () { return !room.still }, 20000, "the full room comes up by itself")
+            else { wait(600); verify(room.still, "it stays a picture"); compare(room.wanted, "") }
+            compare(room.mode, "menu")
+        }
+
+        // Her wool can only be thrown in the full room: asked for in the picture, the line says that the room is being
+        // made ready, the picture stays meanwhile, and then the room opens with you on your way to the wool.
+        function test_the_wool_brings_the_full_room() {
+            var reader = start("working", false), room = reader.shelf.roomView.item
+            tryCompare(room, "fade", 1, 5000)
+            verify(room.still)
+            var line = find(room, "hero.wool.way"), spot = find(room, "hero.wool")
+            verify(line && spot && !line.waits)
+            tryVerify(function () { return spot.visible }, 5000)
+            mouseClick(spot, spot.width / 2, spot.height / 2)
+            verify(line.waits && room.still, "it waits in the picture")
+            compare(room.wanted, "wool")
+            compare(room.play, 0)
+            ready()
+            tryVerify(function () { return !room.still && room.mode === "roam" }, 25000)
+            verify(!line.waits && !room.touring && !room.tourWanted)
+            tryVerify(function () { return room.goTo || room.touchT < room.touchLen || room.play === 3 }, 3000, "on your way to the wool")
+        }
+
+        // Darts and the hoop need the room itself, as the wool does: asked for in the picture, the row says that the room
+        // is being made ready, and then you are on your way. The lessons do not: the easel's card opens over the picture.
+        function test_darts_and_the_hoop_bring_the_full_room_data() { return [{ tag: "darts", what: "darts" }, { tag: "hoop", what: "hoop" }] }
+        function test_darts_and_the_hoop_bring_the_full_room(way) {
+            var reader = start("working", false), room = reader.shelf.roomView.item
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            verify(room.still)
+            var line = find(room, "hero." + way.what + ".way"), spot = find(room, "hero." + way.what)
+            verify(line && spot && !line.waits)
+            tryVerify(function () { return spot.visible }, 5000)
+            mouseClick(spot, spot.width / 2, spot.height / 2)
+            verify(line.waits && room.still, "it waits in the picture"); compare(room.wanted, way.what)
+            ready()
+            tryVerify(function () { return !room.still && room.mode === "roam" }, 25000)
+            verify(!line.waits)
+            if (way.what === "darts") tryVerify(function () { return room.panel === "darts" || (room.glide && room.glide.show === "darts") }, 5000, "on your way to the line")
+            else tryVerify(function () { return room.dunk >= 1 || !!room.goTo }, 5000, "on your way to the ball")
+        }
+        function test_the_lessons_open_over_the_picture() {
+            var reader = start("working", false), room = reader.shelf.roomView.item
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            verify(room.still)
+            var spot = find(room, "hero.draw"), studio = find(room, "studio")
+            tryVerify(function () { return spot.visible }, 5000)
+            mouseClick(spot, spot.width / 2, spot.height / 2)
+            verify(room.still && room.wanted === "", "the picture stays, and nothing is made ready")
+            tryCompare(room, "panel", "studio", 3000, "the easel's studio comes up"); tryCompare(studio, "open", "learn", 3000, "with the lessons open")
+            verify(room.still, "over the picture")
+        }
+
+        // The wool on the still menu: the full room is made ready for it, for this visit, and the game begins by itself.
+        function test_the_wool_brings_the_room() {
+            var reader = start("working"), room = reader.shelf.roomView.item
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            wait(300)
+            var words = find(room, "hero.tour.words"), wide = words.width
+            mouseClick(find(room, "hero.wool"))
+            compare(room.wanted, "wool")
+            verify(room.still && find(room, "hero.tour").woolWaits, "it says so where you clicked")
+            verify(words.width <= wide && words.width > wide - 6 && find(room, "hero.tour").fits, "nothing moves for it: " + wide + ", " + words.width)
+            ready()
+            tryVerify(function () { return !room.still && room.mode === "roam" }, 20000)
+            verify(room.goTo || room.play, "you are on your way to the wool")
+            verify(!/getting ready/.test(room.notice), room.notice)
+            compare(reader.shelf.library.roomFull, false)
+        }
+
+        function test_walking_is_for_this_visit() {
+            var reader = start("ready"), room = reader.shelf.roomView.item
+            room.go("roam")
+            tryVerify(function () { return !room.still && room.mode === "roam" }, 20000)
+            compare(reader.shelf.library.roomFull, false)
+        }
+    }
+}

@@ -44,11 +44,11 @@ Item {
             anchors.verticalCenterOffset: view.pageRastering ? 28 : 0
             color: "#5c5346"
             font.pixelSize: 14
-            text: view.failText.indexOf("Could not draw") === 0
+            text: Lang.t(view.failText.indexOf("Could not draw") === 0
                   ? view.failText
                   : (view.loadExhausted
                      ? "Could not draw this page."
-                     : ("Rendering page " + (view.page + 1) + "…"))
+                     : ("Rendering page " + (view.page + 1) + "…")))
         }
 
         Spinner {

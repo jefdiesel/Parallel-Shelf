@@ -3248,6 +3248,7 @@ Item {
     ReaderPanel {
         id: reader
         anchors.centerIn: parent
+        anchors.verticalCenterOffset: framed ? -3 : 0       // the casing's foot is deeper than its rim
         visible: root.reading !== null
         pal: root.readerPal
         files: disk
@@ -3452,36 +3453,19 @@ Item {
         }
     }
 
-    Rectangle {
+    // The room's node computer, up close.
+    Casing {
         id: dashboardWindow
         objectName: "shelf.dashboard.window"
         z: 41
         visible: root.dashboardOpen
         anchors.centerIn: parent
-        // The room's node computer, up close: its cream casing round a dark screen.
         width: Math.min(parent.width - 20, 900)
         height: Math.min(parent.height - 20, 680)
-        radius: 26
-        gradient: Gradient { GradientStop { position: 0; color: "#F5F5EF" } GradientStop { position: 0.10; color: "#DBDDD7" } GradientStop { position: 1; color: Qt.tint("#DBDDD7", Qt.rgba(97 / 255, 110 / 255, 105 / 255, 0.55)) } }
-        border.color: "#848E88"
-        border.width: 1
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: {}
-        }
-        Rectangle { anchors.fill: parent; anchors.margins: 1; radius: 25; color: "transparent"; border.color: "#F5F5EF" }
-        Rectangle { x: 28; y: parent.height - 13; width: 46; height: 4; radius: 2; color: "#848E88" }
-        Rectangle { x: parent.width - 44; y: parent.height - 14; width: 6; height: 6; radius: 3; color: "#FFD328" }
-        Rectangle {
-            id: dashboardScreen
-            anchors.fill: parent; anchors.margins: 16; anchors.bottomMargin: 22
-            radius: 14; color: "#152521"; border.color: "#475651"; clip: true
-        }
 
         DashboardPanel {
             id: dashboardPanel
-            anchors.fill: dashboardScreen
+            anchors.fill: dashboardWindow.glass
             pal: root.pal
             titleFont: room3d.item && room3d.item.serif ? room3d.item.serif : "Georgia"
             labelFont: room3d.item && room3d.item.mono ? room3d.item.mono : "Fira Code"

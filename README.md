@@ -21,7 +21,7 @@ There are two shelves:
 - **[Another copy](#available-books):** a book that cannot be fetched offers a copy somebody else shares.
 - **[Private covers](#covers-and-privacy):** small covers come in packs through the mixnet, and no single cover is fetched.
 - **[Papers by name](#find-a-free-book):** the computer on the desk finds open-access papers by title or author. The Internet Archive and Parallel Wiki are there too.
-- **[A calmer reader](#open-and-read):** a dark frame that matches the room, a light page, and a line that shows how far you are.
+- **[A calmer reader](#open-and-read):** a screen like the room's computers, a bigger light page, and a line that shows how far you are.
 - **Serbian:** the whole app in English or Serbian, with a switch.
 - **Shared books stay available** when the first sharer is offline: whoever keeps a book passes on its cover too.
 
@@ -143,7 +143,7 @@ On the bookcases, **Available** shows which books can be opened right now: Paral
 
 <img src="docs/reader.png" alt="The reader, open on a page of Pride and Prejudice" width="560">
 
-Click a book to read it. EPUB books have a chapter list and page numbers for the whole book. You can change the text size in EPUB, TXT and MD books, and zoom in on PDFs. The yellow line over the page shows how far into the book you are.
+Click a book to read it. EPUB books have a chapter list and page numbers for the whole book. You can change the text size in EPUB, TXT and MD books, and zoom in on PDFs. The yellow line over the page shows how far into the book you are. Click the page number to go to another page.
 
 | Key | What it does |
 | --- | --- |

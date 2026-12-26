@@ -6,7 +6,8 @@ What changed in each version of Parallel Shelf, newest first.
 
 ### Better
 
-- **The reader matches the room.** It has the dark look of the List of Books, and so do the forms you open from the room. The book itself stays on a light page.
+- **The reader is one of the room's computers.** It has the casing and the dark screen of the List of Books, and more room for the page: what you can do with the book is along the top, the size, the page number and full screen along the bottom. Click the page number to go to another page. The book itself stays on a light page.
+- **The forms you open from the room** look like the room's own questions.
 - **The yellow line over the page shows how far you are** in the book.
 
 ### Fixed

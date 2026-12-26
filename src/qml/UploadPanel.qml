@@ -461,11 +461,11 @@ Rectangle {
             anchors.right: parent.right
             spacing: 8
 
-            Text {
-                text: Lang.t("Add to the shelf")
-                color: panel.pal.ink
-                font.pixelSize: 20
-                font.family: panel.pal && panel.pal.display ? panel.pal.display : "Georgia"
+            FormHead {
+                width: parent.width
+                pal: panel.pal
+                word: "Your Shelf"
+                title: "Add to the shelf"
             }
 
             ShelfText {
@@ -710,11 +710,11 @@ Rectangle {
         spacing: 10
         visible: !panel.picking && !panel.batchMode
 
-        Text {
-            text: Lang.t("Add to the shelf")
-            color: panel.pal.ink
-            font.pixelSize: 20
-            font.family: panel.pal && panel.pal.display ? panel.pal.display : "Georgia"
+        FormHead {
+            width: parent.width
+            pal: panel.pal
+            word: "Your Shelf"
+            title: "Add to the shelf"
         }
 
         ShelfText {

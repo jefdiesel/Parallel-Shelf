@@ -12,6 +12,7 @@ Item {
 
     Component { id: readerMaker; TextReader { width: 720; height: 420 } }
     Component { id: panelMaker; ReaderPanel { pal: bench.dark; pages: ["one", "two", "three", "four"] } }
+    Component { id: headMaker; FormHead { width: 400; word: "Your Shelf"; title: "Add to the shelf" } }
     Component { id: buttonMaker; ShelfButton { text: "Save"; primary: true } }
     readonly property var light: ({ white: "#F5F5EF", paper: "#E9EAE4", paperDeep: "#DBDDD7", ink: "#152521", mute: "#475651", teal: "#152521", tealDeep: "#152521", line: "#848E88", signal: "#FFD328", square: true })
     readonly property var dark: ({ white: "#152521", paper: "#1E302B", paperDeep: "#475651", ink: "#F5F5EF", mute: "#A5ADA8", teal: "#FFD328", tealDeep: "#FFD328", line: "#616E69", signal: "#FFD328", signalLit: "#FFD328", signalDown: "#FFD328", onSignal: "#152521", square: true, sheet: light })
@@ -61,6 +62,16 @@ Item {
             p.pages = []
             compare(p.readSoFar, 0)
             compare(line.visible, false, "nothing to read, no line")
+        }
+
+        // The heading of a form: a question card's in the room, plain on the bookcases.
+        function test_a_form_has_the_heading_of_the_place_it_is_opened_from() {
+            var h = createTemporaryObject(headMaker, bench, { pal: bench.dark }), title = findChild(h, "formTitle")
+            compare(title.font.pixelSize, 26)
+            verify(h.children[0].visible, "the word over it")
+            h.pal = { ink: "#1c2321" }
+            compare(title.font.pixelSize, 20)
+            verify(!h.children[0].visible)
         }
 
         function test_what_is_written_on_yellow_is_dark() {

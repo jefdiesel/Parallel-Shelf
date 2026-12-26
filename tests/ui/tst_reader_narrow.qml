@@ -119,46 +119,33 @@ Item {
                 && a.y < b.y + b.h && b.y < a.y + a.h
         }
 
-        function checkWideGeometry(panel) {
+        function centre(b) { return b.y + b.h / 2 }
+
+        // From left to right on one line, and none over another.
+        function inOneLine(panel, names, label) {
+            var before = null
+            names.forEach(function (name) {
+                var item = findNamed(panel, name)
+                verify(item !== null && item.visible, label + ": " + name + " visible")
+                var b = box(panel, item)
+                insidePanel(panel, b, label + " " + name)
+                verify(b.y >= 0 && b.y + b.h <= panel.height, label + ": " + name + " inside, top to bottom")
+                if (before) {
+                    verify(Math.abs(centre(b) - centre(before)) <= 1, label + ": " + name + " on the same line")
+                    verify(b.x >= before.x + before.w, label + ": " + name + " right of the one before it")
+                }
+                before = b
+            })
+        }
+
+        // What can be done with the book along the top; the size, the page and full screen along the bottom.
+        function checkWideGeometry(panel, label) {
             compare(panel.narrow, false, "wide panel is not narrow")
-
-            var toolNames = [
-                "zoomOutButton",
-                "fitButton",
-                "zoomInButton",
-                "fullScreenButton",
-                "closeButton"
-            ]
-            var boxes = []
-            var i
-            for (i = 0; i < toolNames.length; i++) {
-                var item = findNamed(panel, toolNames[i])
-                verify(item !== null && item.visible, toolNames[i] + " visible")
-                boxes.push(box(panel, item))
-            }
-            for (i = 1; i < boxes.length; i++) {
-                verify(Math.abs(boxes[i].y - boxes[0].y) <= 1,
-                       toolNames[i] + " shares y with " + toolNames[0])
-                verify(boxes[i].x > boxes[i - 1].x,
-                       toolNames[i] + " x (" + boxes[i].x + ") > " + toolNames[i - 1] + " x (" + boxes[i - 1].x + ")")
-            }
-            var closeBox = boxes[boxes.length - 1]
-            verify(Math.abs((closeBox.x + closeBox.w) - (panel.width - 18)) <= 1,
-                   "closeButton right edge near panel.width - 18 (got "
-                   + (closeBox.x + closeBox.w) + " vs " + (panel.width - 18) + ")")
-
-            var prevBox = box(panel, findNamed(panel, "prevButton"))
-            var goBox = box(panel, findNamed(panel, "goButton"))
-            var nextBox = box(panel, findNamed(panel, "nextButton"))
-            var indBox = box(panel, findNamed(panel, "pageIndicator"))
-
-            var prevCy = prevBox.y + prevBox.h / 2
-            var goCy = goBox.y + goBox.h / 2
-            var nextCy = nextBox.y + nextBox.h / 2
-            verify(Math.abs(prevCy - goCy) <= 1, "prevButton and goButton share vertical centre")
-            verify(Math.abs(nextCy - goCy) <= 1, "nextButton and goButton share vertical centre")
-            verify(indBox.x >= goBox.x + goBox.w,
-                   "pageIndicator.x (" + indBox.x + ") >= goButton right (" + (goBox.x + goBox.w) + ")")
+            compare(panel.framed, true, "the casing of the room's computers stands round it")
+            inOneLine(panel, ["readerDownloadButton", "readerEditButton", "readerStopSharingButton", "closeButton"].slice(panel.width > 640 ? 0 : 3), label + " top")
+            inOneLine(panel, ["zoomOutButton", "fitButton", "zoomInButton", "prevButton", "pageIndicator", "nextButton", "fullScreenButton"], label + " bottom")
+            var p = box(panel, findNamed(panel, "prevButton")), n = box(panel, findNamed(panel, "nextButton"))
+            verify(Math.abs((p.x + n.x + n.w) / 2 - panel.width / 2) <= 1, "the page is in the middle")
         }
 
         function test_book_view_fits_at_290() {
@@ -207,7 +194,7 @@ Item {
                     insidePanel(panel, box(panel, ab), actions[i])
             }
 
-            var bottomNames = ["prevButton", "nextButton", "pageJump", "goButton", "pageIndicator"]
+            var bottomNames = ["prevButton", "nextButton", "pageIndicator", "zoomOutButton", "fitButton", "zoomInButton", "fullScreenButton"]
             var bottomBoxes = []
             for (i = 0; i < bottomNames.length; i++) {
                 var bi = findNamed(panel, bottomNames[i])
@@ -265,7 +252,7 @@ Item {
             insidePanel(panel, box(panel, epubInd), "EPUB pageIndicator")
         }
 
-        function test_book_view_wide_unchanged() {
+        function test_book_view_wide() {
             var pdf = dir + "/farewell-to-westphalia-foss-edition.pdf"
             var ana = install({ sandboxImagesEnabled: true })
             running(ana)
@@ -279,13 +266,13 @@ Item {
             }, 20000, "PDF opened at 960x680")
             waitForRendering(panel)
 
-            checkWideGeometry(panel)
+            checkWideGeometry(panel, "960")
 
             // Also check 608x760 (the "700" window case).
             ana.width = 608
             ana.height = 760
             waitForRendering(panel)
-            checkWideGeometry(panel)
+            checkWideGeometry(panel, "608")
         }
 
         function test_save_note_visible_at_290() {
@@ -311,10 +298,10 @@ Item {
             verify(saveNote.width > 100, "readerSaveNote width > 100 (got " + saveNote.width + ")")
         }
 
-        function test_turner_fits_at_590_and_330() {
+        function test_the_page_and_its_field_fit_at_every_width() {
             var epub = dir + "/pride-and-prejudice-pg1342-noimages.epub"
             var ana = install({ sandboxImagesEnabled: true })
-            ana.width = 622
+            ana.width = 700
             ana.height = 800
             running(ana)
 
@@ -328,87 +315,33 @@ Item {
                     && panel.inTextReader
                     && panel.textChapters.length > 1
                     && panel.textReader.screenCount > 0
-            }, 20000, "EPUB opened at 590 panel width")
+            }, 20000, "EPUB opened")
+            tryVerify(function () { return panel.bookPageTotal > 0 }, 30000, "the book's pages are counted")
+            var indicator = findNamed(panel, "pageIndicator"), jump = findNamed(panel, "pageJump"), slot = findNamed(panel, "pageAsk")
 
-            function checkTurner(label) {
+            ;[700, 362, 290, 700].forEach(function (width) {
+                ana.width = width
                 waitForRendering(panel)
-                var names = ["prevButton", "pageJump", "goButton", "pageIndicator", "nextButton"]
-                var map = {}
-                var list = []
-                var i
-                var j
-                for (i = 0; i < names.length; i++) {
-                    var item = findNamed(panel, names[i])
-                    verify(item !== null && item.visible, label + ": " + names[i] + " visible")
-                    var b = box(panel, item)
-                    verify(b.w > 0 && b.h > 0, label + ": " + names[i] + " non-empty")
-                    insidePanel(panel, b, label + " " + names[i])
-                    verify(b.y >= 0, label + " " + names[i] + " y >= 0 (got " + b.y + ")")
-                    verify(b.y + b.h <= panel.height,
-                           label + " " + names[i] + " bottom <= panel.height (" + (b.y + b.h) + " <= " + panel.height + ")")
-                    map[names[i]] = b
-                    list.push(b)
-                }
-                for (i = 0; i < list.length; i++) {
-                    for (j = i + 1; j < list.length; j++) {
-                        verify(!intersects(list[i], list[j]),
-                               label + ": " + names[i] + " and " + names[j] + " must not intersect")
-                    }
-                }
-                return map
-            }
+                tryVerify(function () { return panel.bookPageTotal > 0 }, 30000)
+                inOneLine(panel, ["prevButton", "pageIndicator", "nextButton"], "at " + width)
+                inOneLine(panel, ["fontDecreaseButton", "fontIncreaseButton", "fullScreenButton"], "at " + width)
 
-            function centerY(b) {
-                return b.y + b.h / 2
-            }
+                // a click on the page's number asks for another, in the same place
+                verify(!jump.visible)
+                mouseClick(slot)
+                verify(jump.visible && jump.editing && !indicator.visible)
+                inOneLine(panel, ["prevButton", "pageJump", "goButton", "nextButton"], "asking at " + width)
+                jump.escapePressed()
+                verify(!jump.visible && indicator.visible, "Esc puts the number back")
+                verify(panel.visible, "and the book stays open")
+            })
 
-            function checkSingleRowWide(b, label) {
-                verify(b.pageIndicator.w > 40, label + ": pageIndicator visible width > 40 (got " + b.pageIndicator.w + ")")
-                var cy = centerY(b.prevButton)
-                verify(Math.abs(centerY(b.pageJump) - cy) <= 1, label + ": pageJump shares vertical centre")
-                verify(Math.abs(centerY(b.goButton) - cy) <= 1, label + ": goButton shares vertical centre")
-                verify(Math.abs(centerY(b.pageIndicator) - cy) <= 1, label + ": pageIndicator shares vertical centre")
-                verify(Math.abs(centerY(b.nextButton) - cy) <= 1, label + ": nextButton shares vertical centre")
-                verify(Math.abs(b.prevButton.y - b.goButton.y) <= 1, label + ": prevButton and goButton share y")
-                verify(Math.abs(b.prevButton.y - b.nextButton.y) <= 1, label + ": prevButton and nextButton share y")
-                verify(b.prevButton.x + b.prevButton.w <= b.pageJump.x, label + ": prevButton left of pageJump")
-                verify(b.pageJump.x + b.pageJump.w <= b.goButton.x, label + ": pageJump left of goButton")
-                verify(b.goButton.x + b.goButton.w <= b.pageIndicator.x, label + ": goButton left of pageIndicator")
-                verify(b.pageIndicator.x + b.pageIndicator.w <= b.nextButton.x, label + ": pageIndicator left of nextButton")
-            }
-
-            // 590 px panel width: unchanged single-line wide row
-            compare(panel.width, 590)
-            var b590 = checkTurner("590")
-            checkSingleRowWide(b590, "590")
-
-            // 330 px panel width: line 1 = page label centred, line 2 = Previous · [field][Go] · Next
-            ana.width = 362
-            ana.height = 800
-            compare(panel.width, 330)
-            var b330 = checkTurner("330")
-            verify(b330.pageIndicator.y + b330.pageIndicator.h <= b330.prevButton.y,
-                   "330: pageIndicator sits above Previous")
-            var cy330 = centerY(b330.prevButton)
-            verify(Math.abs(centerY(b330.pageJump) - cy330) <= 1, "330: pageJump shares line 2 centre")
-            verify(Math.abs(centerY(b330.goButton) - cy330) <= 1, "330: goButton shares line 2 centre")
-            verify(Math.abs(centerY(b330.nextButton) - cy330) <= 1, "330: nextButton shares line 2 centre")
-            verify(b330.prevButton.x + b330.prevButton.w <= b330.pageJump.x, "330: prevButton left of pageJump")
-            verify(b330.pageJump.x + b330.pageJump.w <= b330.goButton.x, "330: pageJump left of goButton")
-            verify(b330.goButton.x + b330.goButton.w <= b330.nextButton.x, "330: goButton left of nextButton")
-
-            // 258 px panel width (390 real window / 290 install): 3-row fallback, zero overlap
-            ana.width = 290
-            ana.height = 800
-            compare(panel.width, 258)
-            checkTurner("258")
-
-            // Return to 590 px panel width: wide single-line row restores cleanly with no stale state
-            ana.width = 622
-            ana.height = 800
-            compare(panel.width, 590)
-            var b590Back = checkTurner("590-back")
-            checkSingleRowWide(b590Back, "590-back")
+            mouseClick(slot)
+            jump.text = "2"
+            var go = findNamed(panel, "goButton")
+            mouseClick(go)
+            tryCompare(panel.textReader, "screenIndex", 1)
+            verify(!jump.visible && indicator.visible)
         }
     }
 }

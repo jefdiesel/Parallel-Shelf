@@ -39,7 +39,7 @@ test("core is its own type:core package at the same version as the view", () => 
   assert.equal(core.interface, "universal")
   assert.equal(core.main, "parallel_shelf_core_plugin")
   assert.equal(core.version, view.version)
-  assert.equal(view.version, "0.4.0")
+  assert.equal(view.version, "0.4.1")
 })
 
 test("every version string agrees: both metadata.json, flake.nix, the core constant and User-Agent", () => {

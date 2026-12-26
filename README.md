@@ -9,15 +9,19 @@ There are two shelves:
 - **Your Shelf**: books you added, and books you kept from other people.
 - **Parallel Shelf**: books other people share.
 
-**Contents:** [What's new](#whats-new-in-040) · [Install](#install) · [The room](#the-room) · [Use](#use) · [What gets shared](#what-gets-shared) · [Limits](#limits) · [Troubleshooting](#troubleshooting) · [Build and test](#build-and-test) · [License](#license)
+**Contents:** [What's new](#whats-new) · [Install](#install) · [The room](#the-room) · [Use](#use) · [What gets shared](#what-gets-shared) · [Limits](#limits) · [Troubleshooting](#troubleshooting) · [Build and test](#build-and-test) · [License](#license)
 
-## What's new in 0.4.0
+## What's new
 
-- **[The room](#the-room):** your library as a place. Books stand on the shelves, computers on the desk find new ones, and a cat called Bagira shows you around.
+**Bagira - The Guardian of the Parallel Shelf Multiverse**, version 0.4.1
+
+- **[Bagira](#the-room):** the cat who guards the shelf. She shows you around, recommends books, plays darts and basketball with you, and teaches you to draw.
+- **[The room](#the-room):** your library as a place. Books stand on the shelves, and computers on the desk find new ones.
 - **Three ways to see it:** a still picture, the room itself, or an optional [3D view](#three-views) in its own window.
 - **[Another copy](#available-books):** a book that cannot be fetched offers a copy somebody else shares.
-- **[Covers without a trace](#covers-and-privacy):** small covers come in packs through the mixnet, and no single cover is fetched.
+- **[Private covers](#covers-and-privacy):** small covers come in packs through the mixnet, and no single cover is fetched.
 - **[Papers by name](#find-a-free-book):** the computer on the desk finds open-access papers by title or author. The Internet Archive and Parallel Wiki are there too.
+- **[A calmer reader](#open-and-read):** a dark frame that matches the room, a light page, and a line that shows how far you are.
 - **Serbian:** the whole app in English or Serbian, with a switch.
 - **Shared books stay available** when the first sharer is offline: whoever keeps a book passes on its cover too.
 
@@ -139,7 +143,7 @@ On the bookcases, **Available** shows which books can be opened right now: Paral
 
 <img src="docs/reader.png" alt="The reader, open on a page of Pride and Prejudice" width="560">
 
-Click a book to read it. EPUB books have a chapter list and page numbers for the whole book. You can change the text size in EPUB, TXT and MD books, and zoom in on PDFs.
+Click a book to read it. EPUB books have a chapter list and page numbers for the whole book. You can change the text size in EPUB, TXT and MD books, and zoom in on PDFs. The yellow line over the page shows how far into the book you are.
 
 | Key | What it does |
 | --- | --- |

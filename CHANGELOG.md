@@ -2,6 +2,17 @@
 
 What changed in each version of Parallel Shelf, newest first.
 
+## 0.4.1: Bagira - The Guardian of the Parallel Shelf Multiverse
+
+### Better
+
+- **The reader matches the room.** It has the dark look of the List of Books, and so do the forms you open from the room. The book itself stays on a light page.
+- **The yellow line over the page shows how far you are** in the book.
+
+### Fixed
+
+- Yellow buttons on dark windows had light text that was hard to read.
+
 ## 0.4.0
 
 ### New

@@ -2,6 +2,39 @@
 
 What changed in each version of Parallel Shelf, newest first.
 
+## 0.4.0
+
+### New
+
+- **The room.** Your library as a place: bookcases, a desk with three computers, a reading corner, a paint station, a dartboard and a cat, Bagira, who shows you around. Your books and those of other readers stand on its shelves. The two bookcases of earlier versions open where the room cannot be drawn.
+- **Three ways to see it.** **Static view** is a picture of each place with everything there to click, and opens at once. **Room view** is the room itself. **3D view** is an optional download for Macs with Apple Silicon (141 MB) that draws the room in a window of its own.
+- **Another copy.** A book that cannot be fetched offers another copy, if somebody shares one. On the bookcases, a switch, **Available**, shows which books can be opened right now.
+- **On the desk:** books from Project Gutenberg and the Internet Archive, papers by title, author or DOI, a few well-known works to start with, [Parallel Wiki](https://parallelwiki.org), and this machine's own Logos blockchain node with its log.
+- **Requests.** A board where readers ask each other for books.
+- **Paint and share.** An easel with lessons in **Learn to draw**, a collection of what readers shared, and likes. Pictures, notes and likes carry no name, and you can take them back.
+- **Games.** Darts and a small hoop, alone or against Bagira. A finished game of 501 can go on a shared leaderboard.
+- **Reading Shelf.** The books you marked for reading, on a bookcase of their own.
+- **Serbian.** The app in English or Serbian, with a switch. Bagira's recorded Serbian voice is an optional download (34 MB).
+- **List of Books** is the new name of the Dashboard, with its buttons along the top.
+
+### Better
+
+- **Nothing is fetched for a cover without you knowing.** Whoever sends you a file can see your address. Whole books are no longer fetched just to draw their cover, and a **Privacy** switch in the List of Books, on as it comes, stops single covers too. Small covers now come in packs of up to 100, through the mixnet when the switch is on.
+- **A book you share on brings its picture along.** Your computer puts the small cover into a pack of its own, so others still get it when the first sharer is offline.
+- **A book you take off Your Shelf is no longer offered to others** by your computer.
+- **Your books are in the first list you send**, also when Basecamp runs with a data folder of its own. Others saw them up to 15 minutes later after a restart.
+- **The log names the network the node is really on.** It said logos.test while the node was on logos.dev.
+- **Shelves open more smoothly.** Covers that are not book-shaped, like square ones, were decoded twice.
+- **Less work while offline.** Without a connection the app tries again every 30 seconds instead of every 5 to 10, and sends your book list once it is connected.
+- **Book lists keep their distance.** At least 8 seconds lie between two lists you send, as intended; changes in between go out together.
+- **Free books download beside everything else.** Pages, covers and sharing no longer wait while a book, a search or a cover comes from the web or from LEZ.
+- **Big books have more time.** A download from the web or from LEZ may take up to nine minutes instead of three, so large scans arrive on slow connections too.
+- **Cancel stops the download.** It went on to the end and left its file behind.
+- **The drop folder remembers a book at once.** Closing the app within half a second of it listed the book as skipped at the next start.
+- **Shorter titles.** What a file name adds to a title is left out, and long titles are cut where there is little room.
+- **Less work in the background.** Rows, covers and lists are made when they come into view, and the app wakes only when something is due.
+- British spelling in the messages that said "catalog", "initialize" and "authorized".
+
 ## 0.3.18
 
 - **Drop folder.** Turn it on in the Dashboard, and books you put in the folder "Parallel Shelf Drop" in your home folder are added and shared, also over SSH. The first time you see a list with each title and author, to correct or leave out; nothing is shared before you confirm. Tick **Ask me before sharing books I put in later** to confirm later ones too. Your files are never moved or changed.

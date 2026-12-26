@@ -18,7 +18,8 @@ test("view stays ui_qml with an empty main, and lists parallel_shelf_core", () =
   assert.equal(view.name, "parallel_shelf")
   assert.equal(view.type, "ui_qml")
   assert.equal(view.main, undefined)
-  assert.ok(view.dependencies.includes("parallel_shelf_core"))
+  // an update of the view brings its own core along: an older one lacks calls the view makes
+  assert.deepEqual(view.dependencies.find((d) => d.name === "parallel_shelf_core"), { name: "parallel_shelf_core", version: ">=" + core.version })
   assert.ok(view.dependencies.includes("storage_module"))
   assert.ok(view.dependencies.includes("delivery_module"))
   // the blockchain node comes with it only where it is installed, by the contract kept here

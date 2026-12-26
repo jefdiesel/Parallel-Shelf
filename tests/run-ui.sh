@@ -110,12 +110,42 @@ cp "$epub_book" "$work/pride-and-prejudice-pg1342-noimages.epub"
 cp "$work/pride-and-prejudice-pg1342-noimages.epub" \
    "$work/Users/unexpectedr/Downloads/pride-and-prejudice-pg1342-noimages.epub"
 
+sound_flags=
+[ "$(uname)" = Darwin ] && sound_flags="-framework AudioToolbox"
 # shellcheck disable=SC2086
 g++ -std=c++17 -fPIC -o "$work/path_guard" \
   -I"$repo/core/src" \
   "$here/path_guard.cpp" \
-  $qt_core_flags -lz
+  $qt_core_flags -lz $sound_flags
 "$work/path_guard"
+
+# shellcheck disable=SC2086
+g++ -std=c++17 -fPIC -o "$work/node_files" \
+  -I"$repo/core/src" \
+  "$here/node_files.cpp" \
+  $qt_core_flags
+"$work/node_files"
+
+# shellcheck disable=SC2086
+g++ -std=c++17 -fPIC -o "$work/sound_player" \
+  -I"$repo/core/src" \
+  "$here/sound_player.cpp" \
+  $qt_core_flags $sound_flags
+"$work/sound_player"
+
+# shellcheck disable=SC2086
+g++ -std=c++17 -fPIC -o "$work/recorded_voice" \
+  -I"$repo/core/src" \
+  "$here/recorded_voice.cpp" \
+  $qt_core_flags -lz $sound_flags
+"$work/recorded_voice"
+
+# shellcheck disable=SC2086
+g++ -std=c++17 -fPIC -o "$work/extras" \
+  -I"$repo/core/src" \
+  "$here/extras.cpp" \
+  $qt_core_flags -lz $sound_flags
+"$work/extras"
 
 # shellcheck disable=SC2086
 g++ -std=c++17 -fPIC -o "$work/read_pdf" \
@@ -188,6 +218,13 @@ g++ -std=c++17 -fPIC -o "$work/free_books" \
   "$here/free_books.cpp" \
   $qt_core_network_flags -lz
 "$work/free_books"
+
+# shellcheck disable=SC2086
+g++ -std=c++17 -fPIC -o "$work/parallel_wiki" \
+  -I"$repo/core/src" \
+  "$here/parallel_wiki.cpp" \
+  $qt_core_network_flags -lz
+"$work/parallel_wiki"
 
 export QML2_IMPORT_PATH="$repo/src/qml:$repo/tests${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
 export QML_IMPORT_PATH="$QML2_IMPORT_PATH"

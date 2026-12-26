@@ -1,5 +1,6 @@
 #pragma once
 
+#include "errands.h"
 #include "file_read.h"
 #include "path_guard.h"
 #include "version.h"
@@ -81,9 +82,6 @@ inline constexpr int kParallelShelfFreeBooksSearchLimitDefault = 30;
 inline constexpr int kParallelShelfFreeBooksSearchLimitMax = 100;
 inline constexpr int kParallelShelfFreeBooksApiTimeoutMs = 30000;
 inline constexpr int kParallelShelfFreeBooksDownloadTimeoutMs = 60000;
-// One request of the view, all its tries together. The view stops waiting after
-// 180 s, and the core can do nothing else until this ends.
-inline constexpr int kParallelShelfFreeBooksWholeTimeoutMs = 170000;
 inline constexpr char kParallelShelfFreeBooksArchiveSource[] = "Internet Archive";
 inline constexpr int kParallelShelfFreeBooksArchiveRowsDefault = 30;
 inline constexpr int kParallelShelfFreeBooksArchiveRowsMax = 50;
@@ -101,7 +99,9 @@ enum class ParallelShelfFreeBooksHostPolicy {
     AnyPublicHttps,
     GutenbergOnly,
     OpenAlexOnly,
-    ArchiveOnly
+    ArchiveOnly,
+    ParallelWikiOnly,
+    GitHubReleases
 };
 
 struct ParallelShelfFreeBooksEntry {
@@ -297,6 +297,18 @@ inline bool parallelShelfFreeBooksValidateUrlHost(const QUrl &url,
         // dn790002.ca.archive.org, ...) that downloads redirect to.
         if (host != QLatin1String("archive.org") && !host.endsWith(QLatin1String(".archive.org"))) {
             if (errOut) *errOut = QStringLiteral("Only Internet Archive hosts are allowed.");
+            return false;
+        }
+    } else if (policy == ParallelShelfFreeBooksHostPolicy::ParallelWikiOnly) {
+        if (host != QLatin1String("parallelwiki.org") && host != QLatin1String("www.parallelwiki.org")) {
+            if (errOut) *errOut = QStringLiteral("Only Parallel Wiki is allowed.");
+            return false;
+        }
+    } else if (policy == ParallelShelfFreeBooksHostPolicy::GitHubReleases) {
+        // github.com, and the storage hosts a release's files are redirected to.
+        if (host != QLatin1String("github.com") && host != QLatin1String("objects.githubusercontent.com")
+                && host != QLatin1String("release-assets.githubusercontent.com")) {
+            if (errOut) *errOut = QStringLiteral("Only GitHub is allowed.");
             return false;
         }
     }
@@ -728,18 +740,18 @@ inline bool parallelShelfFreeBooksGunzip(const QByteArray &gzData,
                                          uint64_t maxUnpackedBytes = kParallelShelfFreeBooksMaxCsvBytes)
 {
     if (gzData.isEmpty()) {
-        if (errOut) *errOut = QStringLiteral("Compressed catalog is empty.");
+        if (errOut) *errOut = QStringLiteral("Compressed catalogue is empty.");
         return false;
     }
     if (static_cast<uint64_t>(gzData.size()) > maxCompressedBytes) {
-        if (errOut) *errOut = QStringLiteral("Compressed catalog exceeds size limit.");
+        if (errOut) *errOut = QStringLiteral("Compressed catalogue exceeds size limit.");
         return false;
     }
 
     z_stream strm;
     std::memset(&strm, 0, sizeof(strm));
     if (inflateInit2(&strm, 16 + MAX_WBITS) != Z_OK) {
-        if (errOut) *errOut = QStringLiteral("Could not initialize gzip decoder.");
+        if (errOut) *errOut = QStringLiteral("Could not initialise gzip decoder.");
         return false;
     }
 
@@ -756,13 +768,13 @@ inline bool parallelShelfFreeBooksGunzip(const QByteArray &gzData,
         const int ret = inflate(&strm, Z_NO_FLUSH);
         if (ret != Z_OK && ret != Z_STREAM_END) {
             inflateEnd(&strm);
-            if (errOut) *errOut = QStringLiteral("Could not unpack gzip catalog.");
+            if (errOut) *errOut = QStringLiteral("Could not unpack gzip catalogue.");
             return false;
         }
         const size_t have = chunk.size() - strm.avail_out;
         if (static_cast<uint64_t>(unpacked.size()) + have > maxUnpackedBytes) {
             inflateEnd(&strm);
-            if (errOut) *errOut = QStringLiteral("Unpacked catalog exceeds size limit.");
+            if (errOut) *errOut = QStringLiteral("Unpacked catalogue exceeds size limit.");
             return false;
         }
         if (have > 0)
@@ -774,7 +786,7 @@ inline bool parallelShelfFreeBooksGunzip(const QByteArray &gzData,
                 break;
             if (inflateReset(&strm) != Z_OK) {
                 inflateEnd(&strm);
-                if (errOut) *errOut = QStringLiteral("Could not unpack concatenated gzip catalog.");
+                if (errOut) *errOut = QStringLiteral("Could not unpack concatenated gzip catalogue.");
                 return false;
             }
             finishedStream = false;
@@ -785,7 +797,7 @@ inline bool parallelShelfFreeBooksGunzip(const QByteArray &gzData,
 
     inflateEnd(&strm);
     if (!finishedStream) {
-        if (errOut) *errOut = QStringLiteral("Compressed catalog is truncated.");
+        if (errOut) *errOut = QStringLiteral("Compressed catalogue is truncated.");
         return false;
     }
     if (out)
@@ -1102,18 +1114,18 @@ inline bool parallelShelfFreeBooksWriteCatalogTsv(
     QString *errOut = nullptr)
 {
     if (path.isEmpty() || !parallelShelfAllowDiskWrite(path)) {
-        if (errOut) *errOut = QStringLiteral("Could not write the catalog cache.");
+        if (errOut) *errOut = QStringLiteral("Could not write the catalogue cache.");
         return false;
     }
     const QString resolved = parallelShelfResolvePath(path);
     if (resolved.isEmpty() || parallelShelfIsInsideInstallDir(resolved)
             || !parallelShelfAllowDiskWrite(resolved)) {
-        if (errOut) *errOut = QStringLiteral("Could not write the catalog cache.");
+        if (errOut) *errOut = QStringLiteral("Could not write the catalogue cache.");
         return false;
     }
     const QString parentDir = QFileInfo(resolved).absolutePath();
     if (!parallelShelfAllowMkdir(parentDir)) {
-        if (errOut) *errOut = QStringLiteral("Could not create the catalog folder.");
+        if (errOut) *errOut = QStringLiteral("Could not create the catalogue folder.");
         return false;
     }
     QDir().mkpath(parentDir);
@@ -1123,13 +1135,13 @@ inline bool parallelShelfFreeBooksWriteCatalogTsv(
         .arg(QString::number(QCoreApplication::applicationPid()),
              QString::number(++tmpSeq));
     if (!parallelShelfAllowDiskWrite(tmpPath)) {
-        if (errOut) *errOut = QStringLiteral("Could not write temporary catalog file.");
+        if (errOut) *errOut = QStringLiteral("Could not write temporary catalogue file.");
         return false;
     }
 
     QFile f(tmpPath);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        if (errOut) *errOut = QStringLiteral("Could not open temporary catalog file.");
+        if (errOut) *errOut = QStringLiteral("Could not open temporary catalogue file.");
         return false;
     }
 
@@ -1140,7 +1152,7 @@ inline bool parallelShelfFreeBooksWriteCatalogTsv(
     if (f.write(header) != header.size()) {
         f.close();
         QFile::remove(tmpPath);
-        if (errOut) *errOut = QStringLiteral("Could not write catalog header.");
+        if (errOut) *errOut = QStringLiteral("Could not write catalogue header.");
         return false;
     }
 
@@ -1161,7 +1173,7 @@ inline bool parallelShelfFreeBooksWriteCatalogTsv(
             if (f.write(batch) != batch.size()) {
                 f.close();
                 QFile::remove(tmpPath);
-                if (errOut) *errOut = QStringLiteral("Could not write catalog cache.");
+                if (errOut) *errOut = QStringLiteral("Could not write catalogue cache.");
                 return false;
             }
             batch.clear();
@@ -1170,7 +1182,7 @@ inline bool parallelShelfFreeBooksWriteCatalogTsv(
     if (!batch.isEmpty() && f.write(batch) != batch.size()) {
         f.close();
         QFile::remove(tmpPath);
-        if (errOut) *errOut = QStringLiteral("Could not write catalog cache.");
+        if (errOut) *errOut = QStringLiteral("Could not write catalogue cache.");
         return false;
     }
 
@@ -1179,7 +1191,7 @@ inline bool parallelShelfFreeBooksWriteCatalogTsv(
     f.close();
     if (!flushed || fErr != QFileDevice::NoError) {
         QFile::remove(tmpPath);
-        if (errOut) *errOut = QStringLiteral("Could not finish writing catalog cache.");
+        if (errOut) *errOut = QStringLiteral("Could not finish writing catalogue cache.");
         return false;
     }
 
@@ -1188,7 +1200,7 @@ inline bool parallelShelfFreeBooksWriteCatalogTsv(
     const QByteArray dstEnc = QFile::encodeName(resolved);
     if (::rename(srcEnc.constData(), dstEnc.constData()) != 0) {
         QFile::remove(tmpPath);
-        if (errOut) *errOut = QStringLiteral("Could not replace catalog cache.");
+        if (errOut) *errOut = QStringLiteral("Could not replace catalogue cache.");
         return false;
     }
 #else
@@ -1196,7 +1208,7 @@ inline bool parallelShelfFreeBooksWriteCatalogTsv(
         QFile::remove(resolved);
     if (!QFile::rename(tmpPath, resolved)) {
         QFile::remove(tmpPath);
-        if (errOut) *errOut = QStringLiteral("Could not replace catalog cache.");
+        if (errOut) *errOut = QStringLiteral("Could not replace catalogue cache.");
         return false;
     }
 #endif
@@ -1238,17 +1250,17 @@ inline bool parallelShelfFreeBooksReadCatalogTsv(
     QString *errOut = nullptr)
 {
     if (path.isEmpty() || !parallelShelfAllowDiskRead(path)) {
-        if (errOut) *errOut = QStringLiteral("Catalog cache not found.");
+        if (errOut) *errOut = QStringLiteral("Catalogue cache not found.");
         return false;
     }
     const QString resolved = parallelShelfResolvePath(path);
     if (resolved.isEmpty() || !parallelShelfIsRegularFile(resolved)) {
-        if (errOut) *errOut = QStringLiteral("Catalog cache not found.");
+        if (errOut) *errOut = QStringLiteral("Catalogue cache not found.");
         return false;
     }
     QFile f(resolved);
     if (!f.open(QIODevice::ReadOnly)) {
-        if (errOut) *errOut = QStringLiteral("Could not read catalog cache.");
+        if (errOut) *errOut = QStringLiteral("Could not read catalogue cache.");
         return false;
     }
     const QByteArray raw = f.readAll();
@@ -1258,13 +1270,13 @@ inline bool parallelShelfFreeBooksReadCatalogTsv(
     const char *end = p + raw.size();
     const char *nl = static_cast<const char *>(std::memchr(p, '\n', static_cast<size_t>(end - p)));
     if (!nl) {
-        if (errOut) *errOut = QStringLiteral("Catalog cache is corrupted.");
+        if (errOut) *errOut = QStringLiteral("Catalogue cache is corrupted.");
         return false;
     }
     const QByteArray headerLine = QByteArray(p, static_cast<qsizetype>(nl - p)).trimmed();
     const QList<QByteArray> hparts = headerLine.split('\t');
     if (hparts.size() != 3 || hparts[0] != kParallelShelfFreeBooksCatalogMagic) {
-        if (errOut) *errOut = QStringLiteral("Catalog cache header is invalid.");
+        if (errOut) *errOut = QStringLiteral("Catalogue cache header is invalid.");
         return false;
     }
     bool okTs = false;
@@ -1272,7 +1284,7 @@ inline bool parallelShelfFreeBooksReadCatalogTsv(
     const qint64 ts = hparts[1].toLongLong(&okTs);
     const int expectedRows = hparts[2].toInt(&okRows);
     if (!okTs || !okRows || ts < 0 || expectedRows < 0) {
-        if (errOut) *errOut = QStringLiteral("Catalog cache header is invalid.");
+        if (errOut) *errOut = QStringLiteral("Catalogue cache header is invalid.");
         return false;
     }
 
@@ -1508,10 +1520,12 @@ public:
     bool checkDns = true;
     uint64_t maxBytes = kParallelShelfFreeBooksMaxFileBytes;
     int transferTimeoutMs = kParallelShelfFreeBooksDownloadTimeoutMs;
-    QDeadlineTimer whole{kParallelShelfFreeBooksWholeTimeoutMs};
+    QDeadlineTimer whole{parallelShelfWebTimeMs()};
+    ParallelShelfUnwanted unwanted = parallelShelfErrandHere();
     QString destPath;      // if non-empty, stream response to this file
     bool requirePdfHead = false;
     QByteArray acceptHeader;
+    std::atomic<qint64> *progress = nullptr;      // the bytes so far, for whoever shows them
 
     ParallelShelfFreeBooksHttpResult res;
 
@@ -1522,6 +1536,10 @@ protected:
         QUrl current = initialUrl;
 
         for (int hop = 0; hop <= kParallelShelfFreeBooksMaxRedirects; ++hop) {
+            if (unwanted && *unwanted) {
+                res.error = QStringLiteral("Cancelled.");
+                return;
+            }
             QString hostErr;
             if (!parallelShelfFreeBooksValidateUrlHost(current, hostPolicy, &hostErr)) {
                 res.error = hostErr;
@@ -1568,6 +1586,10 @@ protected:
                 idleTimer.start(static_cast<int>(std::min<qint64>(transferTimeoutMs, whole.remainingTime())));
             };
             waitOn();
+            QTimer cancelled;
+            QObject::connect(&cancelled, &QTimer::timeout, reply, [&]() { if (*unwanted) reply->abort(); });
+            if (unwanted)
+                cancelled.start(200);
 
             auto handleChunk = [&](const QByteArray &chunk) {
                 if (chunk.isEmpty() || oversized || writeFailed || notPdf)
@@ -1593,6 +1615,8 @@ protected:
                 }
                 hasher.addData(chunk);
                 received += static_cast<uint64_t>(chunk.size());
+                if (progress)
+                    *progress = static_cast<qint64>(received);
                 if (!destPath.isEmpty()) {
                     if (!openedFile) {
                         outFile.setFileName(destPath);
@@ -1637,7 +1661,7 @@ protected:
             QObject::connect(reply, &QNetworkReply::finished, &loop, [&]() {
                 idleTimer.stop();
                 const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                if (!(status >= 300 && status < 400)) {
+                if (reply->isOpen() && !(status >= 300 && status < 400)) {
                     const QByteArray rem = reply->readAll();
                     if (!rem.isEmpty())
                         handleChunk(rem);
@@ -1705,6 +1729,7 @@ protected:
             }
             if (netErr != QNetworkReply::NoError || status < 200 || status >= 300) {
                 if (openedFile) QFile::remove(destPath);
+                if (destPath.isEmpty()) res.body = std::move(memBuf);      // what the server says about its refusal
                 if (status > 0)
                     res.error = QStringLiteral("Server returned HTTP %1.").arg(status);
                 else
@@ -1742,7 +1767,8 @@ inline ParallelShelfFreeBooksHttpResult parallelShelfFreeBooksHttpGet(
     bool requirePdfHead = false,
     const QByteArray &acceptHeader = QByteArray(),
     bool checkDns = true,
-    QDeadlineTimer whole = QDeadlineTimer(kParallelShelfFreeBooksWholeTimeoutMs))
+    QDeadlineTimer whole = QDeadlineTimer(parallelShelfWebTimeMs()),
+    std::atomic<qint64> *progress = nullptr)
 {
     ParallelShelfFreeBooksHttpThread worker;
     worker.initialUrl = url;
@@ -1754,6 +1780,7 @@ inline ParallelShelfFreeBooksHttpResult parallelShelfFreeBooksHttpGet(
     worker.destPath = destPath;
     worker.requirePdfHead = requirePdfHead;
     worker.acceptHeader = acceptHeader;
+    worker.progress = progress;
     worker.start();
     worker.wait();
     return worker.res;
@@ -1761,18 +1788,9 @@ inline ParallelShelfFreeBooksHttpResult parallelShelfFreeBooksHttpGet(
 
 // ── OpenAlex JSON parsing (pure, offline-testable) ──────────────────────────
 
-inline QJsonObject parallelShelfFreeBooksParseOpenAlexWork(const QString &normalizedDoi,
-                                                           const QByteArray &jsonBytes,
-                                                           QString *errOut = nullptr)
+// One work of OpenAlex's as the app shows a paper: its title, authors and year, and every open copy listed for it.
+inline QJsonObject parallelShelfFreeBooksOpenAlexPaper(const QString &normalizedDoi, const QJsonObject &obj)
 {
-    QJsonParseError jerr;
-    const QJsonDocument doc = QJsonDocument::fromJson(jsonBytes, &jerr);
-    if (jerr.error != QJsonParseError::NoError || !doc.isObject()) {
-        if (errOut) *errOut = QStringLiteral("Could not read the answer from OpenAlex.");
-        return QJsonObject();
-    }
-    const QJsonObject obj = doc.object();
-
     const QString title = parallelShelfFreeBooksCleanField(obj.value(QStringLiteral("title")).toString());
     const int year = obj.value(QStringLiteral("publication_year")).toInt(0);
 
@@ -1853,6 +1871,73 @@ inline QJsonObject parallelShelfFreeBooksParseOpenAlexWork(const QString &normal
     res.insert(QStringLiteral("pdfUrls"), pdfUrls);
     res.insert(QStringLiteral("landingUrl"), landingUrl);
     return res;
+}
+
+inline QJsonObject parallelShelfFreeBooksParseOpenAlexWork(const QString &normalizedDoi,
+                                                           const QByteArray &jsonBytes,
+                                                           QString *errOut = nullptr)
+{
+    QJsonParseError jerr;
+    const QJsonDocument doc = QJsonDocument::fromJson(jsonBytes, &jerr);
+    if (jerr.error != QJsonParseError::NoError || !doc.isObject()) {
+        if (errOut) *errOut = QStringLiteral("Could not read the answer from OpenAlex.");
+        return QJsonObject();
+    }
+    return parallelShelfFreeBooksOpenAlexPaper(normalizedDoi, doc.object());
+}
+
+// A search by title or author. OpenAlex answers one for anybody, but where there is no key it counts
+// them: 100 a day for each network address (a paper looked up by its DOI is not counted). So one
+// request brings the rows whole, each with every open copy listed for it, and nothing is asked
+// again for a row. A work with no title, or with no copy to fetch, is left out.
+inline constexpr int kParallelShelfFreeBooksOpenAlexRowsDefault = 20;
+inline constexpr int kParallelShelfFreeBooksOpenAlexRowsMax = 25;
+inline constexpr int kParallelShelfFreeBooksOpenAlexWordsMax = 200;
+
+// Every value is percent-encoded here, as for the Internet Archive: a '&', '#' or '+' typed by the
+// user cannot split or change the query.
+inline QUrl parallelShelfFreeBooksOpenAlexSearchUrl(const QString &words, int rows)
+{
+    auto enc = [](const QString &s) { return QString::fromLatin1(QUrl::toPercentEncoding(s)); };
+    QUrl url(QStringLiteral("https://api.openalex.org/works"));
+    url.setQuery(QStringLiteral("search=") + enc(words)
+                 + QStringLiteral("&filter=") + enc(QStringLiteral("open_access.is_oa:true"))
+                 + QStringLiteral("&per-page=")
+                 + QString::number(qBound(1, rows, kParallelShelfFreeBooksOpenAlexRowsMax))
+                 + QStringLiteral("&select=")
+                 + enc(QStringLiteral("id,doi,title,publication_year,authorships,open_access,best_oa_location,locations")),
+                 QUrl::StrictMode);
+    return url;
+}
+
+inline QJsonArray parallelShelfFreeBooksParseOpenAlexSearch(const QByteArray &jsonBytes,
+                                                            bool *okOut = nullptr,
+                                                            QString *errOut = nullptr)
+{
+    if (okOut) *okOut = false;
+    QJsonParseError jerr;
+    const QJsonDocument doc = QJsonDocument::fromJson(jsonBytes, &jerr);
+    const QJsonValue results = doc.object().value(QStringLiteral("results"));
+    if (jerr.error != QJsonParseError::NoError || !results.isArray()) {
+        if (errOut) *errOut = QStringLiteral("Could not read the answer from OpenAlex.");
+        return QJsonArray();
+    }
+    QJsonArray out;
+    QSet<QString> seen;
+    for (const QJsonValue &v : results.toArray()) {
+        if (!v.isObject()) continue;
+        const QJsonObject work = v.toObject();
+        const QString doi = parallelShelfFreeBooksNormalizeDoi(work.value(QStringLiteral("doi")).toString());
+        const QJsonObject paper = parallelShelfFreeBooksOpenAlexPaper(doi, work);
+        if (paper.value(QStringLiteral("title")).toString().isEmpty()
+                || paper.value(QStringLiteral("pdfUrls")).toArray().isEmpty()
+                || (!doi.isEmpty() && seen.contains(doi)))
+            continue;
+        seen.insert(doi);
+        out.append(paper);
+    }
+    if (okOut) *okOut = true;
+    return out;
 }
 
 // ── Internet Archive helpers (pure, offline-testable) ───────────────────────
@@ -2461,8 +2546,8 @@ inline QJsonObject parallelShelfFreeCatalogUpdate(const QString &forceStr, QStri
     if (!http.ok) {
         if (errOut) {
             *errOut = http.error.isEmpty()
-                ? QStringLiteral("Could not download the Project Gutenberg catalog.")
-                : QStringLiteral("Could not download the Project Gutenberg catalog: %1").arg(http.error);
+                ? QStringLiteral("Could not download the Project Gutenberg catalogue.")
+                : QStringLiteral("Could not download the Project Gutenberg catalogue: %1").arg(http.error);
         }
         return QJsonObject();
     }
@@ -2470,21 +2555,21 @@ inline QJsonObject parallelShelfFreeCatalogUpdate(const QString &forceStr, QStri
     QByteArray csvBytes;
     QString gzErr;
     if (!parallelShelfFreeBooksGunzip(http.body, &csvBytes, &gzErr)) {
-        if (errOut) *errOut = gzErr.isEmpty() ? QStringLiteral("Could not unpack the Project Gutenberg catalog.") : gzErr;
+        if (errOut) *errOut = gzErr.isEmpty() ? QStringLiteral("Could not unpack the Project Gutenberg catalogue.") : gzErr;
         return QJsonObject();
     }
 
     const std::vector<ParallelShelfFreeBooksEntry> entries =
         parallelShelfFreeBooksParseGutenbergCsv(csvBytes);
     if (entries.empty()) {
-        if (errOut) *errOut = QStringLiteral("The Project Gutenberg catalog was empty.");
+        if (errOut) *errOut = QStringLiteral("The Project Gutenberg catalogue was empty.");
         return QJsonObject();
     }
 
     const qint64 fetchedAt = QDateTime::currentSecsSinceEpoch();
     QString writeErr;
     if (!parallelShelfFreeBooksWriteCatalogTsv(cachePath, entries, fetchedAt, &writeErr)) {
-        if (errOut) *errOut = writeErr.isEmpty() ? QStringLiteral("Could not save the catalog cache.") : writeErr;
+        if (errOut) *errOut = writeErr.isEmpty() ? QStringLiteral("Could not save the catalogue cache.") : writeErr;
         return QJsonObject();
     }
 
@@ -2571,7 +2656,7 @@ inline QJsonObject parallelShelfFetchGutenbergToDir(const QString &rawId, QStrin
     };
 
     QString lastErr;
-    const QDeadlineTimer whole(kParallelShelfFreeBooksWholeTimeoutMs);
+    const QDeadlineTimer whole(parallelShelfWebTimeMs());
     for (const Candidate &cand : candidates) {
         const QString safeName = parallelShelfFreeBooksSanitizeFilename(
             title,
@@ -2680,6 +2765,63 @@ inline QJsonObject parallelShelfOpenAccessByDoi(const QString &rawDoi, QString *
     return parallelShelfFreeBooksParseOpenAlexWork(doi, http.body, errOut);
 }
 
+// A 429 from OpenAlex names its reason. "daily_budget" is the day's free searches used up; anything
+// else is the pace (too many questions in the same moment), and the next try goes through.
+inline QString parallelShelfFreeBooksOpenAlexRefusal(const QByteArray &body)
+{
+    const QString reason = QJsonDocument::fromJson(body).object().value(QStringLiteral("reason")).toString();
+    return reason == QLatin1String("daily_budget")
+        ? QStringLiteral("OpenAlex gives each network about 100 free searches a day, and today's are used up. "
+                         "A paper can still be looked up by its DOI.")
+        : QStringLiteral("OpenAlex is busy; try again in a minute.");
+}
+
+// One request to OpenAlex per search; nothing else is fetched for the rows.
+inline QJsonArray parallelShelfOpenAccessSearch(const QString &rawWords,
+                                                const QString &limitStr,
+                                                bool *okOut = nullptr,
+                                                QString *errOut = nullptr)
+{
+    if (okOut) *okOut = false;
+    const QString words = parallelShelfFreeBooksCleanField(rawWords).left(kParallelShelfFreeBooksOpenAlexWordsMax).trimmed();
+    if (words.isEmpty()) {
+        if (errOut) *errOut = QStringLiteral("Type a title or author to search.");
+        return QJsonArray();
+    }
+    int rows = kParallelShelfFreeBooksOpenAlexRowsDefault;
+    bool okInt = false;
+    const int parsed = limitStr.trimmed().toInt(&okInt);
+    if (okInt && parsed > 0)
+        rows = qMin(parsed, kParallelShelfFreeBooksOpenAlexRowsMax);
+
+    const ParallelShelfFreeBooksHttpResult http = parallelShelfFreeBooksHttpGet(
+        parallelShelfFreeBooksOpenAlexSearchUrl(words, rows),
+        ParallelShelfFreeBooksHostPolicy::OpenAlexOnly,
+        kParallelShelfFreeBooksMaxApiBytes,
+        kParallelShelfFreeBooksApiTimeoutMs,
+        QString(),
+        false,
+        QByteArrayLiteral("application/json"));
+    if (!http.ok) {
+        if (errOut) {
+            *errOut = http.httpStatus == 429
+                ? parallelShelfFreeBooksOpenAlexRefusal(http.body)
+                : http.error.isEmpty() ? QStringLiteral("Could not search OpenAlex.") : http.error;
+        }
+        return QJsonArray();
+    }
+    return parallelShelfFreeBooksParseOpenAlexSearch(http.body, okOut, errOut);
+}
+
+// A site that answers a paper's download with 401 or 403 turns programs away, as many publishers do.
+// The Shelf says so and leaves the paper's own page to a browser; it does not pose as one.
+inline QString parallelShelfFreeBooksPdfRefusal(int httpStatus)
+{
+    return httpStatus == 401 || httpStatus == 403
+        ? QStringLiteral("This site does not let programs download its papers. Open the paper's own page in a browser.")
+        : QString();
+}
+
 inline QJsonObject parallelShelfFetchPdfUrlToDir(const QString &rawUrl,
                                                  const QString &rawTitle,
                                                  QString *errOut = nullptr,
@@ -2711,8 +2853,9 @@ inline QJsonObject parallelShelfFetchPdfUrlToDir(const QString &rawUrl,
 
     if (!http.ok) {
         QFile::remove(destPath);
-        if (http.notPdf) {
-            if (errOut) *errOut = QStringLiteral("This link gives a web page, not a PDF.");
+        const QString refused = parallelShelfFreeBooksPdfRefusal(http.httpStatus);
+        if (http.notPdf || !refused.isEmpty()) {
+            if (errOut) *errOut = refused.isEmpty() ? QStringLiteral("This link gives a web page, not a PDF.") : refused;
             if (errValueOut) {
                 QJsonObject ev;
                 ev.insert(QStringLiteral("landingUrl"),

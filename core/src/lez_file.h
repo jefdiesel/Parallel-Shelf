@@ -1,5 +1,6 @@
 #pragma once
 
+#include "errands.h"
 #include "file_read.h"
 #include "lez_network.h"
 #include "path_guard.h"
@@ -64,9 +65,6 @@ inline constexpr size_t kParallelShelfLezMaxFilename = 256;
 inline constexpr size_t kParallelShelfLezMaxMime = 128;
 inline constexpr uint64_t kParallelShelfLezMaxFileBytes = uint64_t(128) * 1024 * 1024;
 inline constexpr size_t kParallelShelfLezMaxConcurrentRpc = 4;
-// The whole file. The view stops waiting after 180 s, and the core can do
-// nothing else until this ends.
-inline constexpr int kParallelShelfLezWholeTimeoutMs = 170000;
 inline constexpr int kParallelShelfLezMaxRpcResponseBytes = 2 * 1024 * 1024;
 inline constexpr size_t kParallelShelfLezMaxInstructionBytes = 512 * 1024;
 inline constexpr int kParallelShelfLezRpcTimeoutMs = 20000;
@@ -773,7 +771,7 @@ inline bool parallelShelfLezDecodePublicRootCall(const uint8_t *rawTx,
     size_t n = 0;
     if (!readCount("actors", 65, &n) || !take(n * 65, "actors", nullptr))
         return false;
-    if (!readCount("authorized accounts", 32, &n) || !take(n * 32, "authorized accounts", nullptr))
+    if (!readCount("authorised accounts", 32, &n) || !take(n * 32, "authorised accounts", nullptr))
         return false;
     if (!readCount("promotions", 8, &n) || !take(n * 8, "promotions", nullptr))
         return false;
@@ -1424,7 +1422,8 @@ public:
     QString expectedSha256;
     qint64 maxBytes = 0;
     int rpcTimeoutMs = kParallelShelfLezRpcTimeoutMs;
-    int wholeTimeoutMs = kParallelShelfLezWholeTimeoutMs;
+    int wholeTimeoutMs = parallelShelfWebTimeMs();
+    ParallelShelfUnwanted unwanted = parallelShelfErrandHere();
 
     QJsonObject result;
     QString error;
@@ -1506,6 +1505,15 @@ protected:
                 abortActive();
             });
             giveUp.start(static_cast<int>(whole.remainingTime()));
+            QTimer cancelled;
+            QObject::connect(&cancelled, &QTimer::timeout, &loop, [&]() {
+                if (!*unwanted)
+                    return;
+                failed = true;
+                abortActive();
+            });
+            if (unwanted)
+                cancelled.start(200);
 
             std::function<void()> dispatch;
             dispatch = [&]() {
@@ -1770,7 +1778,7 @@ inline QJsonObject parallelShelfFetchLezToDirWithRpc(const QString &cid,
                                                      const QStringList &acceptedProgramIds,
                                                      QString *errOut = nullptr,
                                                      int rpcTimeoutMs = kParallelShelfLezRpcTimeoutMs,
-                                                     int wholeTimeoutMs = kParallelShelfLezWholeTimeoutMs)
+                                                     int wholeTimeoutMs = parallelShelfWebTimeMs())
 {
     ParallelShelfLezFetchThread worker;
     worker.rpcUrl = rpcUrl;

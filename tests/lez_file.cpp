@@ -27,6 +27,9 @@
 #include <zstd.h>
 
 #include <atomic>
+#include <algorithm>
+#include <thread>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <future>
@@ -794,6 +797,45 @@ void testEndToEndThroughFakeRpc()
         QFile f(stagedPath);
         check(f.open(QIODevice::ReadOnly) && f.readAll() == payload10,
               "staged file bytes match original payload");
+    }
+
+    // The same file beside the core, which is asked now and then and never waits for it.
+    {
+        server.delayMs.store(60);
+        const QString cid = parallelShelfLezCidFromHash(goodV1.manifestHash);
+        const auto fetch = [&, cid] {
+            QString err;
+            const QJsonObject res = parallelShelfFetchLezToDirWithRpc(
+                cid, QString(), static_cast<qint64>(kParallelShelfLezMaxFileBytes), rpcUrl, net.lezChunkPrograms, &err);
+            return res.isEmpty() ? err.toStdString() : res.value(QStringLiteral("sha256")).toString().toStdString();
+        };
+        ParallelShelfErrands &errands = ParallelShelfErrands::one();
+        QElapsedTimer all, one;
+        all.start();
+        std::string answer;
+        qint64 longest = 0;
+        int asked = 0;
+        for (bool there = false; !there && all.elapsed() < 10000; ++asked) {
+            one.start();
+            there = errands.ask("lez", fetch, &answer);
+            longest = std::max(longest, one.elapsed());
+            if (!there)
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        check(answer == parallelShelfLezHexEncode32(goodV1.manifest.fileSha256).toStdString(), "the file comes, whole");
+        check(asked > 3 && longest < 100, "and no single ask waits for it");
+
+        // Cancelled: it does not wait for a server that takes its time.
+        server.delayMs.store(4000);
+        std::string said;
+        errands.unclaimed = [&said](const std::string &a) { said = a; };
+        errands.ask("cancelled", fetch, &answer);
+        errands.cancel("cancelled");
+        all.start();
+        while (said.empty() && all.elapsed() < 6000)
+            QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
+        check(!said.empty() && all.elapsed() < 3000, "a cancelled fetch stops at once");
+        server.delayMs.store(0);
     }
 
     server.delayMs.store(0);

@@ -1,5 +1,7 @@
 #include "free_books.h"
 
+#include <QNetworkProxy>
+#include <QTcpServer>
 #include <QBuffer>
 #include <QByteArray>
 #include <QCoreApplication>
@@ -19,9 +21,12 @@
 #include <zlib.h>
 
 #include <cstdio>
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -393,6 +398,77 @@ void testIdAndFilenameAndDoi()
     check(parallelShelfFreeBooksNormalizeDoi(QStringLiteral("10.1038/has space")).isEmpty(), "DOI with space rejected");
     check(parallelShelfFreeBooksNormalizeDoi(QStringLiteral("10.1038/") + QString(300, QLatin1Char('x'))).isEmpty(),
           "DOI > 300 chars rejected");
+}
+
+// A search by title or author: the address it asks, and what is kept of the answer.
+void testOpenAlexSearch()
+{
+    // a 429 is the day's searches used up only when OpenAlex says so; too fast, or an answer that cannot be read, is "busy"
+    check(parallelShelfFreeBooksOpenAlexRefusal(R"({"error":"Rate limit exceeded","reason":"daily_budget","message":"resets at 14:37"})").contains(QStringLiteral("today's are used up")), "a spent day is said as one");
+    check(parallelShelfFreeBooksOpenAlexRefusal(R"({"reason":"requests_per_second","perSecondLimit":10})") == QStringLiteral("OpenAlex is busy; try again in a minute."), "too fast is not a spent day");
+    check(parallelShelfFreeBooksOpenAlexRefusal("<html>busy</html>") == QStringLiteral("OpenAlex is busy; try again in a minute.") && parallelShelfFreeBooksOpenAlexRefusal(QByteArray()) == QStringLiteral("OpenAlex is busy; try again in a minute."), "nor is an answer that cannot be read");
+    // a site that turns programs away is said in plain words; any other failure keeps its own
+    check(parallelShelfFreeBooksPdfRefusal(403).contains(QStringLiteral("does not let programs download")), "a 403 is a site that turns programs away");
+    check(!parallelShelfFreeBooksPdfRefusal(401).isEmpty(), "and so is a 401");
+    check(parallelShelfFreeBooksPdfRefusal(404).isEmpty() && parallelShelfFreeBooksPdfRefusal(200).isEmpty() && parallelShelfFreeBooksPdfRefusal(0).isEmpty(), "nothing else is");
+
+    const QUrl url = parallelShelfFreeBooksOpenAlexSearchUrl(QStringLiteral("moby & dick #1+2"), 99);
+    const QString asked = QString::fromLatin1(url.toEncoded());
+    check(url.host() == QStringLiteral("api.openalex.org") && url.path() == QStringLiteral("/works"),
+          "OpenAlex search asks api.openalex.org/works");
+    check(asked.contains(QStringLiteral("search=moby%20%26%20dick%20%231%2B2&")),
+          "OpenAlex search words are percent-encoded, so they cannot split the query");
+    check(asked.contains(QStringLiteral("filter=open_access.is_oa%3Atrue")), "OpenAlex search asks for open-access works only");
+    check(asked.contains(QStringLiteral("per-page=25")), "OpenAlex search rows are capped");
+    check(!asked.contains(QStringLiteral("api_key")) && !asked.contains(QStringLiteral("mailto")),
+          "OpenAlex search carries no key and no address");
+
+    const QByteArray payload = R"json({
+        "meta": {"count": 6},
+        "results": [
+            {"doi": "https://doi.org/10.1000/ONE", "title": "First\tpaper", "publication_year": 1993,
+             "authorships": [{"author": {"display_name": "Ada Low"}}],
+             "open_access": {"is_oa": true, "oa_url": "https://repo.example.org/one.pdf"},
+             "best_oa_location": {"pdf_url": "https://best.example.org/one.pdf", "landing_page_url": "https://best.example.org/one"}},
+            {"doi": "https://doi.org/10.1000/two", "title": "No copy to fetch", "open_access": {"is_oa": true}},
+            {"doi": "https://doi.org/10.1000/three", "title": "", "open_access": {"oa_url": "https://repo.example.org/three.pdf"}},
+            {"doi": "https://doi.org/10.1000/one", "title": "The first one again", "open_access": {"oa_url": "https://repo.example.org/again.pdf"}},
+            "not a work",
+            {"title": "No DOI, but a copy", "publication_year": 2020, "open_access": {"is_oa": true, "oa_url": "https://repo.example.org/nodoi.pdf"}}
+        ]
+    })json";
+    bool ok = false;
+    QString err;
+    const QJsonArray rows = parallelShelfFreeBooksParseOpenAlexSearch(payload, &ok, &err);
+    check(ok && rows.size() == 2, "OpenAlex search keeps works with a title and a copy, each DOI once");
+    const QJsonObject first = rows.at(0).toObject();
+    check(first.value(QStringLiteral("doi")).toString() == QStringLiteral("10.1000/one"), "OpenAlex search row keeps its DOI, as the lookup writes one");
+    check(first.value(QStringLiteral("title")).toString() == QStringLiteral("First paper"), "OpenAlex search row title cleaned");
+    check(first.value(QStringLiteral("authors")).toString() == QStringLiteral("Ada Low")
+              && first.value(QStringLiteral("year")).toInt() == 1993, "OpenAlex search row has authors and year");
+    check(first.value(QStringLiteral("pdfUrls")).toArray().size() == 2
+              && first.value(QStringLiteral("landingUrl")).toString() == QStringLiteral("https://best.example.org/one"),
+          "OpenAlex search row brings every open copy and the paper's page");
+    check(rows.at(1).toObject().value(QStringLiteral("doi")).toString().isEmpty()
+              && rows.at(1).toObject().value(QStringLiteral("landingUrl")).toString().isEmpty(),
+          "OpenAlex search row without a DOI is kept, with no page made up for it");
+
+    ok = true;
+    check(parallelShelfFreeBooksParseOpenAlexSearch(QByteArrayLiteral("{\"results\": {}}"), &ok, &err).isEmpty() && !ok
+              && err == QStringLiteral("Could not read the answer from OpenAlex."),
+          "OpenAlex search answer without a list is refused");
+    ok = true;
+    check(parallelShelfFreeBooksParseOpenAlexSearch(QByteArrayLiteral("<html>"), &ok, &err).isEmpty() && !ok,
+          "OpenAlex search answer that is not JSON is refused");
+    ok = false;
+    check(parallelShelfFreeBooksParseOpenAlexSearch(QByteArrayLiteral("{\"results\": []}"), &ok, &err).isEmpty() && ok,
+          "OpenAlex search with nothing found is an answer, not an error");
+
+    // nothing to search for: said at once, and nothing is asked of the web
+    ok = true; err.clear();
+    check(parallelShelfOpenAccessSearch(QStringLiteral(" \n\t "), QStringLiteral("5"), &ok, &err).isEmpty() && !ok
+              && err == QStringLiteral("Type a title or author to search."),
+          "OpenAlex search without words asks nothing");
 }
 
 void testOpenAlexParsing()
@@ -1161,6 +1237,104 @@ void testArchiveFileChecks()
 
 } // namespace
 
+// What waits for the web runs beside the core, which answers other calls meanwhile.
+// Works on until nobody wants its answer any more.
+std::string untilUnwanted()
+{
+    while (!*parallelShelfErrandHere())
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    return "gave up";
+}
+
+void testErrands(QCoreApplication &app)
+{
+    ParallelShelfErrands &errands = ParallelShelfErrands::one();
+    const auto slow = [] { std::this_thread::sleep_for(std::chrono::milliseconds(500)); return std::string("slow"); };
+    // Lets the core's own timers run meanwhile, as in Basecamp.
+    const auto until = [&app](const std::function<bool()> &done) {
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 5000) {
+            if (done())
+                return true;
+            app.processEvents();
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        return false;
+    };
+    std::string answer;
+    QElapsedTimer t;
+    t.start();
+    for (const char *ticket : { "a", "b", "c" })
+        check(!errands.ask(ticket, slow, &answer), "a slow errand has no answer yet");
+    check(t.elapsed() < 400, "slow errands do not hold up the core");
+    check(errands.ask("quick", [] { return std::string("quick"); }, &answer) && answer == "quick", "a quick answer comes at once");
+
+    // Four at once; the fifth has its turn when one is done.
+    std::atomic<int> fifth{0};
+    const auto count = [&fifth] { ++fifth; return std::string("fifth"); };
+    check(!errands.ask("d", slow, &answer), "the fourth starts");
+    check(!errands.ask("e", count, &answer) && fifth == 0, "the fifth waits");
+    check(until([&] { return errands.ask("a", slow, &answer); }) && answer == "slow", "asked again, the answer is there");
+    check(until([&] { return errands.ask("e", count, &answer); }) && answer == "fifth" && fifth == 1, "and the fifth ran, once");
+    for (const char *ticket : { "b", "c", "d" })
+        check(until([&] { return errands.ask(ticket, slow, &answer); }) && answer == "slow", "every one is answered");
+
+    // Cancelled, or not asked about any more: it stops, and what it brought is cleared away.
+    std::string cleared;
+    errands.unclaimed = [&cleared](const std::string &said) { cleared += said + ";"; };
+    check(!errands.ask("cancelled", untilUnwanted, &answer), "under way");
+    errands.cancel("cancelled");
+    check(until([&] { return !cleared.empty(); }) && cleared == "gave up;", "a cancelled errand stops");
+    errands.keptMs = 300;
+    check(!errands.ask("forgotten", untilUnwanted, &answer), "under way");
+    check(until([&] { return cleared == "gave up;gave up;"; }), "so does one nobody asks about");
+    errands.keptMs = 60000;
+}
+
+// A server that takes the call and never says a word. (Every address goes to it: nothing leaves this computer.)
+void testCancelledDownload(QCoreApplication &app)
+{
+    QTcpServer silent;
+    check(silent.listen(QHostAddress::LocalHost), "the silent server is up");
+    QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), silent.serverPort()));
+    ParallelShelfErrands &errands = ParallelShelfErrands::one();
+    std::string said, answer;
+    errands.unclaimed = [&said](const std::string &a) { said = a; };
+    check(parallelShelfWebTimeMs() < 180000, "a call the core waits for itself has three minutes");
+    const auto fetch = [] {
+        check(parallelShelfWebTimeMs() > 500000, "a download beside the core has more time");
+        return parallelShelfFreeBooksHttpGet(QUrl(QStringLiteral("https://books.example.org/a.pdf")),
+                                             ParallelShelfFreeBooksHostPolicy::AnyPublicHttps, 1000, 60000,
+                                             QString(), false, QByteArray(), false).ok ? "ok" : "stopped";
+    };
+    check(!errands.ask("download", fetch, &answer), "waiting for the server");
+    QElapsedTimer t;
+    t.start();
+    while (!silent.hasPendingConnections() && t.elapsed() < 5000)
+        app.processEvents(QEventLoop::WaitForMoreEvents, 50);
+    check(silent.hasPendingConnections(), "it was called");
+    errands.cancel("download");
+    t.start();
+    while (said.empty() && t.elapsed() < 5000)
+        app.processEvents(QEventLoop::WaitForMoreEvents, 50);
+    check(said == "stopped" && t.elapsed() < 3000, "a cancelled download stops at once");
+    QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+}
+
+// Basecamp closes in the middle of a download: it does not wait for the web.
+void testErrandsOnLeaving(QCoreApplication &app)
+{
+    std::string said, answer;
+    ParallelShelfErrands::one().unclaimed = [&said](const std::string &a) { said = a; };
+    check(!ParallelShelfErrands::one().ask("last", untilUnwanted, &answer), "still under way");
+    QElapsedTimer t;
+    t.start();
+    QTimer::singleShot(0, &app, &QCoreApplication::quit);
+    app.exec();
+    check(t.elapsed() < 1500 && said == "gave up", "closing is quick, and the errand gave up");
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -1172,12 +1346,16 @@ int main(int argc, char **argv)
     testCacheRoundTripAndSearchRanking();
     testIdAndFilenameAndDoi();
     testOpenAlexParsing();
+    testOpenAlexSearch();
     testHostAndIpChecks();
     testContentChecks();
     testArchiveHostAndIds();
     testArchiveQuery();
     testArchiveParsing();
     testArchiveFileChecks();
+    testErrands(app);
+    testCancelledDownload(app);
+    testErrandsOnLeaving(app);
 
     if (gFailures > 0) {
         std::fprintf(stderr, "FREE_BOOKS_FAIL: %d failures\n", gFailures);

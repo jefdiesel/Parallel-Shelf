@@ -1,0 +1,28 @@
+module blockchain_module {
+  version "0.4.4"
+  description "The part of the Logos blockchain node module that the room's System screen calls"
+  category "blockchain"
+  depends []
+
+  method start(config_path: tstr, deployment: tstr) -> result
+  method stop() -> result
+  method get_chain_id() -> result
+  method get_network_info() -> result
+  method get_cryptarchia_info() -> result
+  method get_time_info() -> result
+  method get_block(header_id_hex: tstr) -> result
+  method blend_info() -> result
+  method leader_claim() -> result
+  method get_peer_id(config_path: tstr) -> result
+  method wallet_get_known_addresses() -> result
+  method wallet_get_balance(address_hex: tstr) -> result
+  method wallet_get_leader_aged_notes(optional_tip_hex: tstr) -> result
+  method wallet_get_claimable_vouchers() -> result
+  method pow_start_mining() -> result
+  method pow_stop_mining() -> result
+  method pow_start_auto_claim() -> result
+  method pow_stop_auto_claim() -> result
+  method pow_claim(claim_address_hex: tstr) -> result
+  method pow_claimable_rewards() -> result
+  method pow_status() -> result
+}

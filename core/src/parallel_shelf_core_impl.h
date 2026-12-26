@@ -7,6 +7,9 @@
 class ParallelShelfCoreImpl : public LogosModuleContext {
 public:
     std::string snapshot();
+    // This machine's blockchain node: where its settings file is ({config, deployment}), and its log's last lines.
+    std::string nodeFiles();
+    std::string nodeLog(int64_t lines);
     std::string fileSize(const std::string& path);
     std::string readPiece(const std::string& path, int64_t offset, int64_t size);
     std::string writePiece(const std::string& path, int64_t offset, const std::string& piece);
@@ -63,12 +66,35 @@ public:
     std::string freeCatalogSearch(const std::string& query, const std::string& limit);
     std::string fetchGutenbergToDir(const std::string& id);
     std::string openAccessByDoi(const std::string& doi);
+    std::string openAccessSearch(const std::string& words, const std::string& limit);
     std::string fetchPdfUrlToDir(const std::string& url, const std::string& title);
+    // One page of Parallel Wiki (parallelwiki.org) as plain blocks, by its path; a search is the path "/search?q=...".
+    std::string wikiRead(const std::string& path);
+    // Puts the mouse pointer at a point of the screen: the room keeps it inside while you look around.
+    std::string movePointer(int64_t x, int64_t y);
+    // Sound for the room (core/src/sound.h): one of its own two sounds ("chime", "purr"), or a few
+    // sentences said aloud. Both start the system's player and return at once.
+    std::string playSound(const std::string& name);
+    // The 3D view (room_window.h). what: "open" (data: the books as a JSON list), "tell" (what has changed), "news", "front"
+    // (Basecamp comes forward), "close"; "here": { here, can (it can be downloaded for this machine), got, size }.
+    std::string roomWindow(const std::string& what, const std::string& data);
+    std::string speak(const std::string& text);
+    // A recorded line of the cat's (recorded_voice.h), "sr/T08" or "sr/T14b T16", in the place of whatever is being said.
+    std::string sayRecorded(const std::string& what);
+    // The voice those lines are in, an extra the reader may add. what: "here" (is it on this machine?), "add" (take it from the
+    // Downloads folder, if it is there). The answer: { here, name, size, got (bytes, while it is being downloaded) }.
+    std::string voiceFile(const std::string& what);
+    // Whether the voice speak() or sayRecorded() started is still talking (true/false), told at once.
+    std::string speaking();
     // Free public-domain scanned books from the Internet Archive (archive.org).
     std::string iaSearch(const std::string& query, const std::string& limit);
     std::string iaFiles(const std::string& identifier);
     std::string fetchArchiveToDir(const std::string& identifier, const std::string& format);
     std::string iaCover(const std::string& identifier);
+    // Runs one of the calls above that wait for the web beside the core, or "fetchExtra" ("voice" or "room", extras.h): {answer: its whole reply} once it
+    // is there, {} until then (ask again with the same ticket). args: a JSON list. The method "cancel"
+    // stops the one with this ticket and deletes what it brought.
+    std::string fromWeb(const std::string& ticket, const std::string& method, const std::string& args);
 
 protected:
     void onContextReady() override;

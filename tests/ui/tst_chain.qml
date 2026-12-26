@@ -115,7 +115,7 @@ Item {
             // Immediate feedback while parallel_shelf_core fetches from LEZ.
             compare(up.fetchingChain, true)
             compare(up.fetchChainButton.enabled, false)
-            tryVerify(function () { return up.noteLabel.text === "Fetching from LEZ… (verified piece by piece)" }, 3000)
+            tryVerify(function () { return up.noteLabel.text === "Fetching from LEZ, the Logos Execution Zone. Every piece is checked." }, 3000)
 
             flushChain(ana)
             tryVerify(function () {
@@ -170,15 +170,15 @@ Item {
             verify(readerMark !== null && readerMark.visible, "reader header shows on LEZ mark")
             compare(findChild(readerMark, "readerLezMarkText").text, "on LEZ")
 
-            // Stop sharing confirm text mentions the permanent copy on LEZ.
+            // Stop sharing says the file stays on LEZ.
             var stopBtn = ana.shelf.readerPanel.stopSharingButton
             waitForRendering(stopBtn)
             mouseClick(stopBtn)
             tryVerify(function () { return ana.shelf.stopDialog.visible }, 3000, "Stop sharing dialog opens")
             var stopBody = findChild(ana.shelf.stopDialog, "shelf.stop.body")
             verify(stopBody !== null)
-            verify(stopBody.text.indexOf("The copy on LEZ is permanent and cannot be removed; this only stops your computer serving it.") >= 0,
-                   "Stop sharing confirm text mentions permanent LEZ copy")
+            verify(stopBody.text.indexOf("The file itself stays on the LEZ testnet (Logos Execution Zone) for as long as that testnet lasts: nobody can delete it there.") >= 0,
+                   "Stop sharing says the file stays on LEZ")
 
             waitForRendering(ana.shelf.stopDialog.cancelButton)
             mouseClick(ana.shelf.stopDialog.cancelButton)
@@ -202,7 +202,7 @@ Item {
             // Resolve name -> transitions to fetching from LEZ.
             flushChain(ana, 1)
             tryVerify(function () {
-                return up.noteLabel.text === "Fetching from LEZ… (verified piece by piece)"
+                return up.noteLabel.text === "Fetching from LEZ, the Logos Execution Zone. Every piece is checked."
             }, 5000, "status switches to LEZ fetch after name lookup")
 
             // Complete LEZ fetch -> stages EPUB and auto-fills metadata.

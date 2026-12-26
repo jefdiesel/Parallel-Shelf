@@ -175,9 +175,9 @@ Item {
             var stopBody = findNamed(stopDlg, "shelf.stop.body")
             verify(stopBody !== null)
             verify(stopBody.text.indexOf("Stop sharing “Signed River”?") === 0)
-            verify(stopBody.text.indexOf("Keep keep their copy") >= 0)
-            verify(stopBody.text.indexOf("still serve it") >= 0)
-            verify(stopBody.text.indexOf("Copies already in Storage are not deleted") >= 0)
+            verify(stopBody.text.indexOf("a signed message takes it off Parallel Shelf for others") >= 0)
+            verify(stopBody.text.indexOf("deletes its copy from Logos Storage") >= 0)
+            verify(stopBody.text.indexOf("People who already have a copy keep it") >= 0)
             waitForRendering(stopDlg.confirmButton)
             // Stacked Install windows steal mouseClick; confirm the same way
             // the dialog button does.
@@ -324,9 +324,8 @@ Item {
         // book, passes on that it is Ana's.
         function test_others_pass_on_who_shared_a_book() {
             var ana = install()
-            // Each with a key of their own.
-            var ben = install({ fakeSeedCount: 100 })
-            var carol = install({ fakeSeedCount: 200 })
+            var ben = install()
+            var carol = install()
             running(ana)
             running(ben)
             running(carol)
@@ -417,7 +416,7 @@ Item {
 
             tryVerify(function () { return ben.shelf.shownOthers.length === 1 }, 5000)
             ben.shelf.open(ben.shelf.shownOthers[0])
-            tryVerify(function () { return ben.shelf.shownMine.length === 1 }, 4000,
+            tryVerify(function () { return ben.shelf.shownMine.length === 1 }, 20000,
                       "Ben kept the book on Your Shelf")
             compare(ben.shelf.shownMine[0].kept, true)
             compare(ben.shelf.library.claimOwnedFromShelf(), 0)

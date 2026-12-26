@@ -44,8 +44,8 @@ Item {
             compare(network.mistakes, [], "calls the real modules would refuse")
         }
 
-        function install(options) {
-            var ben = createTemporaryObject(installMaker, bench, { network: network })
+        function install(options, privacy) {
+            var ben = createTemporaryObject(installMaker, bench, { network: network, privacy: !!privacy })
             Object.assign(ben.basecamp, options || {})
             var lib = ben.shelf.library
             lib.files.coreDataDir = Catalog.folderOf(TestFileBytes.holdFile("zDvCoreFolder"))
@@ -57,10 +57,11 @@ Item {
             return ben
         }
 
-        function publish(ben, title, filename, bytes, announced) {
+        function publish(ben, title, filename, bytes, announced, cover) {
             var cid = network.put(bytes)
             var work = { id: title.toLowerCase().replace(/ /g, "-") + Date.now(), title: title, author: "Cleo", kind: "book",
                          filename: filename, cid: cid, size: announced || bytes.length, addedAt: Date.now() }
+            if (cover) work.cover = cover
             network.send(null, Catalog.TOPIC, Catalog.catalogPointer(network.put(Catalog.catalogDocument([work])), [work]))
             tryVerify(function () { return !!shown(ben, cid) }, 5000, "the book is on Parallel Shelf")
             return shown(ben, cid)
@@ -135,6 +136,8 @@ Item {
             // The list this computer sends does not say it has the book.
             var lib = ben.shelf.library
             verify(!lib.announcePriority().keptCids[work.cid])
+            ben.shelf.rebuildDashboard()
+            compare(ben.shelf.dashYours[0].state, "not shared")
             lib.attachInlineCovers([lib.workByCid(work.cid)])
             compare(lib.smallCoverTries[work.cid], undefined, "sends no cover made here")
 
@@ -146,7 +149,122 @@ Item {
             verify(later.shelf.library.wantedReadvertiseCids().indexOf(work.cid) < 0)
         }
 
+        // Put back and kept again, a private book stays private: from the file that is
+        // still here, or through the mixnet once more when it is gone.
+        function test_kept_again_it_is_still_private() {
+            var ben = install(), lib = ben.shelf.library
+            var body = "A book that comes and goes.\n"
+            var work = publish(ben, "Boomerang", "boomerang.txt", body)
+            lib.downloadPrivately(work, false)
+            tryVerify(function () { return lib.isKept(work) }, 8000)
+            function open(way) {                 // nothing in the open, and never offered (taking it back says "no" to that)
+                asked(ben, "downloadToUrl", work.cid).forEach(function (a) { compare([a[4], a[5]], [true, false], way) })
+                asked(ben, "setAdvertise", work.cid).forEach(function (a) { compare(a[1], false, way) })
+                verify(!ben.basecamp.advertised[work.cid], way)
+                verify(lib.isPrivate(work.cid), way)
+            }
+            var ways = {
+                "Private download": function () { lib.downloadPrivately(work, false) },
+                "Download": function () { ben.shelf.askDownload(work) },
+                "opened": function () { ben.shelf.open(work) }
+            }
+            Object.keys(ways).forEach(function (way) {
+                lib.removeKept(work)
+                tryVerify(function () { return !lib.isKept(work) }, 3000)
+                ways[way]()
+                tryVerify(function () { return lib.isKept(work) }, 8000, way)
+                verify(!popup(ben).visible, way + ": the file is here, so nothing is asked")
+                ben.shelf.closeReader()
+                open(way)
+                compare(asked(ben, "downloadToUrl", work.cid).length, 1, way + ": from the file here")
+            })
+        }
+
+        // Storage can be set up without the mixnet: said where you choose, not after minutes.
+        function test_with_the_mixnet_off_it_says_so() {
+            var ben = createTemporaryObject(installMaker, bench, { network: network, privacy: true })
+            ben.basecamp.mixnetOff = true
+            var lib = ben.shelf.library
+            tryCompare(lib, "mixnetOff", true, 5000)
+            var work = publish(ben, "No Way Round", "noway.txt", "A book.\n")
+            askFor(ben, work)
+            verify(findChild(popup(ben), "shelf.download.private.text").text.indexOf("not possible right now") > 0)
+            verify(!findChild(popup(ben), "shelf.download.private").visible)
+            verify(findChild(popup(ben), "shelf.download.normal").visible)
+            ben.shelf.closeDownload()
+            var why = ""
+            lib.privateDone.connect(function (w, reason) { why = reason })
+            lib.downloadPrivately(work, false)
+            tryVerify(function () { return why.indexOf("switched off") > 0 }, 1500, "at once")
+            compare(asked(ben, "downloadToUrl", work.cid).length, 0)
+            ben.shelf.setDashboardOpen(true)
+            press(ben, "shelf.dashboard.tab.setup")
+            tryVerify(function () { var t = findChild(ben.shelf, "shelf.dashboard.privacyText"); return !!t && t.text.indexOf("switched off") > 0 }, 3000)
+        }
+
+        function test_the_question_knows_the_privacy_switch() {
+            var ben = install({}, true)
+            var work = publish(ben, "Which Way", "which.txt", "A book.\n")
+            askFor(ben, work)
+            var note = findChild(popup(ben), "shelf.download.note")
+            verify(note.text.indexOf(" Book lists still come the direct way") > 0, note.text)
+            ben.shelf.library.setPrivacy(false)
+            verify(note.text.indexOf(" Covers and book lists still come the direct way") > 0, note.text)
+        }
+
         // What others could learn from this computer without a book being shared.
+        // Whoever sends a cover sees who asked for it.
+        function test_the_privacy_switch_holds_back_covers() {
+            var picture = "\x89PNG\r\n\x1a\n" + Array(40).join("cover") + Date.now(), covers = []      // (new ones: a run before this one left its own on disk)
+            var ben = install({ sandboxImagesEnabled: true }, true), lib = ben.shelf.library
+            function asks() {
+                return ben.basecamp.calls.filter(function (c) {
+                    return c.module === "storage_module" && covers.indexOf(c.args[0]) >= 0
+                        && ["downloadToUrl", "downloadChunks", "downloadManifest", "fetch"].indexOf(c.method) >= 0
+                }).map(function (c) { return c.args[0] })
+            }
+            function add(name) {
+                var cover = network.put(picture + name)
+                covers.push(cover)
+                publish(ben, name, name + ".epub", "PK " + name, 0, cover)
+                return cover
+            }
+            var first = add("First")
+            tryVerify(function () { return lib.coversHeld[first] }, 5000, "its card asked for the cover")
+            compare(asks(), [], "and it was not fetched")
+            var got = null
+            lib.fetchCatalogCover(first, function (path) { got = path })
+            compare(got, "", "asked again, it answers at once")
+            lib.retryCatalogCover(first)
+            lib.refetchDamagedCovers()
+            wait(300)
+            compare(asks(), [])
+
+            ben.shelf.setDashboardOpen(true)
+            press(ben, "shelf.dashboard.tab.setup")
+            var note = findChild(ben.shelf, "shelf.dashboard.privacyText")
+            tryVerify(function () { return note.visible }, 3000)
+            verify(note.text.indexOf("Covers come in packs through the mixnet") === 0, note.text)
+            press(ben, "shelf.dashboard.privacy")
+            compare(lib.privacy, false)
+            verify(note.text.indexOf("Covers are fetched directly") === 0, note.text)
+            tryVerify(function () { return asks().length === 1 }, 5000, "switched off, the cover comes")
+            tryVerify(function () { return lib.files.fileSize(lib.coverDestPath(first)) > 0 }, 5000)
+
+            // Switched on while a cover is on its way: that one stops too.
+            ben.basecamp.downloadInParts = true
+            var second = add("Second")
+            tryVerify(function () { return asks().indexOf(second) >= 0 }, 8000)
+            lib.setPrivacy(true)
+            tryVerify(function () { return asked(ben, "downloadCancel", second).length === 1 }, 3000)
+            var third = add("Third")
+            tryVerify(function () { return lib.coversHeld[third] }, 5000)
+            compare(asks().indexOf(third), -1)
+            covers.concat(lib.works.map(function (w) { return w.cid })).forEach(function (cid) {
+                verify(cid === first || cid === second || asked(ben, "downloadToUrl", cid).length === 0, "nothing else was fetched")
+            })
+        }
+
         function test_nothing_tells_what_you_read() {
             var ben = install()
             var lib = ben.shelf.library
@@ -162,9 +280,7 @@ Item {
             verify(!lib.hasAnnounceWorks)
             compare(lists(), 0, "a reader who shares nothing sends nothing")
 
-            compare(lib.epubPrefetchBlock(plain), "", "a cover may be drawn from the book")
             lib.downloadPrivately(work, false)
-            verify(lib.epubPrefetchBlock(plain) !== "", "not once you download privately")
             tryVerify(function () { return lib.isKept(work) }, 8000)
             verify(sent(work.cid), "others list it too")
             lib.heardCids = new Map()
@@ -180,9 +296,25 @@ Item {
             wait(700)       // the settings are written
             network = createTemporaryObject(networkMaker, bench)
             var later = install()
-            verify(later.shelf.library.isKept({ cid: cid }), "still here at the next start")
+            tryVerify(function () { return later.shelf.library.isKept({ cid: cid }) }, 5000, "still here at the next start")
             wait(2500)
             compare(later.basecamp.calls.filter(function (c) { return c.method === "send" }).length, 0)
+        }
+
+        // The settings can turn up late: their folder is known once the core answers.
+        function test_the_first_list_has_the_kept_books() {
+            var ben = install(), lib = ben.shelf.library, work = publish(ben, "Kept Book", "kept-book.txt", "Kept.\n")
+            lib.keepWork(work, "", "")
+            function lists() {
+                return ben.basecamp.calls.filter(function (c) { return c.method === "send" }).map(function (c) { return Catalog.readAnnouncement(c.args[1]) })
+            }
+            tryVerify(function () { return lists().length > 0 }, 5000)
+            var before = lists().length
+            lib.works = []
+            lib.lastAnnounceAt = 0
+            lib.reannounceOwn()
+            tryVerify(function () { return lists().length > before }, 5000)
+            compare(lists()[before].works.map(function (w) { return w.title }), ["Kept Book"])
         }
 
         function test_normal_and_cancel() {
@@ -239,7 +371,7 @@ Item {
             ben.shelf.library.fetchStatusChanged.connect(function (w, note) { if (w.cid === other.cid) said.push(note) })
             ben.shelf.open(other)
             tryVerify(function () { return ben.shelf.readingPages.length > 0 }, 5000, "the other book opens")
-            verify(said[0].indexOf("this book waits a few seconds") > 0, said[0])
+            verify(said[0].indexOf("this book can wait up to half a minute") > 0, said[0])
             compare(said[1], "Downloading…")
             ben.shelf.closeReader()
 

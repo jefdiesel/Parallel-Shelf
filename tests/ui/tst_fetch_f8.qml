@@ -176,6 +176,68 @@ Item {
             ben.shelf.closeReader()
         }
 
+        // A shelf with "Two Copies" listed twice, the first copy out of reach. New contents
+        // each time: what an earlier test downloaded or kept private is remembered by CID.
+        property int pair: 0
+        function twoCopies(near) {
+            pair++
+            var ben = install({ hangDownloadToUrl: true })
+            running(ben)
+            ben.shelf.library.fetchPollIntervalMs = 60
+            ben.shelf.library.fetchStallMs = 250
+            var one = publishRemoteBook("f8-copy-1", "Two Copies", "one.txt", "The copy nobody online has." + pair)
+            var two = publishRemoteBook("f8-copy-2", "Two Copies", "two.txt", "The copy that can be read. " + pair)
+            publishRemoteBook("f8-copy-3", "Two Copies", "three.txt", "Same title, another size.")
+            tryVerify(function () { return ben.shelf.library.works.length === 3 }, 5000)
+            if (near) ben.shelf.library.rememberDownloaded(two.cid)
+            return { ben: ben, one: one, two: two }
+        }
+
+        function test_an_unreachable_book_offers_its_other_copy_data() {
+            return [{ tag: "here", near: true, label: "Open that copy" }, { tag: "elsewhere", near: false, label: "Try that copy" }]
+        }
+        function test_an_unreachable_book_offers_its_other_copy(d) {
+            var t = twoCopies(d.near), shelf = t.ben.shelf, button = shelf.readerPanel.otherCopyButton
+            shelf.open(t.one)
+            compare(button.visible, false, "nothing is offered while it is being fetched")
+            tryVerify(function () { return button.visible }, 4000)
+            compare(button.text, d.label)
+            compare(shelf.reading.cid, t.one.cid, "it does not switch by itself")
+            compare(shelf.readerPanel.retryButton.visible, true)
+            t.ben.basecamp.hangDownloadToUrl = false
+            waitForRendering(button)
+            mouseClick(button)
+            tryVerify(function () { return shelf.readingPages.length > 0 }, 5000)
+            verify(shelf.readingPages.join("").indexOf("The copy that can be read.") === 0)
+            compare(shelf.otherCopy, null)
+            shelf.closeReader()
+        }
+
+        function test_when_both_copies_fail_only_retry_is_left() {
+            var t = twoCopies(false), shelf = t.ben.shelf, button = shelf.readerPanel.otherCopyButton
+            shelf.open(t.one)
+            tryVerify(function () { return button.visible }, 4000)
+            button.clicked()
+            compare(shelf.reading.cid, t.two.cid)
+            tryVerify(function () { return shelf.readerPanel.retryButton.visible }, 4000)
+            compare(button.visible, false)
+            shelf.closeReader()
+            compare(Object.keys(shelf.failedCopies).length, 0)
+        }
+
+        function test_a_private_book_is_not_offered_from_elsewhere() {
+            var t = twoCopies(false), shelf = t.ben.shelf
+            shelf.library.setPrivate(t.one.cid, true)
+            shelf.reading = t.one
+            shelf.findOtherCopy(t.one)
+            compare(shelf.otherCopy, null)
+            shelf.library.setPrivate(t.one.cid, false)
+            shelf.failedCopies = ({})
+            shelf.findOtherCopy(t.one)
+            compare(shelf.otherCopy.work.cid, t.two.cid)
+            shelf.closeReader()
+        }
+
         function test_stalled_fetch_shows_message_and_retry() {
             var ben = install({ hangDownloadToUrl: true })
             running(ben)
@@ -188,9 +250,9 @@ Item {
 
             ben.shelf.open(ben.shelf.shownOthers[0])
             tryVerify(function () {
-                return String(ben.shelf.readingNote) === Catalog.STALLED_BOOK
+                return String(ben.shelf.readingNote) === Catalog.OFFLINE_BOOK
             }, 4000, "stalled fetch shows plain unreachable message after fetchStallMs")
-            compare(ben.shelf.readingNote, "No one who has this book is reachable right now. Try again later.")
+            compare(ben.shelf.readingNote, "Could not reach anyone who has this book. Try again later.")
 
             var retryBtn = ben.shelf.readerPanel.retryButton
             verify(retryBtn !== null)

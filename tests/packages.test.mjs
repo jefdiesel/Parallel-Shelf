@@ -21,6 +21,15 @@ test("view stays ui_qml with an empty main, and lists parallel_shelf_core", () =
   assert.ok(view.dependencies.includes("parallel_shelf_core"))
   assert.ok(view.dependencies.includes("storage_module"))
   assert.ok(view.dependencies.includes("delivery_module"))
+  // the blockchain node comes with it only where it is installed, by the contract kept here
+  assert.deepEqual(view.optional_dependencies, ["blockchain_module"])
+  assert.ok(!view.dependencies.includes("blockchain_module"))
+  const contract = readFileSync(new URL("../" + view.dependency_overrides.blockchain_module.file, import.meta.url), "utf8")
+  const chain = readFileSync(new URL("../src/qml/room/Chain.qml", import.meta.url), "utf8")
+  const called = [...chain.matchAll(/(?:call\(|"(?:mine|auto|mined|made)", (?:on \? "[a-z_]+" : )?)"([a-z_]+)"/g)].map((m) => m[1])
+  assert.ok(called.length >= 12, "the calls are found: " + called)
+  for (const name of new Set(called)) assert.match(contract, new RegExp("method " + name + "\\("), name + " is in the contract")
+  assert.deepEqual(view.uses, [{ intent: "basecamp.apps.launch" }])
 })
 
 test("core is its own type:core package at the same version as the view", () => {
@@ -29,7 +38,7 @@ test("core is its own type:core package at the same version as the view", () => 
   assert.equal(core.interface, "universal")
   assert.equal(core.main, "parallel_shelf_core_plugin")
   assert.equal(core.version, view.version)
-  assert.equal(view.version, "0.3.18")
+  assert.equal(view.version, "0.4.0")
 })
 
 test("every version string agrees: both metadata.json, flake.nix, the core constant and User-Agent", () => {
@@ -236,9 +245,10 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   assert.match(catalog, /ALREADY_ON_SHELF/)
   assert.match(catalog, /function destsDocument/)
   assert.doesNotMatch(library, /This install cannot save a fetched file/)
-  // Cancelled only: a private download (Stop in its popup), a download nobody
-  // asked for (stopDownload), and one over the size limit.
+  // Cancelled only: a private download (Stop in its popup), a cover (stopDownload),
+  // and one over the size limit.
   assert.equal(library.match(/"storage_module", "downloadCancel"/g).length, 3)
+  assert.match(library, /property bool privacy: true/)
   assert.match(library, /function cancelPrivate\(cid, why\) \{\n\s+call\("storage_module", "downloadCancel"/)
   const main = readFileSync(new URL("../src/qml/Main.qml", import.meta.url), "utf8")
   const bookcase = readFileSync(new URL("../src/qml/Bookcase.qml", import.meta.url), "utf8")
@@ -529,8 +539,8 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   assert.match(library, /from others/)
   assert.match(library, /covers for /)
   assert.match(main, /objectName: "shelf.dashboardToggle"/)
-  assert.match(main, /text: "Dashboard"/)
-  assert.match(main, /Opened Dashboard:/)
+  assert.match(main, /text: Lang\.t\("List of Books"\)/)
+  assert.match(main, /Opened List of Books:/)
   assert.doesNotMatch(main, /Seeders available/)
   const dashboard = readFileSync(new URL("../src/qml/DashboardPanel.qml", import.meta.url), "utf8")
   assert.match(dashboard, /objectName: "shelf.dashboard.panel"/)
@@ -847,6 +857,10 @@ test("free books wires Project Gutenberg + OpenAlex core methods, string args, a
   assert.match(coreH, /freeCatalogSearch\(const std::string& query, const std::string& limit\)/)
   assert.match(coreH, /fetchGutenbergToDir\(const std::string& id\)/)
   assert.match(coreH, /openAccessByDoi\(const std::string& doi\)/)
+  assert.match(coreH, /openAccessSearch\(const std::string& words, const std::string& limit\)/)
+  // a call that waits for the web runs beside the core: the app sends it as an errand, and the core knows it as one
+  for (const name of lib.match(/readonly property var webCalls: \[([^\]]+)\]/)[1].match(/[A-Za-z]+/g))
+    assert.match(coreCpp, new RegExp('\\{ "' + name + '", \\[(this, )?text'), name + " is in the core's table of web calls")
   assert.match(coreH, /fetchPdfUrlToDir\(const std::string& url, const std::string& title\)/)
   assert.match(coreCpp, /ParallelShelfCoreImpl::freeCatalogStatus/)
   assert.match(coreCpp, /ParallelShelfCoreImpl::fetchPdfUrlToDir/)
@@ -854,6 +868,9 @@ test("free books wires Project Gutenberg + OpenAlex core methods, string args, a
   assert.match(freeH, /inflateInit2\(&strm, 16 \+ MAX_WBITS\)/)
   assert.ok(coreMeta.nix.cmake.extra_sources.includes("src/free_books.h"))
   assert.match(cmake, /src\/free_books\.h/)
+  assert.match(coreH, /wikiRead\(const std::string& path\)/)
+  assert.ok(coreMeta.nix.cmake.extra_sources.includes("src/parallel_wiki.h"))
+  assert.match(cmake, /src\/parallel_wiki\.h/)
   assert.doesNotMatch(freeQml, /XMLHttpRequest/)
   assert.doesNotMatch(freeQml, /Qt\.labs\.platform|Qt\.labs\.settings|QtMultimedia|FileDialog/)
   assert.match(lib, /function fetchFreeBookForAdd/)
@@ -865,19 +882,31 @@ test("free books wires Project Gutenberg + OpenAlex core methods, string args, a
   assert.match(main, /onFreeBookReady/)
 })
 
+test("the two extras are pinned, and the app says how large they are", () => {
+  const extras = readFileSync(new URL("../core/src/extras.h", import.meta.url), "utf8")
+  const voice = readFileSync(new URL("../core/src/recorded_voice.h", import.meta.url), "utf8")
+  const room = readFileSync(new URL("../src/qml/room/Room.qml", import.meta.url), "utf8")
+  assert.match(extras, /"https:\/\/github\.com\/uNexpectedR\/Parallel-Shelf\/releases\/download\/extras-\d+\/"/)
+  const window = extras.match(/"room-window-macos-arm64\.tar\.xz", "[0-9a-f]{64}", (\d+)/), said = room.match(/property int getSize: (\d+)/)
+  assert.equal(Number(said[1]), Math.round(window[1] / 1e6))
+  const sound = voice.match(/"bagira-serbian-voice\.zip",\s*"[0-9a-f]{64}",\s*(\d+)/)
+  assert.ok(room.includes("Her voice, about " + Math.round(sound[1] / 1e6) + " MB"))
+})
+
 test("the Logos fonts the app loads are in the package, with their licenses", () => {
   const at = (p) => readFileSync(new URL("../src/qml/" + p, import.meta.url))
   const fonts = [...String(at("Main.qml")).matchAll(/FontLoader \{ source: "([^"]+)" \}/g)].map((m) => m[1])
   assert.equal(fonts.length, 4)
   for (const f of fonts) assert.equal(at(f).readUInt32BE(0), 0x00010000, f + " is a TrueType font")
   for (const n of ["PublicSans", "FiraCode"]) assert.match(String(at("fonts/" + n + "-OFL.txt")), /SIL OPEN FONT LICENSE/i)
+  assert.match(String(at("room/Phosphor-MIT.txt")), /^MIT License\s+Copyright \(c\) \d+ Phosphor Icons/)
 })
 
 // See without() in catalog.js. sandbox_images.js keeps Maps instead.
 test("no kept table uses delete: Qt 6.8 and 6.9 crash on it", () => {
   const dir = new URL("../src/qml/", import.meta.url)
   const files = readdirSync(dir).filter((n) => /\.(qml|js)$/.test(n) && n !== "sandbox_images.js")
-    .map((n) => new URL(n, dir)).concat(new URL("ui/FakeBasecamp.qml", import.meta.url))
+    .map((n) => new URL(n, dir)).concat(new URL("room/Room.qml", dir), new URL("room/logic.mjs", dir), new URL("ui/FakeBasecamp.qml", import.meta.url))
   for (const f of files)
     assert.doesNotMatch(readFileSync(f, "utf8"), /^[^/\n]*\bdelete [\w.]+\[/m, String(f))
 })
@@ -934,11 +963,10 @@ test("free books wires the Internet Archive core methods, string args, host poli
   assert.match(lib, /if \(archiveId\) \{\s*iaCover\(archiveId,/)
 })
 
-test("a share holds cover book downloads, and the cover wait starts with the first books", () => {
+test("no book is downloaded for its cover, and the cover wait starts with the first books", () => {
   const library = readFileSync(new URL("../src/qml/Library.qml", import.meta.url), "utf8")
   const bookcase = readFileSync(new URL("../src/qml/Bookcase.qml", import.meta.url), "utf8")
-  const pump = library.slice(library.indexOf("function pumpEpubPrefetch"), library.indexOf("var job = epubPrefetchQueue[0]"))
-  assert.match(pump, /storageState !== "running" \|\| shareActive/)
+  assert.doesNotMatch(library, /prefetchEpubCover|coverSourceFetched/)
   assert.match(bookcase, /!graceTimer\.running && \(bay\.works \|\| \[\]\)\.length > 0\)/)
   assert.doesNotMatch(bookcase, /Component\.onCompleted: \{\s*bay\.syncWorkModel\(\)\s*graceTimer\.start\(\)/)
 })

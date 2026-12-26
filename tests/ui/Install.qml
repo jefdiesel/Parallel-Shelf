@@ -9,8 +9,12 @@ Item {
     property alias basecamp: logos
     property alias shelf: shelf
 
+    property var privacy: false     // the privacy switch; undefined: as the app comes, or as it was left
+
     width: 960
     height: 680
+
+    Component.onCompleted: if (privacy !== undefined) shelf.library.setPrivacy(privacy)
 
     // Basecamp puts its bridge in scope under the name `logos`.
     FakeBasecamp {
@@ -22,5 +26,6 @@ Item {
     Main {
         id: shelf
         logosHost: logos
+        startInRoom: false
     }
 }

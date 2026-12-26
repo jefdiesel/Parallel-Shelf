@@ -12,6 +12,7 @@ Item {
     Main {
         id: shelf
         logosHost: null
+        startInRoom: false
     }
 
     TestCase {

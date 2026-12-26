@@ -41,6 +41,7 @@ Item {
         }
 
         function init() {
+            failOnWarning(/Binding loop/)       // (a card's own rule once looked for its file on disk, and so wrote into what it read)
             forget()
             mouseMove(bench, 2, 2)
             network = createTemporaryObject(networkMaker, bench)
@@ -62,6 +63,7 @@ Item {
             tryVerify(function () {
                 return p.shelf.library.storageState === "running"
                     && p.shelf.library.deliveryState === "running"
+                    && p.shelf.library.deliveryConnected      // the first list is sent by then
             }, 5000, "Storage and Delivery start")
         }
 

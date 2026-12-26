@@ -86,17 +86,17 @@ test("the file extension decides a supported book, and rejects audio", () => {
 test("a file address becomes an absolute path", () => {
   assert.equal(c.pathOf("file:///home/ana/My%20Book.txt"), "/home/ana/My Book.txt")
   assert.equal(c.pathOf("file://localhost/Users/ana/a.mp3"), "/Users/ana/a.mp3")
-  assert.equal(c.pathOf("file:///Users/unexpectedr/Downloads/book.pdf"), "/Users/unexpectedr/Downloads/book.pdf")
-  assert.equal(c.pathOf("file://unexpectedr/Downloads/book.pdf"), "/Users/unexpectedr/Downloads/book.pdf")
+  assert.equal(c.pathOf("file:///Users/ana/Downloads/book.pdf"), "/Users/ana/Downloads/book.pdf")
+  assert.equal(c.pathOf("file://ana/Downloads/book.pdf"), "/Users/ana/Downloads/book.pdf")
   assert.equal(c.pathOf("/tmp/a.txt"), "/tmp/a.txt")
   assert.equal(c.pathOf("file:///home/ana/%D0%9A%D1%9A%D0%B8%D0%B3%D0%B0.txt"), "/home/ana/Књига.txt")
   assert.equal(c.fileNameOf("file:///tmp/My%20Book.txt"), "My Book.txt")
 })
 
 test("the folder of a file is its parent directory", () => {
-  assert.equal(c.folderOf("/Users/unexpectedr/Downloads/farewell-to-westphalia-foss-edition.pdf"),
-               "/Users/unexpectedr/Downloads")
-  assert.equal(c.folderOf("/Users/unexpectedr/Downloads"), "/Users/unexpectedr/Downloads")
+  assert.equal(c.folderOf("/Users/ana/Downloads/farewell-to-westphalia-foss-edition.pdf"),
+               "/Users/ana/Downloads")
+  assert.equal(c.folderOf("/Users/ana/Downloads"), "/Users/ana/Downloads")
   assert.equal(c.folderOf("/home/ana/book.txt"), "/home/ana")
   assert.equal(c.folderOf("relative.pdf"), "")
 })
@@ -444,15 +444,15 @@ test("the local shelf is catalog-only; the published catalog does not store path
   assert.equal(published.indexOf("mine"), -1)
   const leaked = {
     ...listed[0],
-    dest: "/Users/unexpectedr/Library/Application Support/Logos/LogosBasecamp/parallel-shelf/mwl5ahqs-3t8nmi.pdf",
-    holdPath: "/Users/unexpectedr/Library/Application Support/Logos/LogosBasecamp/hold",
+    dest: "/Users/ana/Library/Application Support/Logos/LogosBasecamp/parallel-shelf/mwl5ahqs-3t8nmi.pdf",
+    holdPath: "/Users/ana/Library/Application Support/Logos/LogosBasecamp/hold",
   }
   const stripped = JSON.parse(c.catalogDocument([leaked], true))
   assert.equal(stripped.works[0].dest, undefined)
   assert.equal(stripped.works[0].source, undefined)
   assert.equal(stripped.works[0].holdPath, undefined)
   assert.equal(stripped.works[0].mine, undefined)
-  assert.equal(JSON.stringify(stripped).indexOf("/Users/unexpectedr"), -1)
+  assert.equal(JSON.stringify(stripped).indexOf("/Users/ana"), -1)
   const shelf = c.shelfDocument(listed)
   assert.equal(shelf.indexOf("/Users/me/Downloads/book.pdf"), -1)
   assert.equal(shelf.indexOf("source"), -1)
@@ -705,8 +705,22 @@ test("readAnnouncement returns empty works when inline catalog is missing, empty
   assert.equal(c.readAnnouncement("not json"), null)
 })
 
+test("otherCopy: same title and size, here first, else the newest, never one that failed", () => {
+  const w = (cid, size, addedAt, title = "The Alchemist") => ({ cid, size, addedAt, title })
+  const [a, old, late, other, longer] = [w("a", 667314, 1), w("old", 667314, 2), w("late", 667314, 3, " the alchemist"),
+                                         w("other", 667314, 4, "Siddhartha"), w("longer", 667315, 5)]
+  const all = [a, other, old, longer, late]
+  const pick = (tried, here, far) => c.otherCopy(all, a, tried, (x) => here === x.cid, far)
+  same(pick({}, "old", true), { work: old, here: true })
+  same(pick({}, "", true), { work: late, here: false })
+  same(pick({ late: true }, "", true), { work: old, here: false })
+  assert.equal(pick({}, "", false), null)
+  assert.equal(pick({ late: true, old: true }, "old", true), null)
+  assert.equal(c.sameCopy(w("a", 0, 1), w("b", 0, 1)), false)
+})
+
 test("OFFLINE_BOOK uses the plain offline message", () => {
-  assert.equal(c.OFFLINE_BOOK, "Nobody who has this book is online right now. Try again later.")
+  assert.equal(c.OFFLINE_BOOK, "Could not reach anyone who has this book. Try again later.")
 })
 
 test("splitting cuts text into pieces that join back", () => {
@@ -781,6 +795,20 @@ test("base64 decodes to bytes, with or without padding", () => {
   assert.equal(c.b64decode(""), "")
   const long = "x".repeat(20000)
   assert.equal(c.b64decode(base64(long)), long)
+})
+
+test("a node's network is read from its own ID", () => {
+  const enr = (...parts) => "enr:" + Buffer.concat(parts.map((p) => Buffer.from(p))).toString("base64url")
+  const head = [[0xf8, 0x70, 0xb8, 0x40], new Array(64).fill(0xfb), [1, 0x82], "id", [0x82], "v4"]
+  const shards = [8, 0, 0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7]
+  const rs = (cluster) => enr(...head, [0x82], "rs", [0x93, 0, cluster, ...shards], [0x83], "tcp", [0x82, 0xc3, 0x50])
+  assert.equal(c.enrNetwork(rs(3)), "logos.dev")
+  assert.equal(c.enrNetwork(rs(2)), "logos.test")
+  assert.equal(c.enrNetwork(rs(1)), "twn")
+  assert.equal(c.enrNetwork(rs(42)), "cluster 42")
+  assert.equal(c.enrNetwork(enr(...head, [0x83], "rsv", [0xb8, 0x82, 0, 3], new Array(128).fill(255))), "logos.dev")
+  for (const none of ["", null, "enr:", "logos.test", "enr:****", enr(...head), enr(...head, [0x82], "rs")])
+    assert.equal(c.enrNetwork(none), "")
 })
 
 test("bytes decode as UTF-8", () => {
@@ -1139,6 +1167,60 @@ test("small JPEG or PNG coverPng rides Delivery announce, not shelf or catalog d
   assert.equal(keptFirst[0].coverPng, jpegB64)
 })
 
+test("tidyTitle takes a file's baggage off a name and leaves real titles alone", () => {
+  const tidy = [
+    ["Meditations on Violence: A Comparison of Martial Arts Sgt Rory Miller 2014 YMAA", "Unknown author", "Meditations on Violence: A Comparison of Martial Arts"],
+    ["Raymond Eric S The Cathedral and the Bazaar", "Eric S Raymond", "The Cathedral and the Bazaar"],
+    ["Raymond, Eric S. - The Cathedral and the Bazaar", "Eric S. Raymond", "The Cathedral and the Bazaar"],
+    ["Meditations by Marcus Aurelius", "Marcus Aurelius", "Meditations"],
+    ["Walden -- Thoreau, Henry David -- 1995 -- Dover -- 9780486284958 -- 0123456789abcdef0123456789abcdef", "", "Walden"],
+    ["Walden (Henry David Thoreau, 1995, Dover) (books.example.org)", "", "Walden"],
+    ["Walden [retail] epub", "", "Walden"],
+    ["Walden_ Or, Life in the Woods.epub", "", "Walden: Or, Life in the Woods"],
+    ["The_Art_of_War.pdf", "Sun Tzu", "The Art of War"],
+    ["Walden 9780486284958", "", "Walden"],
+    ["Walden (Penguin 20", "", "Walden (Penguin 20"],
+    ["Walden (books.example.org", "", "Walden"]
+  ]
+  for (const [raw, author, want] of tidy) {
+    assert.equal(c.tidyTitle(raw, author), want)
+    assert.equal(c.tidyTitle(want, author), want, "tidy stays tidy")
+  }
+  for (const [title, author] of [
+    ["1984", "George Orwell"], ["2001: A Space Odyssey", "Arthur C. Clarke"], ["Wonder Woman 1984", ""], ["The Rubaiyat of Omar Khayyam", "Omar Khayyam"],
+    ["The Autobiography of Benjamin Franklin", "Benjamin Franklin"], ["Marcus Aurelius", "Marcus Aurelius"], ["LAN Zine \u2014 Issue 03", ""],
+    ["Radical Candor Be a Kick-Ass Boss Without Losing Your Humanity", "Kim Scott"], ["Stephen King on Writing", "Stephen King"],
+    ["Alice (in Wonderland)", ""], ["Catch-22", "Joseph Heller"], ["\u6b66\u58eb\u9053", ""], ["The Strange Case of Dr Jekyll and Mr Hyde", "Robert Louis Stevenson"],
+    ["A History of the Atomic Weapons Programme up to 1945", ""], ["(2014)", ""], ["In our time", "Ernest Hemingway"], ["C++", ""], ["Moby-Dick; or, The Whale", "Herman Melville"]
+  ]) assert.equal(c.tidyTitle(title, author), title)
+  assert.equal(c.titleFromFilename("Walden -- Thoreau, Henry David -- 1995 -- Dover -- 9780486284958.epub"), "Walden")
+  assert.equal(c.tidyTitle("x ".repeat(50000), "").length <= 80, true)
+})
+
+test("a long title goes by its first part in a small place, a volume keeps its number", () => {
+  assert.equal(c.shortTitle("The Gift of Fear: Survival Signals That Protect Us From Violence"), "The Gift of Fear")
+  assert.equal(c.shortTitle("Warez: The Infrastructure and Aesthetics of Piracy"), "Warez")
+  for (const t of ["Walden: Or, Life in the Woods", "The Decline and Fall of the Roman Empire: Volume Two", "The Hacker Ethic and the Spirit of the Information Age", ""])
+    assert.equal(c.shortTitle(t), t)
+})
+
+test("the shelf shows tidy names; a reader's own name for a book stays as typed, and what is shared is untouched", () => {
+  const long = { cid: "zA", title: "The Gift of Fear: Survival Signals That Protect Us From Violence (retail) epub", author: "Gavin de Becker" }
+  const plain = { cid: "zB", title: "Walden", author: "Henry David Thoreau" }
+  const list = [long, plain]
+  const shown = c.applyOverridesParsed(list, {})
+  assert.equal(shown[0].title, "The Gift of Fear: Survival Signals That Protect Us From Violence")
+  assert.equal(shown[0].short, "The Gift of Fear")
+  assert.equal(shown[1], plain)
+  assert.match(long.title, /retail/)
+  assert.deepEqual(c.applyOverridesParsed(shown, {}), shown)
+  assert.equal(c.applyOverridesParsed(shown, {}), shown, "nothing to do: the same list")
+  const own = c.applyOverridesParsed(shown, c.readOverrides(c.setOverride("", "zA", "My copy (epub): the one with a very long name of its own", "")))
+  assert.equal(own[0].title, "My copy (epub): the one with a very long name of its own")
+  assert.equal(own[0].short, undefined)
+  assert.deepEqual(c.applyOverridesParsed(own, {}), own)
+})
+
 test("titleFromFilename cleans filenames, drops Gutenberg noise, and Title Cases only all-lowercase", () => {
   assert.equal(c.titleFromFilename("pride-and-prejudice-pg1342-noimages.epub"), "Pride and Prejudice")
   assert.equal(c.titleFromFilename("farewell-to-westphalia-foss-edition.pdf"), "Farewell to Westphalia Foss Edition")
@@ -1491,7 +1573,7 @@ test("the write guard blocks install paths on every platform", () => {
   assert.equal(c.isForbiddenWritePath("/Users/alice/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/page-0.png", ""), true)
   assert.equal(c.isForbiddenWritePath("/Users/alice/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/qml/page-0.png", ""), true)
   assert.equal(c.isForbiddenWritePath("/Users/alice/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/qml/parallel_shelf_v1.ini", ""), true)
-  assert.equal(c.isForbiddenWritePath("/Users/unexpectedr/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/qml/parallel-shelf.json", ""), true)
+  assert.equal(c.isForbiddenWritePath("/Users/ana/Library/Application Support/Logos/LogosBasecamp/plugins/parallel_shelf/qml/parallel-shelf.json", ""), true)
   assert.equal(c.isForbiddenWritePath("/Users/alice/Library/Application Support/Logos/LogosBasecamp/modules/parallel_shelf_core/x.dat", ""), true)
   assert.equal(c.isForbiddenWritePath("/Applications/LogosBasecamp.app/Contents/Resources/plugins/parallel_shelf/page-0.png", ""), true)
 
@@ -2470,6 +2552,38 @@ test("free books helpers: DOI normalization, language tag, and core reply unwrap
   assert.equal(dr.paper.landingUrl, "https://doi.org/10.1038/nature12373")
   assert.equal(dr.paper.year, 2023)
 
+  // openAccessSearch: papers as the lookup gives one, only those with a title and a copy to fetch
+  const ps = c.readOpenAccessSearch({
+    ok: true,
+    value: [
+      { doi: "10.1000/one", title: "First  paper", authors: "Ada Low", year: 1993, isOa: true,
+        pdfUrls: ["https://example.org/one.pdf", "http://insecure.org/one.pdf"], landingUrl: "https://example.org/one" },
+      { doi: "10.1000/two", title: "No copy", pdfUrls: [] },
+      { doi: "10.1000/three", title: "", pdfUrls: ["https://example.org/three.pdf"] },
+      { doi: "10.1000/four", title: "Only an insecure copy", pdfUrls: ["http://insecure.org/four.pdf"] },
+      "not a paper",
+      null,
+    ],
+  })
+  assert.equal(ps.ok, true)
+  assert.equal(ps.rows.length, 1)
+  same(ps.rows[0], { doi: "10.1000/one", title: "First paper", authors: "Ada Low", year: 1993, isOa: true,
+                     pdfUrls: ["https://example.org/one.pdf"], landingUrl: "https://example.org/one" })
+  same(c.readOpenAccessSearch({ ok: true, value: [] }), { ok: true, rows: [], error: "" })
+  assert.equal(c.readOpenAccessSearch({ ok: true, value: { results: [] } }).error, "Could not read the answer from OpenAlex.")
+  assert.equal(c.readOpenAccessSearch({ ok: false, error: "parallel_shelf_core.openAccessSearch: no answer" }).error,
+               "OpenAlex did not answer in time. Try again.")
+  for (const older of ["no such method", "Method not found: openAccessSearch", "Not a call to the web.", "Invalid response"])
+    assert.equal(c.readOpenAccessSearch({ ok: false, error: older }).error,
+                 "Searching papers by name needs a newer Parallel Shelf. A paper's DOI still works.")
+  assert.equal(c.readOpenAccessSearch({ ok: false, error: "OpenAlex gives each network about 100 free searches a day." }).error,
+               "OpenAlex gives each network about 100 free searches a day.")
+  assert.equal(c.readOpenAccessSearch(null).error, "Could not search OpenAlex.")
+
+  // A core that went away in the middle of a call is no reason to give sounds up until the next start.
+  assert.equal(c.isNoSuchMethodError("Method not found: playSound"), true)
+  assert.equal(c.isNoSuchMethodError("Invalid response"), false)
+
   // readFreeBookFile: supports both size and bytes, and error landingUrl
   const sha = "6814f64427f035faaf789ebe6e7754cd6d06f9b61cf250c4649b1d53036ae58a"
   const fb = c.readFreeBookFile({
@@ -3409,7 +3523,7 @@ test("Round 4 IA helpers: size preview, >20 MB warning, selection totals, unusab
   assert.equal(c.reviewRowOcrNote(pgEpubRow), "")
   assert.equal(c.reviewRowOcrNote(doiPdfRow), "")
 
-  const wantYearNote = "Year from archive.org, which is often wrong. Share it only if you know it was first published in 1930 or earlier."
+  const wantYearNote = "Year from archive.org, which can be wrong. Share it only if you know it was first published in 1930 or earlier."
   assert.equal(c.reviewRowYearNote(iaEpubRow, 1930), wantYearNote)
   assert.equal(c.reviewRowYearNote(iaPdfRow, 1930), wantYearNote)
   assert.equal(c.reviewRowYearNote(pgEpubRow, 1930), "")
@@ -3530,4 +3644,84 @@ test("spine view: palette cloth colours, contrast ink, stable hash, width, heigh
   }
   assert.deepEqual(flatCids, books.map((b) => b.cid), "packing keeps exact order")
   same(c.packSpineRows([], 400, 2), [])
+})
+
+test("cover packs: written, named in the book list, and read strictly", () => {
+  const png = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(300, 7)]).toString("base64")
+  const works = [1, 2, 3].map((n) => ({ id: "b" + n, title: "Book " + n, author: "A", kind: "book", filename: "b.txt",
+    cid: "zDvPack" + n, size: 5, addedAt: n, coverPng: png }))
+  const text = c.coverPack(works)
+  assert.deepEqual([...c.readCoverPack(text).keys()], ["zDvPack1", "zDvPack2", "zDvPack3"])
+  assert.equal(c.readCoverPack(text).get("zDvPack2"), png)
+
+  // One wrong thing, and none of it is used.
+  const broken = (change) => { const doc = JSON.parse(text); change(doc); return c.readCoverPack(JSON.stringify(doc)) }
+  assert.equal(broken((d) => { d.version = 2 }), null)
+  assert.equal(broken((d) => { d.covers = {} }), null)
+  assert.equal(broken((d) => { d.covers = [] }), null)
+  assert.equal(broken((d) => { d.covers[1][1] = Buffer.from("<svg onload=x>".repeat(9)).toString("base64") }), null)
+  assert.equal(broken((d) => { d.covers[1][1] = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(13000)]).toString("base64") }), null)
+  assert.equal(broken((d) => { d.covers[1][0] = d.covers[0][0] }), null)
+  assert.equal(broken((d) => { d.covers[1].push("more") }), null)
+  assert.equal(broken((d) => { d.covers[1] = null }), null)
+  assert.equal(broken((d) => { d.covers = Array.from({ length: 101 }, (_, n) => ["zDvMany" + n, png]) }), null)
+  assert.equal(c.readCoverPack(text.slice(0, -9)), null)
+  assert.equal(c.readCoverPack(text + " ".repeat(1700000)), null)
+
+  // The list names each pack once. An older version reads the same books from it.
+  const packOf = new Map([["zDvPack1", ["zDvP", 900]], ["zDvPack3", ["zDvP", 900]]])
+  const list = c.catalogDocument(works, null, packOf), doc = JSON.parse(list)
+  assert.deepEqual(doc.packs, [["zDvP", 900]])
+  assert.deepEqual(doc.works.map((w) => w.pack), [0, undefined, 0])
+  assert.equal(c.readCatalog(list).length, 3)
+  assert.equal(JSON.parse(c.catalogDocument(works)).packs, undefined)
+  assert.deepEqual(JSON.parse(JSON.stringify([...c.listedPacks(doc)])), [["zDvPack1", ["zDvP", 900]], ["zDvPack3", ["zDvP", 900]]])
+
+  // What a stranger's list may say.
+  const said = (packs, pack) => [...c.listedPacks({ packs, works: [{ cid: "zDvA", pack }] })].length
+  assert.equal(said([["zDvP", 900]], 0), 1)
+  assert.equal(said([["zDvP", 1700001]], 0), 0, "too big")
+  assert.equal(said([["zDvP", "x"]], 0), 0)
+  assert.equal(said([["../../", 9]], 0), 0)
+  assert.equal(said([["zDvP", 900]], 1), 0)
+  assert.equal(said([["zDvP", 900]], "length"), 0)
+  assert.equal(said("no", 0), 0)
+  assert.equal([...c.listedPacks({ packs: [["zDvP", 9]], works: "no" })].length, 0)
+})
+
+test("a page of Parallel Wiki: only the four marks, only pages there and https addresses, and grouped for the screen", () => {
+  const page = (blocks, more) => c.readWiki({ ok: true, value: JSON.stringify(Object.assign({ path: "/wiki/a/b", title: "T", article: true, blocks }, more)) })
+  assert.equal(c.wikiMarkup('<b>x</b> <i>y</i><br><a href="/wiki/a?q=1&amp;b=2">z</a> <a href="https://e.org/x">w</a>'), '<b>x</b> <i>y</i><br><a href="/wiki/a?q=1&amp;b=2">z</a> <a href="https://e.org/x">w</a>')
+  for (const bad of ['<img src="https://e.org/x.png">', '<a href="javascript:x">', '<a href="http://e.org">', '<a href="//e.org">', '<font color="red">', "<b onclick=x>", "<<b>", '<a href="https://e.org" x>', "<a href=\"/wiki/x\ny\">"])
+    assert.doesNotMatch(c.wikiMarkup(bad), /<(?!b>)/, bad)
+  assert.equal(c.wikiPath("/recent"), "/recent")
+  for (const bad of ["//e.org", "https://e.org", "/a b", "", null, "/x\n"]) assert.equal(c.wikiPath(bad), "")
+  assert.equal(c.wikiSearchPath("  what's  (new)? "), "/search?q=what%27s%20%28new%29%3F")
+
+  const r = page([
+    { t: "h", n: 1, s: "H" }, { t: "topic", s: "one", p: "/tags/one", n: "2" }, { t: "topic", s: "two", p: "/tags/two" },
+    { t: "cells", c: ["N", "What"], h: true }, { t: "cells", c: ["1", "x"], h: false },
+    { t: "row", s: "A", p: "/wiki/a", g: "Ghana" }, { t: "row", s: "B", p: "/wiki/b", g: "Ghana" }, { t: "row", s: "C", p: "https://e.org" }, { t: "p", s: "after" }, null, { t: "script", s: "x" },
+  ], { facts: [["Where", "Here"], "x"], minutes: "4" })
+  assert.equal(r.ok, true)
+  same(r.page.blocks.map((b) => b.t), ["facts", "h", "topics", "cells", "row", "row", "p"])
+  same(r.page.blocks[2].l.map((t) => t.s), ["one", "two"])
+  same(r.page.blocks[3].h, ["N", "What"])
+  assert.equal(r.page.blocks[4].g, "Ghana"); assert.equal(r.page.blocks[5].g, ""); assert.equal(r.page.blocks[6].a, true); assert.equal(r.page.minutes, 4)
+
+  const kinds = c.readWiki({ ok: true, value: { path: "/recent", title: "R", blocks: [{ t: "row", s: "Aa", p: "/wiki/a", w: "24 Dec", l: ["in Circles", "m", "(\u221266)", "someone", "(why", "it was)"] }], crumbs: [["Wiki", "/"], ["x", "//e.org"]] } }).page
+  same(kinds.crumbs, [["Wiki", "/"]])
+  const e = kinds.blocks[0]; same([e.kind, e.sec, e.how, e.size, e.who, e.d], ["edit", "in Circles", "m", "(\u221266)", "someone", "(why it was)"])
+  const row = c.readWiki({ ok: true, value: { path: "/wiki/projects", title: "P", blocks: [{ t: "row", s: "Booth", p: "/wiki/b", v: "4 views", l: ["Publish", "A longer line about it", "Built on Logos"] }] } }).page.blocks[0]
+  same([row.kind, row.d, row.l, row.v], ["page", "A longer line about it", ["Publish", "Built on Logos"], "4 views"])
+  assert.equal(c.readWiki({ ok: true, value: { path: "/search?q=x", title: "S", blocks: [{ t: "row", s: "A", p: "/wiki/a", l: ["Articles", "words"] }] } }).page.blocks[0].sec, "Articles")
+
+  const edits = (l) => l.map((w) => ({ t: "row", s: w, p: "/wiki/" + w, w, x: "" }))
+  same(c.wikiNews(edits(["a", "b"]), edits(["c", "a", "b"])).map((e) => e.s), ["c"])
+  same(c.wikiNews(edits(["a"]), edits(["a"])), [])
+
+  assert.equal(c.readWiki({ ok: false, error: "no such method" }).error, "Reading Parallel Wiki needs a newer Parallel Shelf Core: update it in Basecamp.")
+  assert.equal(c.readWiki(c.readResult('{"error":"Invalid response","module":"parallel_shelf_core","method":"wikiRead"}')).error, "Reading Parallel Wiki needs a newer Parallel Shelf Core: update it in Basecamp.")
+  assert.equal(c.readWiki({ ok: false, error: "There is no such page on Parallel Wiki." }).error, "There is no such page on Parallel Wiki.")
+  for (const bad of [null, { ok: true, value: "x" }, { ok: true, value: { path: "//e.org", blocks: [] } }, { ok: true, value: { path: "/" } }]) assert.equal(c.readWiki(bad).ok, false)
 })

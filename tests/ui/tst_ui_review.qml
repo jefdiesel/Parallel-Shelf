@@ -70,6 +70,24 @@ Item {
             compare(a.shelf.networkLine(), "Logos Storage: running · Logos Delivery: running · few peers")
         }
 
+        // The settings a node could have name every network; its own ID names the one it is on.
+        function test_network_name_comes_from_the_node_id_data() {
+            return [
+                { tag: "no ID yet", enr: "", network: "logos.dev" },
+                { tag: "logos.dev", enr: "enr:-AKCaWSCdjSCcnOFAAMCAAE", network: "logos.dev" },
+                { tag: "logos.test", enr: "enr:-AKCaWSCdjSCcnOFAAICAAE", network: "logos.test" }
+            ]
+        }
+
+        function test_network_name_comes_from_the_node_id(data) {
+            var a = install({ nodeEnr: data.enr })
+            running(a)
+            var lib = a.shelf.library
+            tryVerify(function () { return lib.syncLogText.indexOf("Network: ") >= 0 }, 20000, "the node has answered")
+            compare(lib.deliveryNetwork, data.network)
+            verify(lib.syncLogText.indexOf("Network: " + data.network + ".") >= 0, "the log says the same")
+        }
+
         function test_your_shelf_empty_offers_add_not_retry() {
             var a = install()
             running(a)
@@ -142,6 +160,98 @@ Item {
             waitForRendering(dash)
             mouseClick(dash)
             verify(a.shelf.dashboardOpen, "Dashboard opens from the narrow layout")
+        }
+
+        // Lists of books that never reach the shelf (it is full, or they were taken down) are not remembered for ever.
+        function test_books_heard_but_not_shown_are_forgotten() {
+            var a = install()
+            running(a)
+            var lib = a.shelf.library
+            lib.heardMax = 40
+            function hear(from, n) {
+                var list = []
+                for (var i = from; i < from + n; i++)
+                    list.push({ id: "h-" + i, cid: "zHeard" + (1000 + i), title: "Heard " + i, author: "Author " + i, filename: "h-" + i + ".pdf", size: 1000 + i })
+                lib.applyCatalogList(list, "zList" + from, Date.now())
+            }
+            hear(0, 10)
+            compare(lib.works.length, 10)
+            for (var i = 0; i < 60; i++) lib.heardCids.set("zNowhere" + i, true)
+            hear(10, 5)
+            compare(lib.works.length, 15)
+            verify(lib.heardCids.size <= 15, "kept " + lib.heardCids.size)
+            for (i = 0; i < 15; i++) verify(lib.heardCids.has("zHeard" + (1000 + i)), "a book on the shelf is still known as heard")
+        }
+
+        // The Dashboard has a row for every book of others: they are made when it opens, not at every change of the shelf.
+        function test_a_closed_dashboard_makes_no_rows() {
+            var a = install()
+            running(a)
+            var lib = a.shelf.library, others = a.shelf.findNamed(a.shelf, "shelf.dashboard.others")
+            function made(item) {
+                if (item.objectName === "shelf.dashboard.rowTexts") return 1
+                var n = 0
+                for (var i = 0; i < item.children.length; i++) n += made(item.children[i])
+                return n
+            }
+            function heard(from, n) {
+                var list = []
+                for (var i = from; i < from + n; i++)
+                    list.push({ id: "row-" + i, cid: "zRow" + (1000 + i), title: "Row " + i, author: "Author " + i, filename: "row-" + i + ".pdf", size: 1000 + i })
+                lib.applyCatalogList(list, "zRows" + from, Date.now())
+                a.shelf.refreshNow()
+            }
+            heard(0, 30)
+            compare(a.shelf.shownOthers.length, 30)
+            compare(made(others), 0, "closed: none")
+            a.shelf.setDashboardOpen(true)
+            tryVerify(function () { return made(others) === 30 }, 2000, "open: one for each")
+            heard(30, 5)
+            tryVerify(function () { return made(others) === 35 }, 2000, "and it follows the shelf while it is open")
+
+            // A long list is made as you scroll to it.
+            heard(35, 365)
+            tryVerify(function () { return made(others) >= 40 }, 2000)
+            verify(made(others) <= 80, "made " + made(others) + " of 400")
+            var view = others
+            while (view.contentY === undefined) view = view.parent
+            for (var i = 0; i < 40; i++) { view.contentY = view.contentHeight - view.height; wait(10) }
+            compare(made(others), 400, "all are there at the end")
+            compare(view.contentY, view.contentHeight - view.height)
+            view.contentY = 0
+            a.shelf.setDashboardOpen(false)
+            tryVerify(function () { return made(others) === 0 }, 2000, "closed again: they are let go")
+        }
+
+        // The buttons along the top of the List of Books: each shows its own part, and they stay on the page however narrow it is.
+        function test_the_list_of_books_has_its_buttons_along_the_top() {
+            var a = install()
+            running(a)
+            function named(n) { return a.shelf.findNamed(a.shelf, "shelf.dashboard." + n) }
+            a.shelf.dashYours = [{ cid: "zA", title: "Walden", author: "Henry David Thoreau", state: "sharing", canStop: true, work: { cid: "zA", title: "Walden" } }]
+            a.shelf.dashOthers = [{ cid: "zB", title: "Utopia", author: "Thomas More", state: "Living on Parallel Shelf", work: { cid: "zB", title: "Utopia" } }]
+            a.shelf.dashboardOpen = true
+            wait(50)
+            compare(named("name").text, "List of Books")
+            var panel = named("panel"), tabs = ["dashboard", "yours", "others", "setup", "logs"]
+            compare(panel.tab, "dashboard")
+            //              Walden, Utopia, privacy, log, search
+            var shows = { dashboard: [true, true, false, false, true], yours: [true, false, false, false, true], others: [false, true, false, false, true],
+                          setup: [false, false, true, false, false], logs: [false, false, false, true, true] }
+            var sizes = [960, 390]
+            for (var s = 0; s < sizes.length; s++) {
+                a.width = sizes[s]
+                wait(50)
+                tabs.forEach(function (tab) {
+                    var button = named("tab." + tab), at = button.mapToItem(panel, 0, 0)
+                    verify(at.x >= 0 && at.x + button.width <= panel.width, sizes[s] + ": " + tab + " is on the page")
+                    verify(at.y + button.height < named("search").mapToItem(panel, 0, 0).y || tab === "setup" || panel.tab === "setup", sizes[s] + ": " + tab + " is over the search")
+                    mouseClick(button, button.width / 2, button.height / 2)
+                    compare(panel.tab, tab)
+                    compare([named("yours").visible, named("others").visible, named("privacyText").visible, named("logsPage").visible, named("search").visible], shows[tab], sizes[s] + ": " + tab)
+                })
+                panel.setTab("dashboard")
+            }
         }
 
         function test_dashboard_titles_keep_their_width_when_narrow() {

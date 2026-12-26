@@ -158,7 +158,7 @@ Item {
             var ana = install(), drop = ana.shelf.library.dropFolder
             drop.setOn(true)
             tryVerify(function () { return drop.added === 1 }, 8000)
-            wait(700)
+            wait(50)                 // (closed right after)
             ana.destroy()
             wait(50)
             var again = install(), later = again.shelf.library.dropFolder
@@ -328,12 +328,13 @@ Item {
             put("Two.txt")
             var ana = install(), drop = ana.shelf.library.dropFolder
             ana.shelf.setDashboardOpen(true)
+            press(ana, "shelf.dashboard.tab.setup")
             var button = named(ana, "shelf.dashboard.dropSwitch"), text = named(ana, "shelf.dashboard.dropText")
             compare(button.text, "Turn on")
             press(ana, "shelf.dashboard.dropSwitch")
             tryVerify(function () { return button.text === "Share 2 books" }, 3000)
             verify(!drop.on)
-            verify(text.text.indexOf("Everyone") === 0, text.text)
+            verify(text.text.indexOf("Every reader") === 0, text.text)
             tryVerify(function () { return named(ana, "shelf.drop.list").contentHeight > 100 }, 3000)
             press(ana, "shelf.dashboard.dropCancel")
             compare(button.text, "Turn on")
@@ -357,6 +358,7 @@ Item {
             map[folder + "/wrong name.txt"] = { title: "wrong name", author: "nobody", source: "epub", link: false }
             ana.basecamp.fileMetaMap = map
             ana.shelf.setDashboardOpen(true)
+            press(ana, "shelf.dashboard.tab.setup")
             press(ana, "shelf.dashboard.dropSwitch")
             listed(drop, 2)
             compare(names(drop), ["The Right Name", "wrong name"])
@@ -439,6 +441,7 @@ Item {
         function test_ask_me_first_lists_later_books() {
             var ana = install(), drop = ana.shelf.library.dropFolder
             ana.shelf.setDashboardOpen(true)
+            press(ana, "shelf.dashboard.tab.setup")
             press(ana, "shelf.dashboard.dropSwitch")
             tryVerify(function () { return drop.looked }, 3000)
             named(ana, "shelf.drop.ask").toggled()

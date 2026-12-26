@@ -64,6 +64,15 @@ Item {
             compare(line.visible, false, "nothing to read, no line")
         }
 
+        // Night is for books whose letters the app sets itself; a PDF is a picture of its page.
+        function test_a_pdf_has_no_night() {
+            var pal = Object.assign({}, bench.dark, { night: bench.dark })
+            var p = createTemporaryObject(panelMaker, bench, { pal: pal, nightPage: true }), b = findChild(p, "nightButton")
+            verify(b.visible && Qt.colorEqual(p.sheetPal.white, "#152521"))
+            p.pdfBytes = "%PDF-1.4"
+            verify(p.showingPdf && !b.visible && Qt.colorEqual(p.sheetPal.white, "#F5F5EF"))
+        }
+
         // The heading of a form: a question card's in the room, plain on the bookcases.
         function test_a_form_has_the_heading_of_the_place_it_is_opened_from() {
             var h = createTemporaryObject(headMaker, bench, { pal: bench.dark }), title = findChild(h, "formTitle")

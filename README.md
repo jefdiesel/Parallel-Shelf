@@ -143,7 +143,7 @@ On the bookcases, **Available** shows which books can be opened right now: Paral
 
 <img src="docs/reader.png" alt="The reader, open on a page of Pride and Prejudice" width="560">
 
-Click a book to read it. EPUB books have a chapter list and page numbers for the whole book. You can change the text size in EPUB, TXT and MD books, and zoom in on PDFs. The yellow line over the page shows how far into the book you are. Click the page number to go to another page.
+Click a book to read it. EPUB books have a chapter list and page numbers for the whole book. You can change the text size in EPUB, TXT and MD books, and zoom in on PDFs. **Night** makes the page of an EPUB, TXT or MD book dark. The yellow line over the page shows how far into the book you are. Click the page number to go to another page.
 
 | Key | What it does |
 | --- | --- |

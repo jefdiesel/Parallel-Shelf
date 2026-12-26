@@ -5,7 +5,10 @@ Rectangle {
     id: panel
 
     property var pal
-    readonly property var sheetPal: (pal && pal.sheet) || pal            // the book's own page, where the frame round it is dark
+    // The book's own page: light in the dark frame, or dark too, at night. (A PDF is a picture of its page and stays as it is.)
+    readonly property var sheetPal: pal && nightPage && sizesText && pal.night ? pal.night : (pal && pal.sheet) || pal
+    property bool nightPage: false
+    signal nightPageRequested(bool on)
     property var work: null
     property var pages: []
     property int page: 0
@@ -886,6 +889,7 @@ Rectangle {
     // The line under the bar. Its yellow part is how far into the book you are, or how much of it has arrived.
     Rectangle {
         id: rule
+        z: 4                                // (the page slides under it)
         y: bar.height
         width: panel.width
         height: 1
@@ -896,6 +900,7 @@ Rectangle {
     Rectangle {
         id: fetchTrack
         objectName: "fetchBar"
+        z: 4
         anchors.fill: rule
         anchors.topMargin: -1
         anchors.bottomMargin: -1
@@ -1556,6 +1561,18 @@ Rectangle {
                 text: "A+"
                 onClicked: {
                     panel.increaseFontSize()
+                    panel.focusReader()
+                }
+            }
+            ShelfButton {
+                objectName: "nightButton"
+                pal: panel.pal
+                quiet: true
+                visible: panel.sizesText && !!panel.pal && !!panel.pal.night
+                active: panel.nightPage
+                text: Lang.t("Night")
+                onClicked: {
+                    panel.nightPageRequested(!panel.nightPage)
                     panel.focusReader()
                 }
             }

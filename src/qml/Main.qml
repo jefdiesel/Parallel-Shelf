@@ -43,7 +43,12 @@ Item {
         signal: sheetPal.signal, signalLit: sheetPal.signalLit, signalDown: sheetPal.signalDown, onSignal: "#152521",
         warn: "#E8A48F",
         square: true, caps: true, labelFamily: sheetPal.labelFamily, display: sheetPal.display,
-        wood: pal.wood, woodLip: pal.woodLip, cloth: pal.cloth, sheet: sheetPal
+        wood: pal.wood, woodLip: pal.woodLip, cloth: pal.cloth, sheet: sheetPal, night: nightPal
+    })
+    // The page at night: the screen itself, and letters a little softer than the paper white of its buttons.
+    readonly property var nightPal: Object.assign({}, sheetPal, {
+        white: "#152521", paper: "#1E302B", paperDeep: "#475651",
+        ink: "#DBDDD7", mute: "#A5ADA8", teal: "#FFD328", tealDeep: "#FFD328", line: "#616E69", onSignal: "#152521", warn: "#E8A48F"
     })
     readonly property var formPal: roomOpen ? readerPal : pal           // opened from the room, a form wears the room's look, as the reader does
     readonly property var sheetPal: ({
@@ -3273,6 +3278,8 @@ Item {
                 root.loadEpubChapter(root.reading, chapterIndex, 0, false, 0, screenIndex, layoutWidth)
         }
         textFontSize: root.textFontSize
+        nightPage: library.nightPage
+        onNightPageRequested: function (on) { library.setNightPage(on) }
         isKept: (library.keptRev >= 0) && root.reading !== null && !root.isOwn(root.reading) && root.isKept(root.reading)
         canEdit: (library.keptRev >= 0) && root.reading !== null && (root.isOwn(root.reading) || !root.isKept(root.reading))
         canStopSharing: root.reading !== null && root.isOwn(root.reading)

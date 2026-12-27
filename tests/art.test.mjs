@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs"
 import vm from "node:vm"
 import { createHash } from "node:crypto"
 import * as Paint from "../src/qml/room/paint.mjs"
+import * as Lessons from "../src/qml/room/lessons.mjs"
 
 const strip = (t) => t.replace(/^\.import[^\n]*\n/gm, "").replace(/^\.pragma library\n/m, "")
 const at = (n) => readFileSync(new URL("../src/qml/" + n, import.meta.url), "utf8")
@@ -166,4 +167,9 @@ test("words are a stroke: the point they are set on, then two characters a lette
   const ctx = new Proxy({ globalAlpha: 1 }, { get: (t, k) => k in t ? t[k] : (...args) => { if (k === "fillText") said = args[0] }, set: (t, k, v) => { t[k] = v; return true } })
   Paint.setFace("Some Serif"); Paint.draw(ctx, 742, 500, art)
   assert.equal(said, "Build the Parallel λ Ж"); assert.equal(ctx.font, '92px "Some Serif"')
+})
+
+test("the Logos picture on the art page is a picture like any other: it can be kept, hung and drawn", () => {
+  assert.equal(a.clean(Lessons.HOUSE), Lessons.HOUSE)
+  assert.ok(Lessons.HOUSE.length < 24000, "and does not take long to draw")
 })

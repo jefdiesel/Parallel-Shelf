@@ -29,6 +29,12 @@ export function chainOf(value, was) {
            tip: /^[0-9a-fA-F]{12,}$/.test(String(value.tip || "")) ? String(value.tip) : "", lib: isId(value.lib) ? String(value.lib) : "", peers: was ? was.peers : -1, links: was ? was.links : -1, epoch: was ? was.epoch : -1,
            now: was ? was.now : -1, genesis: was ? was.genesis : 0, tick: was ? was.tick : 1000 }
 }
+// It has every block and is still not online: for a fixed hour after that a node only listens (docs.logos.co). now: the
+// slot it is by the clock; a block comes about every thirty slots, so a tip within ten minutes of now is the newest.
+export const SETTLES = 60 * 60 * 1000
+export function settling(chain) { return !!chain && chain.state !== "Online" && chain.now > 0 && chain.tipSlot > 0 && (chain.now - chain.tipSlot) * (chain.tick || 1000) < 600000 }
+// ... and how many minutes of it are left at the most, since it was first seen so; 0: it can be any moment
+export function settlesIn(since, now) { return since > 0 ? Math.max(0, Math.ceil((SETTLES - (now - since)) / 60000)) : 0 }
 // the clock: { epoch, now (the slot it is), genesis (ms), tick (ms a slot) }
 export function clockOf(value) {
   if (!isThing(value)) return null

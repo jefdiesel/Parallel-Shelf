@@ -323,10 +323,9 @@ func _unhandled_input(ev: InputEvent) -> void:
 			if seats.busy(): seats.rise(me)
 			else: bagira.logic.jump(me)
 		elif ev.physical_keycode == KEY_M:
-			bagira.muted = not bagira.muted
-			if bagira.muted: say({"did": "speak", "line": ""})
-			around.muted = bagira.muted
-			tell("Bagira is muted. Press M to hear her again." if bagira.muted else "Bagira can be heard again.")
+			_mute(not bagira.muted)
+			say({"did": "mute", "on": bagira.muted})
+			tell("All sound is off. Press M to turn it on again." if bagira.muted else "Sound is on again.")
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
@@ -383,6 +382,7 @@ func _live(dt: float) -> void:
 		eye.rotation = Vector3(me.pitch, me.yaw, 0)
 		hoop.in_fist()
 		bagira.live(dt * hoop.slow, me, false)       # (the room goes slowly for the last of her leap)
+		hoop.in_teeth()
 		return
 	if darts.on:                                     # at the line: your feet are still
 		darts.live(dt)
@@ -742,6 +742,14 @@ func _keep(to: String, n: int) -> void:
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png("%s/room-%d.png" % [to, n])
 
+# All sound, here and in the app: the choice is one, whichever of the two it was made in.
+func _mute(on: bool) -> void:
+	if on == bagira.muted: return
+	bagira.muted = on
+	around.muted = on
+	AudioServer.set_bus_mute(0, on)                     # what is sounding already stops too
+	if on: say({"did": "speak", "line": ""})
+
 func _privacy(state: String) -> void:
 	if state == corners.privacy: return
 	corners.privacy = state
@@ -760,6 +768,7 @@ func _boards(o: Dictionary) -> void:
 		if darts.best.get("hoop", 0.0) > 0.0: hoop.hers = clampf(darts.best.hoop, hoop.rules.HERS_BEST, hoop.rules.HERS_LOOSE)
 	if o.get("says") is Array: says = o.says.map(func(l): return str(l))
 	if o.has("plate"): boards.plate(str(o.plate))
+	if o.has("muted"): _mute(o.muted == true)
 	if o.has("privacy"): _privacy(str(o.privacy).left(40))
 	corners.queue_redraw()
 	close._set_out()

@@ -17,6 +17,7 @@ Item {
     property int logLines: 1            // so many of its last lines
 
     property var chain: null            // as Node.chainOf reads it, with peers and the clock; null: no node here
+    property real settledAt: 0          // when it was first seen with every block, and not online yet (Node.settling)
     property bool there: false          // the module answers, whether a node runs in it or not
     property string doing: ""           // "start", "stop" or "restart" while that is under way
     property string order: ""           // the button whose answer is awaited
@@ -64,11 +65,12 @@ Item {
             if (doing === "start" || doing === "restart") { doing = ""; tell("The node is running.", false) }
             chain = now
             call("get_network_info", [], (r) => { if (r.ok && r.value) add({ peers: Node.whole(r.value.n_peers), links: Node.whole(r.value.n_connections) }) })
-            call("get_time_info", [], (r) => { const c = r.ok ? Node.clockOf(r.value) : null; if (c && chain) add({ epoch: c.epoch, now: c.now, genesis: c.genesis, tick: c.tick, slot: Math.max(chain.slot, c.now) }) })
+            call("get_time_info", [], (r) => { const c = r.ok ? Node.clockOf(r.value) : null; if (c && chain) add({ epoch: c.epoch, now: c.now, genesis: c.genesis, tick: c.tick, slot: Math.max(chain.slot, c.now) }); if (Node.settling(chain)) { if (!settledAt) settledAt = Date.now() } else settledAt = 0 })
             if (watching) more()
+            if (chain.state === "Online") settledAt = 0
         })
     }
-    function gone() { chain = null; mining = null; mined = -1; rewards = null; funds = ""; stake = null; part = ""; blocks = [] }
+    function gone() { chain = null; settledAt = 0; mining = null; mined = -1; rewards = null; funds = ""; stake = null; part = ""; blocks = [] }
     // What only its own screen shows. The questions about mining and rewards wait inside the node until it is
     // online, and hold up every other one: so not before.
     function more() {

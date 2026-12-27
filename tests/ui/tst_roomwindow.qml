@@ -149,6 +149,15 @@ Item {
             compare(tellings()[1], [{ walls: { only: true, privacy: "off" } }])
             outside.privacy = ""
         }
+        function test_the_sound_is_turned_off_in_both() {
+            outside.privacy = "on"; outside.open(); lib.answer = { running: true, news: [], told: true }
+            compare(outside.all()[2].walls.muted, false)
+            tryVerify(function () { return tellings().length === 1 }, 2000); wait(700)
+            outside.muted = true
+            tryVerify(function () { return tellings().length === 2 }, 2000)
+            compare(tellings()[1], [{ walls: { only: true, muted: true } }])
+            outside.muted = false; outside.privacy = ""
+        }
         function test_a_core_without_that_order_is_asked_once() {
             outside.open(); wait(700); lib.calls = []
             lib.error = "There is no such order."; lib.onlyTell = true

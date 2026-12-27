@@ -33,7 +33,7 @@ func _wide(words: String) -> float: return Slip.face("FiraCode").get_string_size
 # "W A S D walk" -> ["W A S D", "HODAJ"]
 func _pairs(list: Array) -> Array:
 	return list.map(func(k: String):
-		if k == "%s": k = "M hear Bagira" if muted else "M mute Bagira"
+		if k == "%s": k = "M unmute" if muted else "M mute"
 		var cut := k.find(" ", k.rfind(" D ") + 2) if k.begins_with("W A S D") else k.find(" ")
 		return [Slip.Lang.t(k.left(cut)).to_upper(), Slip.Lang.t(k.substr(cut + 1)).to_upper()])
 func _long(pairs: Array) -> float:

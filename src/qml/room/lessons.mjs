@@ -7,6 +7,8 @@
 import * as Paint from "./paint.mjs";
 
 const W = Paint.W, H = Paint.H;
+export const CELL = 8, ACROSS = Math.ceil(W / CELL), DOWN = Math.ceil(H / CELL);
+export const FULL = 0.92;                            // so much of it, and the next area comes
 const OFF = 3843;                                    // a point off the sheet: it parts two edges of one area
 const INK = 0, CREAM = 1, YELLOW = 2, RED = 3, ORANGE = 4, PINK = 5, BROWN = 6, GREEN = 7, BLUE = 9, SKY = 10, PURPLE = 12, TEAL = 13, LEAF = 14,
       SKIN = 15, WHITE = 17, CORAL = 19, PALE = 21, FOREST = 22, KRAFT = 23, SILVER = 24, MINT = 25;
@@ -189,6 +191,31 @@ export function strokesOf(area, ink, any) {
 }
 export function inkOf(area) { return "0123456789abcdefghijklmnopqrstuvwxyz"[area.paint]; }
 export function artOf(lesson) { let out = []; for (const a of lesson.areas) out = out.concat(strokesOf(a)); return Paint.join(lesson.paper, out); }
+
+// The picture that hangs on the art page from the start: the lambda in a sun on the horizon, readers on their rings round it,
+// and its light on the water in parallel lines. No lesson, only a picture, written down like any other.
+function arc(r, from, to) {                          // a piece of a ring, 4 wide
+    const out = [], n = 60, at = (i, q) => { const a = from + (to - from) * i / n; return [742 + Math.cos(a) * q, 440 + Math.sin(a) * q]; };
+    for (let i = 0; i <= n; i++) out.push(at(i, r));
+    for (let i = n; i >= 0; i--) out.push(at(i, r - 4));
+    return edge(out);
+}
+function ring(r) {                                   // from the water up and over, or up to the top of the sheet on both sides
+    const low = Math.asin(Math.min(1, 286 / r)), top = r > 440 ? Math.asin(440 / r) : Math.PI / 2;
+    return both(arc(r, low, -top), arc(r, Math.PI - low, Math.PI + top));
+}
+const reader = (r, turn, size) => round(742 + Math.cos(turn * Math.PI / 180) * r, 440 + Math.sin(turn * Math.PI / 180) * r, size, size);
+export const HOUSE = artOf({ paper: "1", areas: [
+    [8, both(ring(370), ring(470), ring(585), ring(715))],
+    [CREAM, both(reader(368, -152, 11), reader(368, -38, 9), reader(468, -118, 10), reader(468, -12, 13), reader(583, -168, 12), reader(583, -44, 10), reader(713, -150, 9), reader(713, -20, 12))],
+    [SKY, both(reader(368, -80, 10), reader(468, -172, 13), reader(583, -20, 14), reader(583, -140, 9), reader(713, -4, 10), reader(713, -172, 12))],
+    [YELLOW, round(742, 440, 285)],
+    [INK, lambda(742, 440, 390)],
+    [INK, box(0, 726, W, 274)],
+    [CREAM, box(0, 724, W, 5)],
+    [8, both(box(90, 768, 270, 5), box(1130, 768, 250, 5), box(180, 812, 210, 5), box(1060, 812, 300, 5), box(60, 858, 380, 5), box(1010, 858, 230, 5), box(240, 906, 250, 5), box(1000, 906, 340, 5))],
+    [YELLOW, both(box(472, 752, 540, 24, 12), box(520, 796, 444, 21, 10), box(500, 840, 400, 18, 9), box(590, 884, 330, 15, 7), box(620, 926, 230, 12, 6), box(690, 964, 120, 9, 4))]
+].map((a) => ({ paint: a[0], edge: a[1] })) });
 // How far a picture has come, read off its strokes: after how many of them each of its areas was full, one after another. What
 // is painted for an area counts from where the one before it was full, whatever colour it has. The same strokes with one more
 // at the end, or one less, are asked for all the time, so what was found out last time is kept and gone on from.
@@ -220,8 +247,6 @@ export function enough(area, on) {
 
 // --- how full an area is ----------------------------------------------------------------------------
 // The sheet in squares of eight units: which of them lie in the area, and which of those have paint on them.
-export const CELL = 8, ACROSS = Math.ceil(W / CELL), DOWN = Math.ceil(H / CELL);
-export const FULL = 0.92;                            // so much of it, and the next area comes
 export function squares(edge) {
     const out = new Uint8Array(ACROSS * DOWN), n = edge.length;
     for (let r = 0; r < DOWN; r++) {

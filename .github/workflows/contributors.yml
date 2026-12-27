@@ -2,7 +2,7 @@ name: Contributors
 
 # Keeps the names on the room's contributors' board (src/qml/room/Contributors.qml)
 # as GitHub lists them: after every merge and once a week. The next release
-# carries them. Nothing is committed unless the list has changed.
+# carries them. The day it was last asked goes with the names: the board shows it.
 on:
   push:
     branches: [main]

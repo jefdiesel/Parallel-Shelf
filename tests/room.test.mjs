@@ -661,7 +661,7 @@ test("her leap at the ring is thrown, held by the rim, and dropped: nothing in i
   const dt = 1 / 120, G = room.LEAP_G
   assert.ok(G > 9 && G < 10.5, "she weighs what a cat weighs")
   const world = (cat, x, y, z) => { const cp = Math.cos(cat.pitch), sp = Math.sin(cat.pitch), u = cp * x - sp * (y - 0.17), v = sp * x + cp * (y - 0.17) + 0.17, ca = Math.cos(cat.a), sa = Math.sin(cat.a); return [cat.x + ca * u - sa * z, cat.y + v, cat.z + sa * u + ca * z] }
-  for (const how of Object.keys(room.DUNKS)) {
+  for (const how of Object.keys(room.DUNKS).filter((h) => !room.DUNKS[h].dives)) {
     const d = room.DUNKS[how], sp = room.SPOTS[d.spot], you = { x: sp.x, z: sp.z, yaw: sp.yaw, vx: 0, vz: 0, y: 0, sit: 0, low: 0 }, rnd = dealt(11)
     const cat = room.newCat(d.wait); room.catPut(cat, d.wait, "sit"); cat.tour = true
     room.catDunk(cat, how)
@@ -708,6 +708,83 @@ test("her leap at the ring is thrown, held by the rim, and dropped: nothing in i
     assert.equal(cat.paws, null, "her paws are her own again"); assert.ok(!cat.dunks); assert.equal(room.catLeap(cat), null)
   }
 })
+test("the frame of the door stays clear of you, and you slide along it", () => {
+  const toPost = (x, z) => Math.min(...room.DOORWAY.slice(0, 2).map((s) => Math.hypot(Math.max(s[0] - x, 0, x - s[3]), Math.max(s[2] - z, 0))))
+  let free = 0
+  for (let x = room.ROOM.x0; x <= room.ROOM.x1; x += 0.03) for (let z = 1.2; z <= room.ROOM.z1; z += 0.03) {
+    const p = { x, z, vx: 0, vz: 0 }; for (let i = 0; i < 4; i++) room.collide(p)
+    free++; assert.ok(toPost(p.x, p.z) > 0.28, `at ${p.x.toFixed(2)}, ${p.z.toFixed(2)} your boots are ${toPost(p.x, p.z).toFixed(3)} m from a post`)
+  }
+  assert.ok(free > 1000)
+  const door = { ...room.SPOTS.door, vx: 0, vz: 0 }; room.collide(door); assert.equal(door.z, room.SPOTS.door.z, "your place at the door is where it was"); assert.equal(door.x, 0)
+  // pressed against the wall of the door and walking along it, both ways: never held, and never thrown
+  for (const dir of [1, -1]) {
+    const p = { x: -0.95 * dir, z: 1.9, vx: 0, vz: 0 }
+    for (let i = 0; i < 200; i++) { const x = p.x; p.x += 0.012 * dir; p.z += 0.012; room.collide(p); assert.ok((p.x - x) * dir > 0.011, "held at " + p.x.toFixed(2)); if (p.x * dir > 0.95) break }
+    assert.ok(p.x * dir > 0.95, "past the door")
+  }
+  for (const n of Object.keys(room.SPOTS)) if (n !== "door") assert.ok(room.wayFound(0, 1.85, room.SPOTS[n].x, room.SPOTS[n].z) || room.SPOTS[n].seat || !room.wayFound(0, 1.5, room.SPOTS[n].x, room.SPOTS[n].z), "from the door to " + n)
+})
+test("for a dunk she waits until you are on your mark, and never asks you to move", () => {
+  const dt = 1 / 50, starts = Object.keys(room.CAT_PLACES).filter((n) => { const p = room.CAT_PLACES[n]; return p.rest && !p.visit && !p.lap && !p.top && n !== "you" && n !== "here" })
+  for (const how of Object.keys(room.DUNKS)) for (const s of [...starts, "feet"]) {
+    const d = room.DUNKS[how], you = { x: 0.50, z: 1.52, yaw: 0.5, pitch: -0.3, vx: 0, vz: 0, y: 0, sit: 0, low: 0 }, cat = room.newCat("rug"), at = room.SPOTS[d.spot]
+    if (s === "feet") { room.CAT_PLACES.here.at = [0.25, 0, 1.05]; room.catPut(cat, "here", "sit") } else room.catPut(cat, s, room.CAT_PLACES[s].rest[0])
+    cat.tour = cat.heeds = true
+    const was = [cat.x, cat.z]; let now = 1e6, walk = room.glideTo(you, d.spot, now, null), ask = 0, t = 0
+    for (; t < 20 && !(!walk && cat.mode === "rest" && cat.place === (d.warm || d.wait)); t += dt) {
+      now += dt * 1000; if (walk && room.glideStep(you, walk, now)) walk = null
+      ask -= dt; if (cat.mode === "rest" && ask <= 0) { ask = 0.6; cat.hurry = cat.fast = true; room.catSend(cat, d.warm || d.wait, you) }
+      room.catStep(cat, dt, you, "", () => 0.5)
+      assert.equal(cat.inWay, "", `${how} from ${s}: she asks you to move after ${t.toFixed(1)} s`)
+      if (walk) assert.ok(Math.hypot(cat.x - was[0], cat.z - was[1]) < 0.05, `${how} from ${s}: she waits while you walk`)
+    }
+    assert.ok(t < 14, `${how} from ${s}: she gets there: ${t.toFixed(1)} s`); assert.ok(Math.hypot(you.x - at.x, you.z - at.z) < 0.01)
+  }
+  const c = room.SPOTS.dunkC, w = room.CAT_PLACES[room.DUNKS.chair.wait].at
+  assert.ok(Math.hypot(c.x - w[0], c.z - w[2]) > 1.2, "you do not stand where she starts")
+})
+test("off the chair she runs, jumps and goes through the ring herself, the ball first, and touches neither chair, ring nor door", () => {
+  const dt = 1 / 240, R = room.RIM, G = room.LEAP_G, d = room.DUNKS.chair, sp = room.SPOTS[d.spot], you = { x: sp.x, z: sp.z, yaw: sp.yaw, vx: 0, vz: 0, y: 0, sit: 0, low: 0 }
+  const world = (cat, x, y, z) => { const cp = Math.cos(cat.pitch), sq = Math.sin(cat.pitch), u = cp * x - sq * (y - 0.17), v = sq * x + cp * (y - 0.17) + 0.17, ca = Math.cos(cat.a), sa = Math.sin(cat.a); return [cat.x + ca * u - sa * z, cat.y + v, cat.z + sa * u + ca * z] }
+  const cat = room.newCat(d.wait); room.catPut(cat, d.wait, "sit"); cat.tour = true; room.catDunk(cat, "chair")
+  const legs = [0.028, 0.020, 0.017, 0.014, 0.046, 0.034, 0.017, 0.017, 0.015], through = [], went = []
+  // the back of the painter's chair, in the chair's own frame, as room.body.glsl has it (woodChair): two posts, the rail and the slat
+  const inChair = ([x, y, z]) => { const c = -0.258819, s = 0.965926, u = x - 1.05, w = z - 1.18; return [c * u - s * w, y, s * u + c * w] }
+  const toPost = (p, x) => { const k = Math.max(0, Math.min(1, (p[1] - 0.44) / 0.44)); return Math.hypot(p[0] - x, p[1] - 0.44 - 0.44 * k, p[2] + 0.197 + 0.027 * k) - 0.017 }
+  const toBar = (p, y, z, h, r) => Math.hypot(Math.max(0, Math.abs(p[0]) - 0.165), Math.max(0, Math.abs(p[1] - y) - h), Math.max(0, Math.abs(p[2] - z) - 0.004)) - r
+  const offBack = (p) => Math.min(toPost(p, -0.165), toPost(p, 0.165), toBar(p, 0.835, -0.221, 0.036, 0.008), toBar(p, 0.670, -0.211, 0.020, 0.006))
+  let fast = 0, before = null, ball = 0, was = null, landed = 0, high = 0, open = 0, end = 0
+  for (let t = 0; t < 8 && !(cat.place === "door" && !cat.leg); t += dt) {
+    room.catStep(cat, dt, you, "", () => 0.5); end = t
+    const O = room.catBones(cat, t), g = cat.leg, on = [], step = g ? g.to + " " + g.how : ""
+    if (step && went[went.length - 1] !== step) went.push(step)
+    if (g && g.to === "stoolA") fast = Math.max(fast, cat.speed)
+    const all = [["ball", room.catJaws(cat), 0.045]]
+    for (let i = 0; i < 36; i++) if (i < 7 || i > 9) all.push([i, world(cat, O[i * 4], O[i * 4 + 1], O[i * 4 + 2]), i < 4 ? O[i * 4 + 3] : i < 7 ? [0.050, 0.036, 0.052][i - 4] : i < 28 ? legs[(i - 10) % 9] : 0.012])
+    if (g && (g.to === "stool" || g.dive)) for (const [n, q, r] of all) assert.ok(offBack(inChair(q)) > r, `${n} is clear of the back of the chair: ${((offBack(inChair(q)) - r) * 1000).toFixed(0)} mm after ${t.toFixed(2)} s`)
+    if (g && g.dive && g.dive.t > 0) {
+      const v = was ? (cat.y - was.y) / dt : null
+      if (was && was.v !== null && g.dive.t > 0.02) assert.ok(Math.abs((v - was.v) / dt + G) < 0.35, "she flies and falls as things do")
+      was = { y: cat.y, v }; high = Math.max(high, cat.y); open = Math.max(open, room.catNet(cat))
+      const jaws = room.catJaws(cat); assert.ok(jaws, "the ball is in her teeth all the way")
+      on.push(...all)
+      for (const [n, q, r] of on) if (q[1] > 0.3) assert.ok(q[2] + r < (q[1] > 1.705 && q[1] < 1.985 ? R.wall : 2.3), `${n} is not in the door: ${q[2].toFixed(3)}`)
+      if (before) on.forEach(([n, q, r], k) => {
+        const p = before[k][1]; if (!(p[1] >= R.y && q[1] < R.y)) return
+        const f = (p[1] - R.y) / (p[1] - q[1]), off = Math.hypot(p[0] + (q[0] - p[0]) * f - R.x, p[2] + (q[2] - p[2]) * f - R.z)
+        through.push(n); assert.ok(off + r < R.r + 0.002, `${n} passes inside the ring: ${((off + r - R.r) * 1000).toFixed(0)} mm`)
+        if (n === "ball") ball = through.length
+      })
+      before = on
+    }
+    if (cat.place === "here" && !landed) landed = cat.land
+  }
+  assert.deepEqual(went, ["stoolA walk", "stool jump", "dunkC jump", "dunkB walk", "door walk"])
+  assert.ok(fast > 2, "she runs: " + fast.toFixed(2)); assert.equal(new Set(through).size, 34, "all of her goes through"); assert.ok(ball > 0 && ball < 6, "the ball among the first")
+  assert.ok(high > R.y + 0.3 && high < room.ROOM.h - 0.4, "high over the ring: " + high.toFixed(2)); assert.ok(open > 0.95, "the net gives way to her"); assert.equal(room.catNet(cat), 0)
+  assert.ok(landed > 0.8, "she lands hard"); assert.ok(end < 6.5, "and it is soon over: " + end.toFixed(1)); assert.ok(!cat.dunks && !cat.dive && !cat.gallop && cat.paws === null && cat.y < 0.02)
+})
 test("each of her three dunks ends with her mouth over the ring; one has a whole turn in it; none is a way of her own", () => {
   const RING = [0, 1.72, 2.125], dt = 1 / 120
   assert.deepEqual(Object.keys(room.DUNKS).sort(), ["chair", "shelf", "spin"])
@@ -743,12 +820,12 @@ test("each of her three dunks ends with her mouth over the ring; one has a whole
       if (l && l.u >= 1) jaws = room.catJaws(cat)
     }
     assert.ok(jaws, how + ": she gets to the ring")
-    assert.ok(Math.hypot(jaws[0] - RING[0], jaws[2] - RING[2]) < 0.06 && jaws[1] > RING[1] + 0.05 && jaws[1] < RING[1] + 0.2, `${how}: her mouth is over the ring: ${jaws.map((v) => v.toFixed(2))}`)
-    assert.ok(d.turn ? Math.abs(turned - 2 * Math.PI) < 0.05 : turned < 0.3, `${how}: turned ${turned.toFixed(2)}`)
+    assert.ok(Math.hypot(jaws[0] - RING[0], jaws[2] - RING[2]) < 0.06 && jaws[1] > RING[1] + (d.dives ? -0.06 : 0.05) && jaws[1] < RING[1] + (d.dives ? 0.06 : 0.2), `${how}: her mouth is over the ring: ${jaws.map((v) => v.toFixed(2))}`)
+    assert.ok(d.turn ? Math.abs(turned - 2 * Math.PI) < 0.05 : turned < (d.dives ? 1.4 : 0.3), `${how}: turned ${turned.toFixed(2)}`)
     assert.ok(peak < room.ROOM.h - 0.4, how + ": under the ceiling: " + peak.toFixed(2))
     assert.ok(near > 0.6, how + ": not through you: " + near.toFixed(2))
     const facing = cat.a
-    for (let tl = 0; tl < 3 && !(cat.place === "door" && !cat.leg); tl += dt) room.catStep(cat, dt, you, "", rnd)
+    for (let tl = 0; tl < 4 && !(cat.place === "door" && !cat.leg); tl += dt) room.catStep(cat, dt, you, "", rnd)
     assert.equal(cat.place, "door", how + ": and she comes down before the door"); assert.ok(cat.y < 0.02)
     assert.equal(cat.leapSpin, 0)
     assert.ok(Number.isFinite(facing))

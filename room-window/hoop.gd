@@ -16,7 +16,7 @@ const EYE := 1.45
 const FOOT := 0.14                                                      # how much of that the words at the foot take
 const WIDE := 0.6745                                                    # ... and in the room, walking
 const MARKS := [{"how": "spin", "cap": "1", "name": "With a turn"}, {"how": "shelf", "cap": "2", "name": "From the bookcases"}, {"how": "chair", "cap": "3", "name": "Off the chair"}]
-const SAYS := {"spin": "With a turn: a run-up, and once round in the air.", "chair": "Off the chair: from the painter's chair to the ring.", "shelf": "From the bookcases: she goes up to the top of them first."}
+const SAYS := {"spin": "With a turn: a run-up, and once round in the air.", "chair": "Off the chair: a run, up off the painter's chair, and through the ring with the ball.", "shelf": "From the bookcases: she goes up to the top of them first."}
 const ASKS := ["You see that ball? It is mine. The hoop also. But I need somebody to beat. Shall we?", "First to seven, and I begin, since it is my ball. Throw it to me, and mind your fingers.", "I am bored, and you are tall. It will not help you. A game at the hoop?"]
 const YELLOW := Color("ffd328")
 const REST := Quaternion(0.18, 0.10, 0.31, 0.93)
@@ -315,15 +315,15 @@ func _end_dunk() -> void:
 func _slow() -> float: return 1.0
 # (your eyes: on her until she is well on her way, then on the ring)
 func _leap() -> bool:
-	if dunk > 5: return true
+	if dunk > 5: return how != "chair" or dunk_t < 0.12       # (through the ring and down to the floor: your eyes go with her)
 	if dunk != 5: return false
 	var l = main.bagira.logic.catLeap(main.bagira.her)
-	return l != null and (how == "spin" or l.u > (0.3 if how == "chair" else 0.8))
+	return l != null and (how == "spin" or l.u > (0.5 if how == "chair" else 0.8))
 func _watch(dt: float) -> void:
 	var me: Dictionary = main.me
 	var to: Vector3 = Vector3(0.0, 1.45, 2.05) if _leap() else _v3(main.bagira.logic.catFace(main.bagira.her))
 	var d := to - Vector3(me.x, EYE + me.y, me.z)
-	var k := 1.0 - exp(-dt * (9.0 if dunk == 5 else 3.2))                # (her leap is quick: your eyes keep up)
+	var k := 1.0 - exp(-dt * (9.0 if dunk == 5 or dunk == 6 and how == "chair" else 3.2))                # (her leap is quick: your eyes keep up)
 	var turn := angle_difference(me.yaw, atan2(-d.x, -d.z))
 	var tilt: float = atan2(d.y, Vector2(d.x, d.z).length()) - me.pitch
 	if absf(turn) > 0.004: me.yaw += turn * k
@@ -399,11 +399,18 @@ func _dunk_step(dt: float) -> void:
 		if logic.CAT_PLACES[cat.place].get("top"):
 			dunk = 6
 			dunk_t = 0.0
-			_dunked(d.slam)
+			if d.get("dives"): _bump(Vector3(rules.RING.x, rules.RING.y, rules.RING.z))
+			else: _dunked(d.slam)
 		elif dunk_t > 9.0: _end_dunk()               # (somebody stood in her way)
 	else:
-		_falls(loose, dt)
-		if dunk_t > (2.2 if d.slam else 1.7):
+		if d.get("dives") and loose == null:       # through the ring with it in her teeth; on her feet again she lets go of it
+			if not cat.get("dunks"):
+				var at := _v3(logic.catJaws(cat))
+				carried = null
+				net = 0.0
+				loose = rules.newBall([at.x, at.y, at.z], [-0.7, 0.5, -0.5])
+		else: _falls(loose, dt)
+		if dunk_t > (2.2 if d.get("slam") else 1.7):
 			var was := how
 			_end_dunk()
 			_fresh(was)
@@ -627,11 +634,21 @@ func in_fist() -> void:
 	ball_at = carried
 	body.position = ball_at
 
+# ... and the ball she carries is in her teeth where this frame draws them, not where they were in the last one.
+func in_teeth() -> void:
+	var cat: Dictionary = main.bagira.her
+	var logic = main.bagira.logic
+	if dunk < 5 or carried == null or not cat.get("dunks"): return
+	net = 2.4 * logic.catNet(cat)
+	carried = _v3(logic.catJaws(cat))
+	ball_at = carried
+	body.position = ball_at
+
 func _show() -> void:
 	_flags()
 	if carried != null:
 		ball_at = carried
-		net = 0.0
+		if dunk < 6: net = 0.0
 	elif loose == null and ball == null and coming.is_empty():
 		ball_at = (_hand() if yours() else _paws()) if playing and open else ball_at if playing else _v3(rules.HOME)
 		if not playing: ball_turn = REST

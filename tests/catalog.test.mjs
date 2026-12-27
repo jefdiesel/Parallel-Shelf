@@ -1221,6 +1221,20 @@ test("the shelf shows tidy names; a reader's own name for a book stays as typed,
   assert.deepEqual(c.applyOverridesParsed(own, {}), own)
 })
 
+test("a suggested name has no year of publication in it, and a year that is the title stays", () => {
+  for (const [file, want] of [
+    ["Ann Writer - 1988 - The Long Way Home.pdf", "Ann Writer The Long Way Home"], ["The Long Way Home (1988).pdf", "The Long Way Home"],
+    ["The Long Way Home - 1988.pdf", "The Long Way Home"], ["The Long Way Home, 1988.epub", "The Long Way Home"],
+    ["The Long Way Home (1988) (1).pdf", "The Long Way Home"], ["the-long-way-home-1988.pdf", "The Long Way Home"],
+    ["1984.epub", "1984"], ["1984 (1949).epub", "1984"], ["Orwell - 1984 (2003).epub", "Orwell 1984"], ["George Orwell - 1984.epub", "George Orwell 1984"],
+    ["The Class of 1984.pdf", "The Class of 1984"], ["Life in 1900.txt", "Life in 1900"], ["2001 - A Space Odyssey.epub", "2001 A Space Odyssey"],
+  ]) assert.equal(c.titleFromFilename(file), want, file)
+  for (const [title, want] of [
+    ["Ann Writer - 1988 - The Long Way Home", "The Long Way Home"], ["The Long Way Home - 1988", "The Long Way Home"],
+    ["Blade Runner 2049", "Blade Runner 2049"], ["World War II, 1939-1945", "World War II, 1939-1945"], ["Munich, 1938", "Munich, 1938"], ["George Orwell - 1984", "George Orwell - 1984"],
+  ]) assert.equal(c.tidyTitle(title, "Ann Writer"), want, title)
+})
+
 test("titleFromFilename cleans filenames, drops Gutenberg noise, and Title Cases only all-lowercase", () => {
   assert.equal(c.titleFromFilename("pride-and-prejudice-pg1342-noimages.epub"), "Pride and Prejudice")
   assert.equal(c.titleFromFilename("farewell-to-westphalia-foss-edition.pdf"), "Farewell to Westphalia Foss Edition")

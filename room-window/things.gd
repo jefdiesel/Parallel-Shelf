@@ -1,11 +1,11 @@
 extends RefCounted
 # What can be opened in the room, as Room view has it: its places are TARGETS in logic.mjs, and its menus open in the Shelf.
 const NAMES := {"shelves": "Parallel Shelf", "mine": "Your Shelf", "yours": "Reading Shelf", "desk": "Desk", "pc": "Get books", "wiki": "Parallel Wiki", "node": "System", "painting": "Farewell to Westphalia",
-	"easel": "Paint station", "canvases": "The collection", "walkman": "Audiobooks", "artwork": "Share your art", "liked": "The most liked picture", "requests": "Requests", "delivery": "The hatch",
-	"contributors": "Contributors", "privacy": "Privacy switch", "mixnet": "Private P2P downloads", "weblink": "Private downloads from the web"}
-const DOES := {"privacy": "Switch it", "mixnet": "What it is", "weblink": "What it is", "easel": "Paint", "artwork": "Share"}
+	"easel": "The Art", "canvases": "The Art", "walkman": "Audiobooks", "artwork": "Share Your Art", "liked": "The Most Liked Picture", "requests": "Requests", "delivery": "The Hatch",
+	"contributors": "The Contributors", "privacy": "Privacy Switch", "mixnet": "Private P2P Downloads", "weblink": "Private Downloads From the Web"}
+const DOES := {"privacy": "Switch it", "mixnet": "What it is", "weblink": "What it is", "artwork": "Share"}
 const LISTS := {"parallel": "shelves", "yours": "mine", "reading": "yours", "liked": "yours"}      # the case a book stands in
-const ELSEWHERE := {"darts": "Darts\nWalk up to the line to play", "hoop": "Bagira's hoop\nHer ball is on the floor by the door", "party": "Party switch\nIn Room view for now", "rakija": "Rakija\nIn Room view for now"}
+const ELSEWHERE := {"darts": "Darts\nWalk up to the line to play", "hoop": "Bagira's hoop\nHer ball is on the floor by the door", "party": "Party Switch\nIn Room view for now", "rakija": "Rakija\nIn Room view for now"}
 var logic
 func _init(l) -> void: logic = l
 

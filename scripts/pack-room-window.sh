@@ -5,7 +5,7 @@
 set -euo pipefail
 [ $# = 3 ] || { sed -n 2,4p "$0"; exit 2; }
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-godot="$1"; baked="$2"; out="$3"; name=room-window-macos-arm64.tar.xz
+godot="$1"; baked="$2"; out="$3"; name=room-window-macos-arm64-2.tar.xz
 work="$(mktemp -d)"
 mkdir -p "$work/room/fonts" "$out"
 export COPYFILE_DISABLE=1

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QByteArray>
+#include <QFile>
+#include <QString>
 
 #include <algorithm>
 #include <cmath>
@@ -38,12 +40,14 @@ public:
     void talking(bool on) { m_talk = on; }
 
     // A recorded line. One at a time: a new one takes the place of the last. hush() ends it, over a hundredth of a second.
-    void say(const QByteArray &pcm, int rate, double gain) { m_line = Voice{ pcm, double(rate), 0.0, gain }; m_hush = false; }
-    void hush() { m_hush = true; }
-    bool saying() const { return !m_hush && m_line.at < double(m_line.pcm.size() / 2); }
+    // more: the rest of it is still being made and comes with sayMore(), the last of it with `last`. Until then it waits where it has got to.
+    void say(const QByteArray &pcm, int rate, double gain, bool more = false) { m_line = Voice{ pcm, double(rate), 0.0, gain }; m_hush = false; m_more = more; }
+    void sayMore(const QByteArray &pcm, bool last) { if (m_more) { m_line.pcm += pcm; m_more = !last; } }
+    void hush() { m_hush = true; m_more = false; }
+    bool saying() const { return !m_hush && (m_more || m_line.at < double(m_line.pcm.size() / 2)); }
 
-    bool silent() const { return m_voices.empty() && m_line.pcm.isEmpty() && (!hasMusic() || (m_left <= 0.0 && m_music.gain <= 0.0)); }
-    void clear() { m_voices.clear(); m_line.pcm.clear(); m_left = 0.0; m_music.gain = 0.0; }
+    bool silent() const { return m_voices.empty() && m_line.pcm.isEmpty() && !m_more && (!hasMusic() || (m_left <= 0.0 && m_music.gain <= 0.0)); }
+    void clear() { m_voices.clear(); m_line.pcm.clear(); m_more = false; m_left = 0.0; m_music.gain = 0.0; }
 
     // The next `frames` of all of them, at `outRate`. Whatever has come to its end is let go.
     void fill(qint16 *out, int frames, int outRate)
@@ -63,12 +67,12 @@ public:
             if (m_left <= 0.0 && m_music.gain <= 1e-9) { m_music.gain = 0.0; m_music.at = 0.0; }      // (the next party starts at the beginning)
         }
         if (!m_line.pcm.isEmpty()) {
-            const double n = double(m_line.pcm.size() / 2), step = m_line.rate / outRate, off = 1.0 / (0.01 * outRate);
+            const double n = double(m_line.pcm.size() / 2) - (m_more ? 2.0 : 0.0), step = m_line.rate / outRate, off = 1.0 / (0.01 * outRate);
             for (int i = 0; i < frames && m_line.at < n && m_line.gain > 0.0; ++i, m_line.at += step) {
                 sum[size_t(i)] += m_line.value(false) * m_line.gain;
                 if (m_hush) m_line.gain = std::max(0.0, m_line.gain - off);
             }
-            if (m_line.at >= n || m_line.gain <= 0.0) { m_line.pcm.clear(); m_line.at = 0.0; }
+            if ((m_line.at >= n && !m_more) || m_line.gain <= 0.0) { m_line.pcm.clear(); m_line.at = 0.0; }
         }
         for (Voice &v : m_voices) {
             const qint64 n = v.pcm.size() / 2;
@@ -110,11 +114,31 @@ private:
     };
     std::vector<Voice> m_voices;
     Voice m_line{ QByteArray(), 24000.0, 0.0, 0.0 };
-    bool m_hush = false;
+    bool m_hush = false, m_more = false;
     Voice m_music{ QByteArray(), 22050.0, 0.0, 0.0 };        // (its gain is how loud it is at this moment)
     double m_loud = 0.0, m_low = 0.0, m_left = 0.0;
     bool m_talk = false;
 };
+
+// Where the sound begins in a WAV file of one channel of sixteen bit, and its rate; 0 when these first bytes do not say (yet).
+inline qint64 parallelShelfWavStart(const QByteArray &head, int *rate)
+{
+    const auto *b = reinterpret_cast<const unsigned char *>(head.constData());
+    auto u32 = [b](qint64 i) { return qint64(b[i]) | (qint64(b[i + 1]) << 8) | (qint64(b[i + 2]) << 16) | (qint64(b[i + 3]) << 24); };
+    if (head.size() < 12 || !head.startsWith("RIFF") || head.mid(8, 4) != "WAVE")
+        return 0;
+    bool known = false;
+    for (qint64 i = 12; i + 8 <= head.size(); i += 8 + u32(i + 4) + (u32(i + 4) & 1)) {
+        const QByteArray name = head.mid(i, 4);
+        if (name == "data")
+            return known ? i + 8 : 0;
+        if (name == "fmt " && i + 24 <= head.size()) {
+            *rate = int(u32(i + 12));
+            known = u32(i + 8) == 0x00010001 && b[i + 22] == 16 && *rate >= 8000 && *rate <= 96000;
+        }
+    }
+    return 0;
+}
 
 #ifdef __APPLE__
 
@@ -159,7 +183,55 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_mixer.say(pcm, rate, gain);
+        ++m_said;
         begin();
+    }
+    // A line that another program is still writing to a file, played as it grows. It takes the file away afterwards.
+    // `heard` is told whether there was anything in it.
+    void sayFile(const QString &path, qint64 pid, double gain, void (*heard)(bool))
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const quint64 mine = ++m_said;
+        m_mixer.say(QByteArray(), 22050, gain, true);
+        begin();
+        std::thread([=] {
+            QFile f(path);
+            qint64 at = 0;
+            int rate = 0;
+            bool any = false;
+            for (int tick = 0; ; ++tick) {
+                const bool last = ::kill(pid_t(pid), 0) != 0 || tick > 2000;      // (asked before reading: what it wrote last is read then)
+                QByteArray pcm;
+                if (f.isOpen() || f.open(QIODevice::ReadOnly)) {
+                    if (!at) {
+                        f.seek(0);
+                        at = parallelShelfWavStart(f.read(8192), &rate);
+                    }
+                    // (the first piece is a third of a second, so that it does not run dry at once)
+                    const qint64 there = at ? (f.size() - at) & ~qint64(1) : 0;
+                    if (there > 0 && (any || last || there > rate * 2 / 3)) {
+                        f.seek(at);
+                        pcm = f.read(there);
+                        at += pcm.size();
+                    }
+                }
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    if (m_said != mine || !m_mixer.saying())
+                        break;
+                    if (!any && !pcm.isEmpty())
+                        m_mixer.say(QByteArray(), rate, gain, true);
+                    m_mixer.sayMore(pcm, last);
+                }
+                any = any || !pcm.isEmpty();
+                if (last) {
+                    heard(any);
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            QFile::remove(path);
+        }).detach();
     }
     void hush() { std::lock_guard<std::mutex> lock(m_mutex); m_mixer.hush(); }
     bool saying() { std::lock_guard<std::mutex> lock(m_mutex); return m_mixer.saying(); }
@@ -309,13 +381,14 @@ private:
         }
     }
 
-    std::mutex m_mutex;                                  // the mixer, m_quiet, m_thread, m_making, m_talker
+    std::mutex m_mutex;                                  // the mixer, m_quiet, m_thread, m_making, m_talker, m_said
     std::condition_variable m_wake;
     ParallelShelfMixer m_mixer;
     int m_quiet = 0;
     bool m_thread = false;
     bool m_making = false;
     qint64 m_talker = 0;
+    quint64 m_said = 0;                                  // counts the lines: a file that is no longer the last one's is left alone
     std::atomic<bool> m_running{ false };
     std::atomic<qint64> m_asked{ 0 };
     AudioQueueRef m_queue = nullptr;                     // only the player's own thread opens and closes it

@@ -57,7 +57,17 @@ func setDeskChair(out = null) -> Variant:
 	return null
 var TURNED = [{"x": 1.55, "z": (-1.13), "hx": 0.52, "z0": (-0.44), "z1": 0.42, "c": 0.764842, "s": (-0.644218)}]
 var TARGETS = [["shelves", 1, [(-3.0), 0.0, (-2.25), (-2.62), 2.15, (-0.25)]], ["mine", 16, [(-3.0), 0.0, (-0.15), (-2.62), 2.15, 0.85]], ["desk", 2, [(-1.91), 0.0, (-2.3), 0.56, 1.22, (-1.41)]], ["desk", 2, [(-0.79), 0.0, (-1.41), (-0.25), 0.88, (-0.94)]], ["pc", 2, [(-1.38), 0.83, (-2.26), (-0.98), 1.20, (-1.74)]], ["pc", 2, [(-1.41), 0.80, (-1.70), (-0.95), 0.83, (-1.54)]], ["wiki", 2, [(-0.72), 0.83, (-2.26), (-0.32), 1.20, (-1.74)]], ["wiki", 2, [(-0.75), 0.80, (-1.70), (-0.29), 0.83, (-1.54)]], ["node", 2, [(-0.06), 0.83, (-2.26), 0.34, 1.20, (-1.74)]], ["painting", 3, [0.66, 1.41, (-2.3), 1.78, 2.29, (-2.22)]], ["chair", 4, [0.88, 0.0, (-1.8), 2.23, 1.06, (-0.47)]], ["yours", 4, [0.72, 0.0, (-2.3), 1.68, 0.81, (-1.98)]], ["walkman", 5, [1.767, 0.72, (-0.299), 1.898, 0.95, (-0.165)]], ["walkman", 5, [1.706, 0.72, (-0.224), 1.838, 0.95, (-0.091)]], ["walkman", 5, [1.646, 0.72, (-0.149), 1.778, 0.95, (-0.016)]], ["walkman", 5, [1.586, 0.72, (-0.075), 1.717, 0.95, 0.059]], ["walkman", 5, [1.836, 0.72, (-0.388), 2.047, 0.77, (-0.179)]], ["walkman", 5, [1.62, 0.28, (-0.33), 2.14, 0.41, 0.21]], ["", 0, [1.996, 0.72, (-0.236), 2.182, 0.98, (-0.099)]], ["artwork", 7, [2.24, 1.28, (-1.45), 2.3, 2.31, (-0.25)]], ["requests", 8, [(-2.62), 0.86, (-2.3), (-1.91), 2.06, (-2.24)], 4.6], ["weblink", 21, [(-1.585), 0.23, (-1.95), (-1.45), 0.67, (-1.56)]], ["weblink", 21, [(-1.57), 0.80, (-1.93), (-1.39), 1.06, (-1.66)]], ["mixnet", 20, [(-2.64), 1.07, (-0.28), (-2.49), 1.43, (-0.12)]], ["mixnet", 20, [(-2.68), 0.0, (-0.25), (-2.61), 1.90, (-0.15)]], ["requests", 8, [(-1.91), 0.0, (-2.24), (-1.585), 1.26, (-1.41)]], ["delivery", 9, [(-1.45), 0.0, (-1.99), (-0.91), 0.74, (-1.385)]], ["privacy", 10, [(-0.90), 1.22, 2.245, (-0.70), 1.44, 2.3]], ["party", 11, [0.70, 1.22, 2.245, 0.90, 1.44, 2.3]], ["liked", 18, [1.02, 1.28, 2.24, 2.22, 2.31, 2.3]], ["contributors", 12, [(-2.34), 1.18, 2.25, (-1.36), 2.52, 2.3], 4.6], ["darts", 17, [(-3.0), 1.40, 1.00, (-2.76), 2.17, 2.15], 4.6], ["hoop", 19, [(-0.21), 1.53, 1.99, 0.21, 2.0, 2.3]], ["hoop", 19, [0.70, 0.0, 2.10, 0.82, 0.11, 2.23]], ["walkman", 5, [1.562, 0.72, (-0.20), 1.652, 0.795, (-0.105)]], ["easel", 14, [1.54, 0.86, 0.46, 1.82, 1.60, 1.38]], ["easel", 14, [1.05, 0.0, 0.53, 1.43, 0.86, 0.91]], ["canvases", 15, [2.0, 0.0, 1.34, 2.3, 0.80, 2.3]], ["rakija", 13, [1.655, 0.72, 0.045, 1.832, 1.03, 0.23]], ["rakija", 13, [1.40, 0.0, 0.06, 2.30, 1.75, 0.46], 0, true]]
-var SPOTS = {"door": {"x": 0, "z": 1.85, "yaw": 0, "pitch": (-0.02)}, "shelves": {"x": (-1.3), "z": (-0.70), "yaw": 1.5708, "pitch": (-0.05), "show": "shelves"}, "hatch": {"x": (-1.18), "z": 0.0, "yaw": 0, "pitch": (-0.46), "show": "delivery"}, "easel": {"x": 0.56, "z": 1.04, "yaw": (-1.39), "pitch": (-0.15), "show": "easel"}, "darts": {"x": (-0.46), "z": 1.575, "yaw": 1.5708, "pitch": 0.080, "show": "darts"}, "hoop": {"x": 0, "z": 0.05, "yaw": PI, "pitch": 0.045, "show": "hoop", "full": true}, "dunk": {"x": (-0.95), "z": 0.75, "yaw": (-2.54), "pitch": (-0.12), "full": true}, "dunkC": {"x": 0.35, "z": 0.45, "yaw": 3.60, "pitch": (-0.15), "full": true}, "dunkPick": {"x": 0.50, "z": 1.52, "yaw": 0.50, "pitch": (-0.30), "full": true}, "dunkS": {"x": (-0.30), "z": (-0.40), "yaw": 1.92, "pitch": 0.22, "full": true}, "desk": {"x": (-0.68), "z": 0.05, "yaw": 0, "pitch": (-0.04), "show": "desk"}, "chair": {"x": 0.75, "z": (-0.03), "yaw": (-0.63), "pitch": (-0.20), "show": "chair"}}
+var DOORWAY = [[(-0.61), 0, 2.1, (-0.49), 2.32, 2.3], [0.49, 0, 2.1, 0.61, 2.32, 2.3], [(-0.61), 2.2, 2.1, 0.61, 2.32, 2.3], [(-0.20), 1.705, 2.262, 0.20, 1.985, 2.3]]
+var RIM = {"x": 0, "y": 1.72, "z": 2.125, "r": 0.105, "wall": 2.262}
+var LEAP_G = 9.8
+var SLAM_CROUCH = 0.24
+var SWING = 7.5
+var GRIP = 0.35
+var REACH = 0.164
+var SHX = 0.098
+var SHY = 0.184
+var LEAP_TURN = [0.10, 0.88]
+var SPOTS = {"door": {"x": 0, "z": 1.85, "yaw": 0, "pitch": (-0.02)}, "shelves": {"x": (-1.3), "z": (-0.70), "yaw": 1.5708, "pitch": (-0.05), "show": "shelves"}, "hatch": {"x": (-1.18), "z": 0.0, "yaw": 0, "pitch": (-0.46), "show": "delivery"}, "easel": {"x": 0.56, "z": 1.04, "yaw": (-1.39), "pitch": (-0.15), "show": "collection"}, "darts": {"x": (-0.46), "z": 1.575, "yaw": 1.5708, "pitch": 0.080, "show": "darts"}, "hoop": {"x": 0, "z": 0.05, "yaw": PI, "pitch": 0.045, "show": "hoop", "full": true}, "dunk": {"x": (-0.95), "z": 0.75, "yaw": (-2.54), "pitch": (-0.12), "full": true}, "dunkC": {"x": (-0.40), "z": (-0.10), "yaw": 4.40, "pitch": (-0.18), "full": true}, "dunkPick": {"x": 0.50, "z": 1.52, "yaw": 0.50, "pitch": (-0.30), "full": true}, "dunkS": {"x": (-1.15), "z": 0.05, "yaw": 1.85, "pitch": 0.30, "full": true}, "desk": {"x": (-0.68), "z": 0.05, "yaw": 0, "pitch": (-0.04), "show": "desk"}, "chair": {"x": 0.75, "z": (-0.03), "yaw": (-0.63), "pitch": (-0.20), "show": "chair"}}
 var SEATS = {"easel": {"x": 1.05, "z": 1.18, "yaw": (-1.309), "pitch": 0.09, "drop": 0.30, "up": {"x": 0.50, "z": 1.18}}, "chair": {"x": 1.479, "z": (-1.047), "yaw": 2.44, "pitch": (-0.16), "drop": 0.36, "up": {"x": 0.94, "z": (-0.40)}, "listen": {"yaw": (-2.84), "pitch": (-0.34)}}, "desk": {"x": (-0.52), "z": (-1.03), "yaw": 0, "pitch": (-0.20), "drop": 0.30, "up": {"x": (-0.52), "z": (-0.42)}}}
 func glideToSeat(p = null, s = null, now = null, look_ = null) -> Variant:
 	var yaw = (look_.get("yaw") if look_ else s.get("yaw"))
@@ -74,12 +84,17 @@ func glideUp(p = null, s = null, now = null) -> Variant:
 	return {"name": "", "t0": now, "dur": 520, "from": {"x": p.get("x"), "z": p.get("z"), "yaw": p.get("yaw"), "pitch": p.get("pitch")}, "to": {"x": s.get("up").get("x"), "z": s.get("up").get("z"), "yaw": p.get("yaw"), "pitch": p.get("pitch")}}
 func newPlayer() -> Variant:
 	return {"x": 0, "y": 0, "z": SPOTS.get("door").get("z"), "vx": 0, "vz": 0, "vy": 0, "yaw": 0, "pitch": SPOTS.get("door").get("pitch")}
+func doorEdge(x = null) -> Variant:
+	var a = abs(x)
+	return ((1.85 - (0.07 * smooth01(((a - 0.10) / 0.20)))) if (a < 0.90) else min((ROOM.get("z1") - RADIUS), (1.78 + ((a - 0.90) * 2))))
 func footClear(ax = null, az = null, bx = null, bz = null, R = (RADIUS - 0.01)) -> Variant:
 	var n = max(2, ceil((sqrt(_sq((bx - ax)) + _sq((bz - az))) / 0.06)))
 	var i = 0
 	while (i <= n):
 		var x = (ax + (1.0 * ((bx - ax) * i) / n))
 		var z = (az + (1.0 * ((bz - az) * i) / n))
+		if (z > ((doorEdge(x) + RADIUS) - R)):
+			return false
 		for s in SOLIDS:
 			if ((((x > (s[0] - R)) and (x < (s[1] + R))) and (z > (s[2] - R))) and (z < (s[3] + R))):
 				return false
@@ -178,6 +193,10 @@ func collide(p = null) -> Variant:
 			p.z = ((t.get("z") - (t.get("s") * lx)) + (t.get("c") * lz))
 			p.vx = ((t.get("c") * vx) + (t.get("s") * vz))
 			p.vz = (((-t.get("s")) * vx) + (t.get("c") * vz))
+	var edge = doorEdge(p.get("x"))
+	if (_n(p.get("z")) > edge):
+		p.z = edge
+		p.vz = min(0, p.get("vz"))
 	return null
 func walk(p = null, keys = null, dt = null, turn = 1) -> Variant:
 	var f = ((1 if keys.get("fwd") else 0) - (1 if keys.get("back") else 0))
@@ -312,8 +331,8 @@ func glideStep(p = null, g = null, now = null) -> Variant:
 	return (t >= 1)
 var HALF = (1.0 * PI / 2)
 var LAP_TOP = 0.585
-var CAT_PLACES = {"mid": {"at": [(-0.20), 0, 0.30], "rest": ["sit", "lie"]}, "desk0": {"at": [(-1.45), 0, (-1.00)]}, "cases": {"at": [(-2.20), 0, (-0.40)], "rest": ["sit", "lie"]}, "nook": {"at": [(-2.20), 0, 1.68], "rest": ["sit", "lie"], "face": 0.35}, "door": {"at": [0.00, 0, 1.85], "rest": ["sit"], "face": (-HALF)}, "easel0": {"at": [0.56, 0, 1.18], "rest": ["sit"], "face": 0}, "stoolA": {"at": [0.86, 0, 0.72]}, "switch0": {"at": [(-0.80), 0, 1.95], "rest": ["sit"], "face": (-1.03), "tour": true}, "tour0": {"at": [0.00, 0, 0.75], "rest": ["sit"], "face": HALF, "tour": true}, "partyA": {"at": [0.74, 0, 1.52], "last": 9}, "swat": {"at": [0.80, 0.98, 2.04], "high": true}, "party0": {"at": [0.80, 0, 2.00], "rest": ["sit"], "face": (-2.40), "tour": true}, "dunk0": {"at": [0.55, 0, 0.10], "rest": ["sit"], "face": 2.73, "tour": true}, "dunkA": {"at": [0, 0, 1.10], "last": 9}, "dunk": {"at": [0, 1.54, 1.90], "high": true, "top": true}, "dunkC": {"at": [0.137, 1.54, 1.963], "high": true, "top": true, "last": 99}, "dunkS": {"at": [(-0.165), 1.54, 2.00], "high": true, "top": true, "last": 99}, "you": {"at": [0, 0, 0.9], "rest": ["sit"], "visit": true}, "here": {"at": [0, 0, 0], "rest": ["sit"], "visit": true}, "beside": {"at": [0, 0, 0], "rest": ["sit"], "visit": true}, "beside2": {"at": [0, 0, 0], "rest": ["sit"], "visit": true}, "chair0": {"at": [0.92, 0, (-0.52)], "rest": ["sit"], "face": (-0.75), "tour": true}, "bowls0": {"at": [(-2.16), 0, 0.95]}, "bowl": {"at": [(-2.555), 0, 1.495], "rest": ["stand"], "face": PI, "dish": "food"}, "water": {"at": [(-2.555), 0, 1.285], "rest": ["stand"], "face": PI, "dish": "water"}, "rug": {"at": [0.60, 0, 0.22], "rest": ["lie", "sit"]}, "desk": {"at": [(-1.50), 0.80, (-1.56)], "rest": ["sit", "lie"], "face": HALF, "high": true}, "sill": {"at": [(-1.65), 1.32, (-2.315)], "rest": ["sit"], "face": 0, "look": (-1.15), "high": true}, "top1": {"at": [(-2.80), 2.15, (-1.85)], "rest": ["lie", "sit"], "face": HALF, "look": (-0.9), "high": true}, "top2": {"at": [(-2.80), 2.15, (-0.55)], "rest": ["lie"], "face": HALF, "look": (-0.9), "high": true}, "top3": {"at": [(-2.80), 2.15, 0.52], "rest": ["lie", "sit"], "face": (-HALF), "look": 0.9, "high": true}, "seat": {"at": [1.511, 0.485, (-1.084)], "rest": ["lie", "sit"], "face": 2.270, "seat": "chair", "high": true}, "back": {"at": [1.743, 1.035, (-1.359)], "rest": ["lie"], "face": 0.700, "look": 0.6, "hang": true, "high": true}, "stool": {"at": [1.05, 0.468, 1.18], "rest": ["sit", "lie"], "face": 0, "seat": "easel", "high": true}, "office0": {"at": [(-1.14), 0, (-1.16)]}, "office": {"at": [(-0.52), 0.462, (-1.21)], "rest": ["sit", "lie"], "face": (-1.05), "claws": HALF, "over": 0.12, "seat": "desk", "high": true}, "lap": {"at": [(-0.52), LAP_TOP, (-1.19)], "rest": ["sit", "lie"], "face": 0, "over": 0.14, "lap": true, "high": true}}
-var CAT_WAYS = [["mid", "desk0", "walk"], ["mid", "cases", "walk"], ["mid", "nook", "walk"], ["mid", "door", "walk"], ["mid", "easel0", "walk"], ["mid", "chair0", "walk"], ["mid", "rug", "walk"], ["cases", "desk0", "walk"], ["cases", "nook", "walk"], ["nook", "door", "walk"], ["nook", "bowl", "walk"], ["cases", "bowl", "walk"], ["nook", "water", "walk"], ["bowls0", "water", "walk"], ["bowls0", "bowl", "walk"], ["bowls0", "cases", "walk"], ["door", "easel0", "walk"], ["rug", "chair0", "walk"], ["desk0", "office0", "walk"], ["mid", "office0", "walk"], ["office0", "office", "jump"], ["office0", "lap", "jump"], ["desk", "lap", "jump"], ["desk0", "desk", "jump"], ["desk", "sill", "jump"], ["sill", "top1", "jump"], ["top1", "top2", "walk"], ["top2", "top3", "walk"], ["top3", "cases", "drop"], ["chair0", "seat", "jump"], ["seat", "back", "jump"], ["stoolA", "stool", "jump"], ["chair0", "back", "jump"], ["switch0", "tour0", "walk"], ["switch0", "nook", "walk"], ["switch0", "door", "walk"], ["switch0", "cases", "walk"], ["tour0", "partyA", "walk"], ["mid", "partyA", "walk"], ["door", "partyA", "walk"], ["stool", "swat", "jump", 1], ["partyA", "swat", "jump", 1], ["swat", "party0", "fall"], ["party0", "switch0", "walk", 1], ["dunkA", "dunk", "jump", 1], ["dunk", "door", "fall"], ["stool", "dunkC", "jump", 1], ["dunkC", "door", "fall"], ["top3", "dunkS", "jump", 1], ["dunkS", "door", "fall"], ["desk0", "chair0", "walk"], ["chair0", "easel0", "walk"], ["tour0", "mid", "walk"], ["tour0", "door", "walk"], ["tour0", "nook", "walk"], ["tour0", "easel0", "walk"], ["you", "mid", "walk"]]
+var CAT_PLACES = {"mid": {"at": [(-0.20), 0, 0.30], "rest": ["sit", "lie"]}, "desk0": {"at": [(-1.45), 0, (-1.00)]}, "cases": {"at": [(-2.20), 0, (-0.40)], "rest": ["sit", "lie"]}, "nook": {"at": [(-2.20), 0, 1.68], "rest": ["sit", "lie"], "face": 0.35}, "door": {"at": [0.00, 0, 1.85], "rest": ["sit"], "face": (-HALF)}, "easel0": {"at": [0.56, 0, 1.18], "rest": ["sit"], "face": 0}, "stoolA": {"at": [0.86, 0, 0.72]}, "switch0": {"at": [(-0.80), 0, 1.95], "rest": ["sit"], "face": (-1.03), "tour": true}, "tour0": {"at": [0.00, 0, 0.75], "rest": ["sit"], "face": HALF, "tour": true}, "partyA": {"at": [0.74, 0, 1.52], "last": 9}, "swat": {"at": [0.80, 0.98, 2.04], "high": true}, "party0": {"at": [0.80, 0, 2.00], "rest": ["sit"], "face": (-2.40), "tour": true}, "dunk0": {"at": [0.55, 0, 0.10], "rest": ["sit"], "face": 2.73, "tour": true}, "dunkA": {"at": [0, 0, 1.10], "last": 9}, "dunkR": {"at": [0.68, 0, (-0.80)], "rest": ["sit"], "face": 3.00, "tour": true}, "dunkB": {"at": [(-0.52), 0, 1.86], "last": 9}, "dunk": {"at": [0, 1.54, 1.90], "high": true, "top": true}, "dunkC": {"at": [0.137, 1.54, 1.963], "high": true, "top": true, "last": 99}, "dunkS": {"at": [(-0.165), 1.54, 2.00], "high": true, "top": true, "last": 99}, "you": {"at": [0, 0, 0.9], "rest": ["sit"], "visit": true}, "here": {"at": [0, 0, 0], "rest": ["sit"], "visit": true}, "beside": {"at": [0, 0, 0], "rest": ["sit"], "visit": true}, "beside2": {"at": [0, 0, 0], "rest": ["sit"], "visit": true}, "chair0": {"at": [0.92, 0, (-0.52)], "rest": ["sit"], "face": (-0.75), "tour": true}, "bowls0": {"at": [(-2.16), 0, 0.95]}, "bowl": {"at": [(-2.555), 0, 1.495], "rest": ["stand"], "face": PI, "dish": "food"}, "water": {"at": [(-2.555), 0, 1.285], "rest": ["stand"], "face": PI, "dish": "water"}, "rug": {"at": [0.60, 0, 0.22], "rest": ["lie", "sit"]}, "desk": {"at": [(-1.50), 0.80, (-1.56)], "rest": ["sit", "lie"], "face": HALF, "high": true}, "sill": {"at": [(-1.65), 1.32, (-2.315)], "rest": ["sit"], "face": 0, "look": (-1.15), "high": true}, "top1": {"at": [(-2.80), 2.15, (-1.85)], "rest": ["lie", "sit"], "face": HALF, "look": (-0.9), "high": true}, "top2": {"at": [(-2.80), 2.15, (-0.55)], "rest": ["lie"], "face": HALF, "look": (-0.9), "high": true}, "top3": {"at": [(-2.80), 2.15, 0.52], "rest": ["lie", "sit"], "face": (-HALF), "look": 0.9, "high": true}, "seat": {"at": [1.511, 0.485, (-1.084)], "rest": ["lie", "sit"], "face": 2.270, "seat": "chair", "high": true}, "back": {"at": [1.743, 1.035, (-1.359)], "rest": ["lie"], "face": 0.700, "look": 0.6, "hang": true, "high": true}, "stool": {"at": [1.05, 0.468, 1.18], "rest": ["sit", "lie"], "face": 0, "seat": "easel", "high": true}, "office0": {"at": [(-1.14), 0, (-1.16)]}, "office": {"at": [(-0.52), 0.462, (-1.21)], "rest": ["sit", "lie"], "face": (-1.05), "claws": HALF, "over": 0.12, "seat": "desk", "high": true}, "lap": {"at": [(-0.52), LAP_TOP, (-1.19)], "rest": ["sit", "lie"], "face": 0, "over": 0.14, "lap": true, "high": true}}
+var CAT_WAYS = [["mid", "desk0", "walk"], ["mid", "cases", "walk"], ["mid", "nook", "walk"], ["mid", "door", "walk"], ["mid", "easel0", "walk"], ["mid", "chair0", "walk"], ["mid", "rug", "walk"], ["cases", "desk0", "walk"], ["cases", "nook", "walk"], ["nook", "door", "walk"], ["nook", "bowl", "walk"], ["cases", "bowl", "walk"], ["nook", "water", "walk"], ["bowls0", "water", "walk"], ["bowls0", "bowl", "walk"], ["bowls0", "cases", "walk"], ["door", "easel0", "walk"], ["rug", "chair0", "walk"], ["desk0", "office0", "walk"], ["mid", "office0", "walk"], ["office0", "office", "jump"], ["office0", "lap", "jump"], ["desk", "lap", "jump"], ["desk0", "desk", "jump"], ["desk", "sill", "jump"], ["sill", "top1", "jump"], ["top1", "top2", "walk"], ["top2", "top3", "walk"], ["top3", "cases", "drop"], ["chair0", "seat", "jump"], ["seat", "back", "jump"], ["stoolA", "stool", "jump"], ["chair0", "back", "jump"], ["switch0", "tour0", "walk"], ["switch0", "nook", "walk"], ["switch0", "door", "walk"], ["switch0", "cases", "walk"], ["tour0", "partyA", "walk"], ["mid", "partyA", "walk"], ["door", "partyA", "walk"], ["stool", "swat", "jump", 1], ["partyA", "swat", "jump", 1], ["swat", "party0", "fall"], ["party0", "switch0", "walk", 1], ["dunkR", "chair0", "walk"], ["dunkR", "rug", "walk"], ["dunkR", "mid", "walk"], ["dunkA", "dunk", "jump", 1], ["dunk", "door", "fall"], ["stool", "dunkC", "jump", 1], ["dunkC", "door", "fall"], ["top3", "dunkS", "jump", 1], ["dunkS", "door", "fall"], ["desk0", "chair0", "walk"], ["chair0", "easel0", "walk"], ["tour0", "mid", "walk"], ["tour0", "door", "walk"], ["tour0", "nook", "walk"], ["tour0", "easel0", "walk"], ["you", "mid", "walk"]]
 func catClear(ax = null, az = null, bx = null, bz = null, less = 0) -> Variant:
 	var n = max(2, ceil((sqrt(_sq((bx - ax)) + _sq((bz - az))) / 0.05)))
 	var i = 0
@@ -531,7 +550,7 @@ func catRounds(cat = null, from = null, path = null, you = null) -> Variant:
 var WAY_REST = 60
 var ROUNDS = 2
 func catSays(cat = null, how = null) -> Variant:
-	if ((cat.wayRest > 0) or (cat.still < 0.2)):
+	if (((cat.heeds or cat.get("dunks")) or (cat.wayRest > 0)) or (cat.still < 0.2)):
 		return null
 	cat.wayRest = WAY_REST
 	cat.inWay = how
@@ -583,7 +602,6 @@ var GAPS_TURNED = [{"x": 1.55, "z": (-1.13), "hx": 0.86, "z0": (-1.60), "z1": (-
 var TOPS = [{"top": 2.15, "off": [1, 0]}, {"top": 0.74, "off": [0, 1]}, {"top": 0.10, "off": [1, 0]}, {"top": 0.80, "off": [0, 1]}, {"top": 0.72, "off": [0, 1]}, {"top": 0.72, "off": [(-1), 0]}, {"top": 1.67, "off": [(-0.6), 0.8]}, {"top": 0.92, "off": [(-1), 0]}, {"top": 0.462, "off": [0, 1]}, {"top": 0.46, "off": [(-1), 0]}, {"top": 0.55, "off": [(-1), 0]}, {"top": 0.76, "off": [(-1), 0]}]
 var TURNED_TOPS = [{"top": 0.46, "off": [(-0.644218), 0.764842]}]
 var ABOVE = [[(-1.40), 0.80, (-2.29), (-0.96), 1.205, (-1.74), 0, 1], [(-0.74), 0.80, (-2.29), (-0.30), 1.205, (-1.74), 0, 1], [(-0.08), 0.80, (-2.29), 0.36, 1.205, (-1.74), 0, 1], [(-1.775), 0.80, (-1.915), (-1.709), 0.905, (-1.855), 0, 1], [1.73, 0.72, 0.135, 1.82, 1.02, 0.225, (-1), 0], [1.955, 0.72, 0.04, 2.075, 1.05, 0.16, (-1), 0], [1.295, 0.55, 0.605, 1.375, 0.66, 0.685, (-1), 0]]
-var DOORWAY = [[(-0.61), 0, 2.1, (-0.49), 2.32, 2.3], [0.49, 0, 2.1, 0.61, 2.32, 2.3], [(-0.61), 2.2, 2.1, 0.61, 2.32, 2.3], [(-0.20), 1.705, 2.262, 0.20, 1.985, 2.3]]
 var DESK_CHAIR_BACK = [0, 0.46, 0, 0, 0.89, 0, (-1), 0]
 var ABOVE_TURNED = [{"x": 1.7421, "z": (-0.12), "c": (-0.628174), "s": (-0.778073), "box": [(-0.20), 0.72, (-0.05), 0.20, 0.945, 0.05], "off": [(-1), 0]}, {"x": 2.0868, "z": (-0.1705), "c": (-0.830054), "s": (-0.557684), "box": [(-0.10), 0.72, (-0.045), 0.10, 0.974, 0.035], "off": [(-1), 0]}, {"x": 1.68, "z": 0.92, "c": 0.258819, "s": (-0.965926), "box": [(-0.70), 0.92, (-0.80), 0.70, 1.53, 0.02], "within": 7, "off": [(-0.965926), 0.258819]}, {"x": 1.05, "z": 1.18, "c": (-0.258819), "s": 0.965926, "box": [(-0.19), 0.462, (-0.27), 0.19, 0.88, (-0.19)], "off": [0, 1]}, {"x": 1.55, "z": (-1.13), "c": 0.764842, "s": (-0.644218), "box": [(-0.52), 0.46, (-0.44), (-0.31), 0.655, 0.40], "off": [(-0.644218), 0.764842]}, {"x": 1.55, "z": (-1.13), "c": 0.764842, "s": (-0.644218), "box": [0.31, 0.46, (-0.44), 0.52, 0.655, 0.40], "off": [(-0.644218), 0.764842]}, {"x": 1.55, "z": (-1.13), "c": 0.764842, "s": (-0.644218), "box": [(-0.52), 0.46, (-0.44), 0.52, 1.03, (-0.19)], "off": [(-0.644218), 0.764842]}]
 var SLOT = 0.18
@@ -1557,8 +1575,9 @@ func catStep(cat = null, dt = null, you = null, taken = null, random = null) -> 
 							var err = off.call(want)
 							if (g_2.get("how") == "walk"):
 								var left_2 = sqrt(_sq((g_2.get("at")[0] - cat.x)) + _sq((g_2.get("at")[2] - cat.z)))
+								var runs = ((((not (not cat.get("dunks"))) and (not (not DUNKS[cat.get("dunks")].get("dives")))) and (cat.path.size() > 0)) and (cat.path[0][1] == "jump"))
 								var last = ((cat.path.size() == 0) or ((cat.path[0][1] != "walk") and (not cat.fast)))
-								cat.a = catTurn(cat.a, want, ((dt * (1.5 + (1.3 * min(1, abs(err))))) * (1.7 if mark else 1)))
+								cat.a = catTurn(cat.a, want, ((dt * (1.5 + (1.3 * min(1, abs(err))))) * (1.7 if mark else (3 if runs else 1))))
 								var facing = max(0.10, (1 - (abs(err) / 1.1)))
 								var paceTo = ((((0.38 if (cat.y > 1) else 0.58) * (2.4 if cat.fast else (2.2 if cat.tour else 1))) * facing) * (min(1, (0.25 + (left_2 * 3.2))) if last else 1))
 								var ux = (you.get("x") - cat.x)
@@ -1601,7 +1620,9 @@ func catStep(cat = null, dt = null, you = null, taken = null, random = null) -> 
 												cat.barred = true
 								else:
 									g_2.stuck = 0
-								cat.speed += ((paceTo - cat.speed) * min(1, (dt * (6 if mark else 3.5))))
+								if (runs and (paceTo > 0)):
+									paceTo = (2.6 * facing)
+								cat.speed += ((paceTo - cat.speed) * min(1, (dt * (6 if mark else (5 if runs else 3.5)))))
 								var go = min(left_2, (cat.speed * dt))
 								var near_2 = min(1, (left_2 / 0.18))
 								var dx_2 = ((cos(cat.a) * near_2) + (((1.0 * (g_2.get("at")[0] - cat.x) / left_2) if (left_2 > 1e-5) else 0) * (1 - near_2)))
@@ -1611,6 +1632,10 @@ func catStep(cat = null, dt = null, you = null, taken = null, random = null) -> 
 								cat.z += ((1.0 * dz_2 / dl) * go)
 								catGoes(cat, go)
 								gaitTo = min(1, (0.35 + (cat.speed / 0.4)))
+								if (runs or (cat.get("dunks") and cat.gallop)):
+									cat.gallop = (smooth01(((cat.speed - 0.7) / 0.7)) if runs else 0)
+									cat.bound = fmod(((cat.bound if cat.bound else 0) + (((go * 2) * PI) / 0.72)), (2 * PI))
+									cat.y = ((0.030 * cat.gallop) * max(0, sin(cat.bound)))
 								if ((not turned) and ((left_2 - go) < (0.005 if last else 0.08))):
 									if last:
 										cat.x = g_2.get("at")[0]
@@ -1618,117 +1643,128 @@ func catStep(cat = null, dt = null, you = null, taken = null, random = null) -> 
 									cat.place = g_2.get("to")
 									cat.leg = null
 							else:
-								if (not g_2.get("turned")):
-									cat.a = catTurn(cat.a, want, (dt * (6.5 if cat.fast else (4.5 if cat.hurry else (1.4 + (1.5 * min(1, abs(err))))))))
-									gaitTo = 0.5
-									cat.phase += (dt * 8)
-									cat.speed = 0
-									look_ = {"at": g_2.get("at")}
-									if (abs(off.call(want)) < 0.03):
-										g_2.turned = true
+								if ((((not g_2.get("turned")) and cat.get("dunks")) and DUNKS[cat.get("dunks")].get("dives")) and CAT_PLACES[g_2.get("to")].get("top")):
+									g_2.turned = true
 								else:
-									if (cat.get("dunks") and CAT_PLACES[g_2.get("to")].get("top")):
-										if (not g_2.get("slam")):
-											g_2.slam = slamPlan(cat, g_2)
-										var s = g_2.get("slam")
-										g_2.t += dt
-										look_ = {"at": [RIM.get("x"), (RIM.get("y") + 0.08), RIM.get("z")]}
-										if (_n(s.get("hung")) >= 0):
-											s.hung += dt
-											look_ = null
-											var p_3 = slamAt(s, s.get("hung"))
-											cat.x = p_3[0]
-											cat.y = p_3[1]
-											cat.z = p_3[2]
-											cat.pitch = p_3[3]
-											cat.a = s.get("a")
-											cat.air = 1
-											cat.sit = 0
-											slamPaws(cat, s, 1)
-											if (_n(s.get("hung")) >= _n(s.get("hold"))):
-												cat.leg = null
-												cat.dunks = null
-										else:
-											if (_n(g_2.get("t")) < SLAM_CROUCH):
-												cat.sit = catEase(cat.sit, 0.5, 11, dt)
-												cat.land = ((0.9 * smooth01((g_2.get("t") / 0.14))) / (1 - min(0.5, (dt * 7))))
-												cat.a = catTurn(cat.a, s.get("a"), (dt * 4))
-											else:
-												var t = min(s.get("T"), (g_2.get("t") - SLAM_CROUCH))
-												var u = (1.0 * t / s.get("T"))
-												var vy = (s.get("v0") - (LEAP_G * t))
-												g_2.u = u
-												cat.x = (g_2.get("from")[0] + ((s.get("at")[0] - g_2.get("from")[0]) * u))
-												cat.z = (g_2.get("from")[2] + ((s.get("at")[2] - g_2.get("from")[2]) * u))
-												cat.y = ((g_2.get("from")[1] + (s.get("v0") * t)) - (((0.5 * LEAP_G) * t) * t))
-												if cat.get("leapSpin"):
-													cat.a = (s.get("a") + ((2 * PI) * smooth01((1.0 * (u - LEAP_TURN[0]) / (LEAP_TURN[1] - LEAP_TURN[0])))))
-												else:
-													cat.a = catTurn(cat.a, s.get("a"), (dt * 4))
-												var near_3 = smooth01(((u - 0.60) / 0.30))
-												var along = max((-1.0), min(1.2, (atan2(vy, (1.0 * s.get("far") / s.get("T"))) * 0.85)))
-												cat.pitch = catEase(cat.pitch, (along + ((s.get("at")[3] - along) * near_3)), (16 + (14 * near_3)), dt)
-												cat.air = smooth01((t / 0.09))
-												cat.sit = catEase(cat.sit, 0, 16, dt)
-												slamPaws(cat, s, smooth01((1.0 * (u - (0.84 if cat.get("leapSpin") else 0.62)) / (0.16 if cat.get("leapSpin") else 0.32))))
-												if (u >= 1):
-													cat.x = s.get("at")[0]
-													cat.y = s.get("at")[1]
-													cat.z = s.get("at")[2]
-													cat.pitch = s.get("at")[3]
-													cat.a = s.get("a")
-													cat.leapSpin = 0
-													cat.place = g_2.get("to")
-													s.hung = 0
-													slamPaws(cat, s, 1)
+									if (not g_2.get("turned")):
+										cat.a = catTurn(cat.a, want, (dt * (14 if cat.gallop else (6.5 if cat.fast else (4.5 if cat.hurry else (1.4 + (1.5 * min(1, abs(err)))))))))
+										gaitTo = 0.5
+										cat.phase += (dt * 8)
+										cat.speed = 0
+										look_ = {"at": g_2.get("at")}
+										if (abs(off.call(want)) < 0.03):
+											g_2.turned = true
 									else:
-										var crouch = (0 if g_2.get("quick") else (0.10 if cat.fast else (0.14 if cat.hurry else 0.36)))
-										var time = (sqrt((1.0 * (2 * abs(g_2.get("rise"))) / LEAP_G)) if g_2.get("heavy") else ((0.34 + (0.13 * abs(g_2.get("rise")))) + (0.16 * g_2.get("far"))))
-										var drops = ((_n(g_2.get("rise")) < (-0.3)) and (not g_2.get("quick")))
-										g_2.t += dt
-										look_ = {"at": [g_2.get("at")[0], (g_2.get("at")[1] + 0.12), g_2.get("at")[2]]}
-										if (_n(g_2.get("t")) < crouch):
-											if drops:
-												stalkTo = 0.6
+										if (cat.get("dunks") and CAT_PLACES[g_2.get("to")].get("top")):
+											if DUNKS[cat.get("dunks")].get("dives"):
+												diveStep(cat, g_2, dt)
+												look_ = null
 											else:
-												sitTo = 0.42
-												cat.sit = catEase(cat.sit, 0.42, 9, dt)
-										else:
-											var u_2 = min(1, (1.0 * (g_2.get("t") - crouch) / time))
-											var arc = (0 if g_2.get("heavy") else (((0.10 + (0.10 * g_2.get("far"))) if (_n(g_2.get("rise")) > 0) else (0.06 + (0.14 * g_2.get("far")))) + g_2.get("over")))
-											g_2.u = u_2
-											var yOf = (func(v = null): return ((g_2.get("from")[1] + (g_2.get("rise") * ((1 - ((1 - v) * (1 - v))) if (_n(g_2.get("rise")) > 0) else (v * v)))) + (((arc * 4) * v) * (1 - v))))
-											cat.x = (g_2.get("from")[0] + ((g_2.get("at")[0] - g_2.get("from")[0]) * u_2))
-											cat.z = (g_2.get("from")[2] + ((g_2.get("at")[2] - g_2.get("from")[2]) * u_2))
-											cat.y = yOf.call(u_2)
-											if (((cat.fast and (u_2 > 0.25)) and cat.path.size()) and (cat.path[0][1] == "jump")):
-												var n = CAT_PLACES[cat.path[0][0]].get("at")
-												cat.a = catTurn(cat.a, atan2((n[2] - g_2.get("at")[2]), (n[0] - g_2.get("at")[0])), (dt * 6.5))
-											cat.air = (1 if (g_2.get("heavy") and (u_2 < 0.5)) else ((1 - ((0.40 * (u_2 - 0.5)) * 2)) if (drops and (u_2 > 0.5)) else sin((PI * u_2))))
-											cat.sit = catEase(cat.sit, (0.30 if ((u_2 > 0.72) and (not drops)) else 0), 12, dt)
-											var slope = ((yOf.call(min(1, (u_2 + 0.02))) - yOf.call(max(0, (u_2 - 0.02)))) / (0.04 * max(0.2, g_2.get("far"))))
-											if (g_2.get("heavy") and cat.paws):
-												var w = (cat.paws[0][3] - (dt * 7))
-												if ((w <= 0) or (u_2 >= 1)):
-													cat.paws = null
+												if (not g_2.get("slam")):
+													g_2.slam = slamPlan(cat, g_2)
+												var s = g_2.get("slam")
+												g_2.t += dt
+												look_ = {"at": [RIM.get("x"), (RIM.get("y") + 0.08), RIM.get("z")]}
+												if (_n(s.get("hung")) >= 0):
+													s.hung += dt
+													look_ = null
+													var p_3 = slamAt(s, s.get("hung"))
+													cat.x = p_3[0]
+													cat.y = p_3[1]
+													cat.z = p_3[2]
+													cat.pitch = p_3[3]
+													cat.a = s.get("a")
+													cat.air = 1
+													cat.sit = 0
+													slamPaws(cat, s, 1)
+													if (_n(s.get("hung")) >= _n(s.get("hold"))):
+														cat.leg = null
+														cat.dunks = null
 												else:
-													cat.paws[1][3] = w
-													cat.paws[0][3] = cat.paws[1][3]
-											if g_2.get("heavy"):
-												cat.pitch = catEase(cat.pitch, (1.15 * pow((1 - u_2), 1.6)), 16, dt)
+													if (_n(g_2.get("t")) < SLAM_CROUCH):
+														cat.sit = catEase(cat.sit, 0.5, 11, dt)
+														cat.land = ((0.9 * smooth01((g_2.get("t") / 0.14))) / (1 - min(0.5, (dt * 7))))
+														cat.a = catTurn(cat.a, s.get("a"), (dt * 4))
+													else:
+														var t = min(s.get("T"), (g_2.get("t") - SLAM_CROUCH))
+														var u = (1.0 * t / s.get("T"))
+														var vy = (s.get("v0") - (LEAP_G * t))
+														g_2.u = u
+														cat.x = (g_2.get("from")[0] + ((s.get("at")[0] - g_2.get("from")[0]) * u))
+														cat.z = (g_2.get("from")[2] + ((s.get("at")[2] - g_2.get("from")[2]) * u))
+														cat.y = ((g_2.get("from")[1] + (s.get("v0") * t)) - (((0.5 * LEAP_G) * t) * t))
+														if cat.get("leapSpin"):
+															cat.a = (s.get("a") + ((2 * PI) * smooth01((1.0 * (u - LEAP_TURN[0]) / (LEAP_TURN[1] - LEAP_TURN[0])))))
+														else:
+															cat.a = catTurn(cat.a, s.get("a"), (dt * 4))
+														var near_3 = smooth01(((u - 0.60) / 0.30))
+														var along = max((-1.0), min(1.2, (atan2(vy, (1.0 * s.get("far") / s.get("T"))) * 0.85)))
+														cat.pitch = catEase(cat.pitch, (along + ((s.get("at")[3] - along) * near_3)), (16 + (14 * near_3)), dt)
+														cat.air = smooth01((t / 0.09))
+														cat.sit = catEase(cat.sit, 0, 16, dt)
+														slamPaws(cat, s, smooth01((1.0 * (u - (0.84 if cat.get("leapSpin") else 0.62)) / (0.16 if cat.get("leapSpin") else 0.32))))
+														if (u >= 1):
+															cat.x = s.get("at")[0]
+															cat.y = s.get("at")[1]
+															cat.z = s.get("at")[2]
+															cat.pitch = s.get("at")[3]
+															cat.a = s.get("a")
+															cat.leapSpin = 0
+															cat.place = g_2.get("to")
+															s.hung = 0
+															slamPaws(cat, s, 1)
+										else:
+											if cat.gallop:
+												cat.gallop = 0
+												g_2.get("from")[1] = 0
+												g_2.dash = true
+											var crouch = (0 if g_2.get("quick") else (0.04 if g_2.get("dash") else (0.10 if cat.fast else (0.14 if cat.hurry else 0.36))))
+											var time = (sqrt((1.0 * (2 * abs(g_2.get("rise"))) / LEAP_G)) if g_2.get("heavy") else ((0.34 + (0.13 * abs(g_2.get("rise")))) + (0.16 * g_2.get("far"))))
+											var drops = ((_n(g_2.get("rise")) < (-0.3)) and (not g_2.get("quick")))
+											g_2.t += dt
+											look_ = {"at": [g_2.get("at")[0], (g_2.get("at")[1] + 0.12), g_2.get("at")[2]]}
+											if (_n(g_2.get("t")) < crouch):
+												if drops:
+													stalkTo = 0.6
+												else:
+													sitTo = 0.42
+													cat.sit = catEase(cat.sit, 0.42, 9, dt)
 											else:
-												cat.pitch = catEase(cat.pitch, ((max((-0.9), min(0.9, (atan(slope) * 0.75))) * ((1 - (0.95 * (u_2 - 0.5))) if (drops and (u_2 > 0.5)) else sin((PI * u_2)))) * (0.45 if g_2.get("quick") else 1)), 14, dt)
-											if (u_2 >= 1):
-												cat.x = g_2.get("at")[0]
-												cat.y = g_2.get("at")[1]
-												cat.z = g_2.get("at")[2]
-												if (not drops):
-													cat.air = 0
-												cat.land = (1 if (drops or g_2.get("heavy")) else 0.35)
-												cat.place = g_2.get("to")
-												cat.leg = null
-												if (((_n(g_2.get("rise")) > 0.3) and (not talking)) and (random.call() < 0.15)):
-													cat.voice = "trill"
+												var u_2 = min(1, (1.0 * (g_2.get("t") - crouch) / time))
+												var arc = (0 if g_2.get("heavy") else (((0.10 + (0.10 * g_2.get("far"))) if (_n(g_2.get("rise")) > 0) else (0.06 + (0.14 * g_2.get("far")))) + g_2.get("over")))
+												g_2.u = u_2
+												var yOf = (func(v = null): return ((g_2.get("from")[1] + (g_2.get("rise") * ((1 - ((1 - v) * (1 - v))) if (_n(g_2.get("rise")) > 0) else (v * v)))) + (((arc * 4) * v) * (1 - v))))
+												cat.x = (g_2.get("from")[0] + ((g_2.get("at")[0] - g_2.get("from")[0]) * u_2))
+												cat.z = (g_2.get("from")[2] + ((g_2.get("at")[2] - g_2.get("from")[2]) * u_2))
+												cat.y = yOf.call(u_2)
+												if ((((cat.fast and (u_2 > 0.25)) and cat.path.size()) and (cat.path[0][1] == "jump")) and (not (cat.get("dunks") and DUNKS[cat.get("dunks")].get("dives")))):
+													var n = CAT_PLACES[cat.path[0][0]].get("at")
+													cat.a = catTurn(cat.a, atan2((n[2] - g_2.get("at")[2]), (n[0] - g_2.get("at")[0])), (dt * 6.5))
+												cat.air = (1 if (g_2.get("heavy") and (u_2 < 0.5)) else ((1 - ((0.40 * (u_2 - 0.5)) * 2)) if (drops and (u_2 > 0.5)) else sin((PI * u_2))))
+												cat.sit = catEase(cat.sit, (0.30 if ((u_2 > 0.72) and (not drops)) else 0), 12, dt)
+												var slope = ((yOf.call(min(1, (u_2 + 0.02))) - yOf.call(max(0, (u_2 - 0.02)))) / (0.04 * max(0.2, g_2.get("far"))))
+												if (g_2.get("heavy") and cat.paws):
+													var w = (cat.paws[0][3] - (dt * 7))
+													if ((w <= 0) or (u_2 >= 1)):
+														cat.paws = null
+													else:
+														cat.paws[1][3] = w
+														cat.paws[0][3] = cat.paws[1][3]
+												if g_2.get("heavy"):
+													cat.pitch = catEase(cat.pitch, (1.15 * pow((1 - u_2), 1.6)), 16, dt)
+												else:
+													cat.pitch = catEase(cat.pitch, ((max((-0.9), min(0.9, (atan(slope) * 0.75))) * ((1 - (0.95 * (u_2 - 0.5))) if (drops and (u_2 > 0.5)) else sin((PI * u_2)))) * (0.45 if g_2.get("quick") else 1)), 14, dt)
+												if (u_2 >= 1):
+													cat.x = g_2.get("at")[0]
+													cat.y = g_2.get("at")[1]
+													cat.z = g_2.get("at")[2]
+													if (not drops):
+														cat.air = 0
+													cat.land = (1 if (drops or g_2.get("heavy")) else 0.35)
+													cat.place = g_2.get("to")
+													cat.leg = null
+													if (((_n(g_2.get("rise")) > 0.3) and (not talking)) and (random.call() < 0.15)):
+														cat.voice = "trill"
 	var flies = (cat.game.get("flies") if ((cat.mode == "play") and (not (not cat.game))) else ((cat.mode == "play") and (not (not cat.game))))
 	var going = (flies if flies else (cat.leg.get("turned") if (((cat.mode == "go") and cat.leg) and (cat.leg.get("how") == "jump")) else ((cat.leg.get("how") == "jump") if ((cat.mode == "go") and cat.leg) else (cat.leg if (cat.mode == "go") else (cat.mode == "go")))))
 	if (not going):
@@ -2230,6 +2266,23 @@ func catBones(cat = null, t = null) -> Variant:
 			i_7 += 1
 	P[6] += (0.030 * air)
 	P[7] -= (0.020 * air)
+	var dv = (cat.get("dive") if cat.get("dive") else 0)
+	if (dv > 0):
+		P[6] += (((P[0] + 0.128) - P[6]) * dv)
+		P[7] += (((P[1] - 0.012) - P[7]) * dv)
+		var i_8 = 0
+		while (i_8 < 2):
+			var o_6 = (12 + (21 * i_8))
+			var z_3 = (1 if (i_8 == 0) else (-1))
+			for of_2 in [[12, (-0.060), (-0.034), 0.040], [15, (-0.135), (-0.020), 0.030], [18, (-0.205), (-0.030), 0.026]]:
+				var j_3 = _i(of_2, 0)
+				var x_4 = _i(of_2, 1)
+				var y_4 = _i(of_2, 2)
+				var w_2 = _i(of_2, 3)
+				P[(o_6 + j_3)] += (((P[3] + x_4) - P[(o_6 + j_3)]) * dv)
+				P[((o_6 + j_3) + 1)] += (((P[4] + y_4) - P[((o_6 + j_3) + 1)]) * dv)
+				P[((o_6 + j_3) + 2)] += (((w_2 * z_3) - P[((o_6 + j_3) + 2)]) * dv)
+			i_8 += 1
 	var br = sin((cat.breath if cat.breath else 0))
 	var rib = ((0.0016 * br) * (1 + (0.9 * n)))
 	var bel = ((0.0024 * sin(((cat.breath if cat.breath else 0) - 0.5))) * (1 + (0.9 * n)))
@@ -2241,21 +2294,21 @@ func catBones(cat = null, t = null) -> Variant:
 		nod += ((((-0.30) - nod) * n) * cu)
 		roll += (((0.34 - roll) * n) * cu)
 	if ((n * (1 - cu)) > 0):
-		var w_2 = (n * (1 - cu))
-		yaw += ((0.38 - yaw) * w_2)
-		nod += (((-0.10) - nod) * w_2)
-		roll += ((0.16 - roll) * w_2)
+		var w_3 = (n * (1 - cu))
+		yaw += ((0.38 - yaw) * w_3)
+		nod += (((-0.10) - nod) * w_3)
+		roll += ((0.16 - roll) * w_3)
 	if (e > 0):
 		yaw *= (1 - e)
 		nod += (((((-0.78) if (eh > 0.5) else (-0.58)) + (0.055 * sin((cat.t * (9 if (eh > 0.5) else 14))))) - nod) * e)
 		P[7] += ((0.004 * sin((cat.t * (9 if (eh > 0.5) else 14)))) * e)
 	if (pet > 0):
-		var w_3 = sin((pet * 28.25))
+		var w_4 = sin((pet * 28.25))
 		var m = (cat.petAmount if cat.petAmount else 0)
-		P[6] += ((0.004 + (0.0015 * w_3)) * m)
-		P[7] += ((0.009 + (0.0030 * w_3)) * m)
-		P[8] += ((0.0035 * w_3) * m)
-		roll += ((0.10 + (0.05 * w_3)) * m)
+		P[6] += ((0.004 + (0.0015 * w_4)) * m)
+		P[7] += ((0.009 + (0.0030 * w_4)) * m)
+		P[8] += ((0.0035 * w_4) * m)
+		roll += ((0.10 + (0.05 * w_4)) * m)
 		nod += (0.10 * m)
 	if (cat.mouth > 0):
 		P[7] += (0.0022 * cat.mouth)
@@ -2292,10 +2345,10 @@ func catBones(cat = null, t = null) -> Variant:
 	var Z = [((Z0[0] * cr) - (Y0[0] * sr)), ((Z0[1] * cr) - (Y0[1] * sr)), ((Z0[2] * cr) - (Y0[2] * sr))]
 	var lean = (cat.lean if cat.lean else 0)
 	if (lean != 0):
-		var i_8 = 0
-		while (i_8 < 54):
-			P[(i_8 + 2)] += (lean * max(0, (P[(i_8 + 1)] - 0.03)))
-			i_8 += 3
+		var i_9 = 0
+		while (i_9 < 54):
+			P[(i_9 + 2)] += (lean * max(0, (P[(i_9 + 1)] - 0.03)))
+			i_9 += 3
 	if (wUp > 0):
 		var D = [P[6], P[7], P[8]]
 		var at = (func(a = null, b_2 = null, c = null): return [(((D[0] + (X[0] * a)) + (Y[0] * b_2)) + (Z[0] * c)), (((D[1] + (X[1] * a)) + (Y[1] * b_2)) + (Z[1] * c)), (((D[2] + (X[2] * a)) + (Y[2] * b_2)) + (Z[2] * c))])
@@ -2304,35 +2357,35 @@ func catBones(cat = null, t = null) -> Variant:
 		var ov = at.call(((-0.016) + (0.060 * wa.get("over"))), (0.056 - (0.070 * wa.get("over"))), (0.044 - (0.010 * wa.get("over"))))
 		var held_2 = (cat.caught if cat.caught else 0)
 		var rest = [0.128, 0.226, 0.034]
-		var i_9 = 0
-		while (i_9 < 3):
-			var v = ((((li[i_9] * (1 - wp_2)) + (ov[i_9] * wp_2)) * (1 - held_2)) + (rest[i_9] * held_2))
-			P[(18 + i_9)] += ((v - P[(18 + i_9)]) * wUp)
-			i_9 += 1
+		var i_10 = 0
+		while (i_10 < 3):
+			var v = ((((li[i_10] * (1 - wp_2)) + (ov[i_10] * wp_2)) * (1 - held_2)) + (rest[i_10] * held_2))
+			P[(18 + i_10)] += ((v - P[(18 + i_10)]) * wUp)
+			i_10 += 1
 		P[12] += (0.010 * wUp)
 		P[13] += (0.012 * wUp)
 		P[14] += (0.004 * wUp)
 		var el_4 = [((P[12] + 0.040) + (0.012 * wp_2)), ((P[13] - 0.034) + (0.030 * wp_2)), ((P[14] + 0.022) + (0.014 * wp_2))]
-		var i_10 = 0
-		while (i_10 < 3):
-			P[(15 + i_10)] += ((el_4[i_10] - P[(15 + i_10)]) * wUp)
-			i_10 += 1
+		var i_11 = 0
+		while (i_11 < 3):
+			P[(15 + i_11)] += ((el_4[i_11] - P[(15 + i_11)]) * wUp)
+			i_11 += 1
 		toe[0] += ((0.30 - toe[0]) * wUp)
 		toe[1] += ((((0.90 * (1 - held_2)) - (0.75 * held_2)) - toe[1]) * wUp)
 	if cat.paws:
-		var i_11 = 0
-		while (i_11 < 2):
-			if (cat.paws[i_11][3] > 0):
-				catPaw(P, (12 + (21 * i_11)), (4 * i_11), cat.paws[i_11], toe)
-			i_11 += 1
-	var i_12 = 0
-	while (i_12 < 7):
+		var i_12 = 0
+		while (i_12 < 2):
+			if (cat.paws[i_12][3] > 0):
+				catPaw(P, (12 + (21 * i_12)), (4 * i_12), cat.paws[i_12], toe)
+			i_12 += 1
+	var i_13 = 0
+	while (i_13 < 7):
 		var u_2 = (cat.proud if cat.proud else 0)
-		var j_3 = 0
-		while (j_3 < 2):
-			bT[i_12][j_3] = (TAIL_EASY[i_12][j_3] + ((TAIL_UP[i_12][j_3] - TAIL_EASY[i_12][j_3]) * u_2))
-			j_3 += 1
-		i_12 += 1
+		var j_4 = 0
+		while (j_4 < 2):
+			bT[i_13][j_4] = (TAIL_EASY[i_13][j_4] + ((TAIL_UP[i_13][j_4] - TAIL_EASY[i_13][j_4]) * u_2))
+			j_4 += 1
+		i_13 += 1
 	bTail(TAIL_HOOK, (cat.hook if cat.hook else 0))
 	var rd = (min(1, (s + l)) if (cat.round == null) else cat.round)
 	bTail(TAIL_ROUND, (rd * (1 - hang)))
@@ -2341,6 +2394,10 @@ func catBones(cat = null, t = null) -> Variant:
 	bTail(TAIL_STALK, ((e * 0.6) * (1 - rd)))
 	bTail(TAIL_CURL, (n * cu))
 	bTail(TAIL_BOW, bw)
+	if cat.get("dive"):
+		for v_2 in bT:
+			v_2[0] *= (1 - cat.get("dive"))
+			v_2[1] *= (1 - cat.get("dive"))
 	bTail(TAIL_EASY, cl)
 	var down = min(1, ((rd * (1 - cl)) + k))
 	var wake = (1 - n)
@@ -2349,48 +2406,48 @@ func catBones(cat = null, t = null) -> Variant:
 	var twitch = ((k * sin((cat.t * 7.3))) * (0.5 + (0.5 * sin((cat.t * 1.9)))))
 	var T1 = ((P[4] + ((((0.016 - ((0.056 * s) * (1 - cl))) - (0.038 * l)) - (0.004 * k)) * (1 - (n * cu)))) - ((0.036 * n) * cu))
 	var tail = [[((P[3] - (0.056 * (1 - (n * cu)))) - ((0.029 * n) * cu)), T1, (P[5] + ((0.048 * n) * cu))]]
-	var i_13 = 0
-	while (i_13 < 7):
-		var u_3 = ((i_13 + 0.5) / 7)
+	var i_14 = 0
+	while (i_14 < 7):
+		var u_3 = ((i_14 + 0.5) / 7)
 		var u3 = ((u_3 * u_3) * u_3)
-		var v_2 = bT[i_13]
-		var x_4 = ((-cos(v_2[0])) * cos(v_2[1]))
-		var y_4 = sin(v_2[1])
-		var z_3 = (sin(v_2[0]) * cos(v_2[1]))
-		z_3 += (((1 - down) * (1 - bw)) * (((((0.30 * u_3) * u_3) * sin(((t * 1.9) - (u_3 * 2.6)))) * (0.45 + (0.55 * gait))) + (((0.16 * u_3) * sin((cat.phase - (u_3 * 2.2)))) * gait)))
+		var v_3 = bT[i_14]
+		var x_5 = ((-cos(v_3[0])) * cos(v_3[1]))
+		var y_5 = sin(v_3[1])
+		var z_4 = (sin(v_3[0]) * cos(v_3[1]))
+		z_4 += ((((1 - down) * (1 - bw)) * (1 - (0.85 * (cat.get("dive") if cat.get("dive") else 0)))) * (((((0.30 * u_3) * u_3) * sin(((t * 1.9) - (u_3 * 2.6)))) * (0.45 + (0.55 * gait))) + (((0.16 * u_3) * sin((cat.phase - (u_3 * 2.2)))) * gait)))
 		if (hang > 0):
-			x_4 += (((hang * 0.30) * u_3) * sin(((t * 1.3) - u_3)))
-			z_3 += (((hang * 0.10) * u_3) * (1 + sin((((t * 1.3) + 1.2) - u_3))))
-			y_4 += (((hang * flick) * 0.5) * u3)
+			x_5 += (((hang * 0.30) * u_3) * sin(((t * 1.3) - u_3)))
+			z_4 += (((hang * 0.10) * u_3) * (1 + sin((((t * 1.3) + 1.2) - u_3))))
+			y_5 += (((hang * flick) * 0.5) * u3)
 		else:
 			if (down > 0):
-				y_4 += ((down * (((0.95 * flick) * u3) + (((0.10 * twitch) * u3) * 6))) + (((cat.petAmount if cat.petAmount else 0) * u3) * (0.9 + (0.3 * sin((t * 3.1))))))
-				z_3 += ((down * (((0.42 * curlT) * u3) + ((0.55 * twitch) * u3))) + ((((cat.petAmount if cat.petAmount else 0) * u3) * 0.35) * sin((t * 2.3))))
-		var d = (sqrt(_sq(x_4) + _sq(y_4) + _sq(z_3)) if sqrt(_sq(x_4) + _sq(y_4) + _sq(z_3)) else 1)
-		var q_2 = tail[i_13]
-		var ny = (q_2[1] + ((1.0 * y_4 / d) * CAT_TAIL))
+				y_5 += ((down * (((0.95 * flick) * u3) + (((0.10 * twitch) * u3) * 6))) + (((cat.petAmount if cat.petAmount else 0) * u3) * (0.9 + (0.3 * sin((t * 3.1))))))
+				z_4 += ((down * (((0.42 * curlT) * u3) + ((0.55 * twitch) * u3))) + ((((cat.petAmount if cat.petAmount else 0) * u3) * 0.35) * sin((t * 2.3))))
+		var d = (sqrt(_sq(x_5) + _sq(y_5) + _sq(z_4)) if sqrt(_sq(x_5) + _sq(y_5) + _sq(z_4)) else 1)
+		var q_2 = tail[i_14]
+		var ny = (q_2[1] + ((1.0 * y_5 / d) * CAT_TAIL))
 		if ((hang < 0.02) and (not ((cat.y > 0.3) and (down < 0.5)))):
 			ny = max(0.0175, ny)
-		tail.append([(q_2[0] + ((1.0 * x_4 / d) * CAT_TAIL)), ny, (q_2[2] + ((1.0 * z_3 / d) * CAT_TAIL))])
-		i_13 += 1
+		tail.append([(q_2[0] + ((1.0 * x_5 / d) * CAT_TAIL)), ny, (q_2[2] + ((1.0 * z_4 / d) * CAT_TAIL))])
+		i_14 += 1
 	var O = bO
 	var lo = [9, 9, 9]
 	var hi = [(-9), (-9), (-9)]
-	var f_2 = func(i_14 = null, x_5 = null, y_5 = null, z_4 = null, w_4 = null):
-		var j_4 = (i_14 * 4)
-		O[j_4] = x_5
-		O[(j_4 + 1)] = y_5
-		O[(j_4 + 2)] = z_4
-		O[(j_4 + 3)] = w_4
-	var put = f_2
-	var f_3 = func(x_6 = null, y_6 = null, z_5 = null, r = null):
-		lo[0] = min(lo[0], (x_6 - r))
-		lo[1] = min(lo[1], (y_6 - r))
-		lo[2] = min(lo[2], (z_5 - r))
-		hi[0] = max(hi[0], (x_6 + r))
-		hi[1] = max(hi[1], (y_6 + r))
-		hi[2] = max(hi[2], (z_5 + r))
-	var grow = f_3
+	var f_3 = func(i_15 = null, x_6 = null, y_6 = null, z_5 = null, w_5 = null):
+		var j_5 = (i_15 * 4)
+		O[j_5] = x_6
+		O[(j_5 + 1)] = y_6
+		O[(j_5 + 2)] = z_5
+		O[(j_5 + 3)] = w_5
+	var put = f_3
+	var f_4 = func(x_7 = null, y_7 = null, z_6 = null, r = null):
+		lo[0] = min(lo[0], (x_7 - r))
+		lo[1] = min(lo[1], (y_7 - r))
+		lo[2] = min(lo[2], (z_6 - r))
+		hi[0] = max(hi[0], (x_7 + r))
+		hi[1] = max(hi[1], (y_7 + r))
+		hi[2] = max(hi[2], (z_6 + r))
+	var grow = f_4
 	var ln = ((0.008 * (1 - min(1, (s + n)))) * (1 - l))
 	var rC = ((0.070 - ln) + rib)
 	var rB = ((0.072 - ln) + bel)
@@ -2404,19 +2461,19 @@ func catBones(cat = null, t = null) -> Variant:
 	grow.call(P[9], P[10], P[11], rB)
 	grow.call(P[3], P[4], P[5], rH)
 	var nc = (n * cu)
-	put.call(4, ((P[0] + (0.030 * (1 - nc))) + (0.026 * nc)), (P[1] + (0.026 * (1 - (0.6 * n)))), (P[2] + (0.026 * nc)), (0.058 - (0.006 * n)))
+	put.call(4, ((P[0] + (0.030 * (1 - nc))) + (0.026 * nc)), (P[1] + ((0.026 * (1 - (0.6 * n))) * (1 - (0.8 * (cat.get("dive") if cat.get("dive") else 0))))), (P[2] + (0.026 * nc)), (0.058 - (0.006 * n)))
 	put.call(5, ((P[6] + ((((-0.030) * cn) + (0.022 * sn)) * (1 - nc))) + (((-0.030) * X[0]) * nc)), ((P[7] + ((((-0.030) * sn) - (0.022 * cn)) * (1 - nc))) - (0.010 * nc)), (P[8] - ((0.030 * X[2]) * nc)), 0.036)
 	put.call(6, P[6], P[7], P[8], 0)
 	put.call(7, X[0], X[1], X[2], (0.30 + (cat.earR if cat.earR else 0)))
 	put.call(8, Y[0], Y[1], Y[2], (0.30 + (cat.earL if cat.earL else 0)))
 	put.call(9, Z[0], Z[1], Z[2], (free_ + ((1 - min(1, ((s + l) + n))) * (1 - free_))))
 	grow.call(P[6], P[7], P[8], 0.108)
-	var i_15 = 0
-	while (i_15 < 2):
-		var o_6 = (12 + (21 * i_15))
-		var b_3 = (10 + (9 * i_15))
-		var tz = (((-0.25) * wUp) if (i_15 == 0) else 0)
-		var q_3 = (func(j_5 = null): return [P[(o_6 + j_5)], P[((o_6 + j_5) + 1)], P[((o_6 + j_5) + 2)]])
+	var i_16 = 0
+	while (i_16 < 2):
+		var o_7 = (12 + (21 * i_16))
+		var b_3 = (10 + (9 * i_16))
+		var tz = (((-0.25) * wUp) if (i_16 == 0) else 0)
+		var q_3 = (func(j_6 = null): return [P[(o_7 + j_6)], P[((o_7 + j_6) + 1)], P[((o_7 + j_6) + 2)]])
 		var S = q_3.call(0)
 		var E = q_3.call(3)
 		var F = q_3.call(6)
@@ -2424,8 +2481,8 @@ func catBones(cat = null, t = null) -> Variant:
 		var K = q_3.call(12)
 		var OK = q_3.call(15)
 		var PH = q_3.call(18)
-		var f2 = [(F[0] + (0.020 * toe[(4 * i_15)])), ((F[1] - 0.001) + (0.020 * toe[((4 * i_15) + 1)])), (F[2] + (0.020 * tz))]
-		var h2 = [(PH[0] + (0.024 * toe[((4 * i_15) + 2)])), ((PH[1] - 0.001) + (0.024 * toe[((4 * i_15) + 3)])), PH[2]]
+		var f2 = [(F[0] + (0.020 * toe[(4 * i_16)])), ((F[1] - 0.001) + (0.020 * toe[((4 * i_16) + 1)])), (F[2] + (0.020 * tz))]
+		var h2 = [(PH[0] + (0.024 * toe[((4 * i_16) + 2)])), ((PH[1] - 0.001) + (0.024 * toe[((4 * i_16) + 3)])), PH[2]]
 		put.call(b_3, S[0], S[1], S[2], (0.028 - (0.014 * s)))
 		put.call((b_3 + 1), E[0], E[1], E[2], 0)
 		put.call((b_3 + 2), F[0], F[1], F[2], 0)
@@ -2444,27 +2501,27 @@ func catBones(cat = null, t = null) -> Variant:
 		grow.call(OK[0], OK[1], OK[2], 0.017)
 		grow.call(PH[0], PH[1], PH[2], 0.017)
 		grow.call(h2[0], h2[1], h2[2], 0.015)
-		var f_4 = func(j_6 = null, pts = null, rs = null):
-			var x_7 = 0
-			var y_7 = 0
-			var z_6 = 0
+		var f_5 = func(j_7 = null, pts = null, rs = null):
+			var x_8 = 0
+			var y_8 = 0
+			var z_7 = 0
 			for p in pts:
-				x_7 += p[0]
-				y_7 += p[1]
-				z_6 += p[2]
-			x_7 = 1.0 * x_7 / pts.size()
-			y_7 = 1.0 * y_7 / pts.size()
-			z_6 = 1.0 * z_6 / pts.size()
+				x_8 += p[0]
+				y_8 += p[1]
+				z_7 += p[2]
+			x_8 = 1.0 * x_8 / pts.size()
+			y_8 = 1.0 * y_8 / pts.size()
+			z_7 = 1.0 * z_7 / pts.size()
 			var r_2 = 0
 			var m_2 = 0
 			while (m_2 < pts.size()):
-				r_2 = max(r_2, (sqrt(_sq((pts[m_2][0] - x_7)) + _sq((pts[m_2][1] - y_7)) + _sq((pts[m_2][2] - z_6))) + rs[m_2]))
+				r_2 = max(r_2, (sqrt(_sq((pts[m_2][0] - x_8)) + _sq((pts[m_2][1] - y_8)) + _sq((pts[m_2][2] - z_7))) + rs[m_2]))
 				m_2 += 1
-			put.call(j_6, x_7, y_7, z_6, r_2)
-		var ball = f_4
-		ball.call((37 + i_15), [S, E, F, f2], [0.032, 0.022, 0.018, 0.015])
-		ball.call((39 + i_15), [HH, K, OK, PH, h2], [0.054, 0.042, 0.018, 0.018, 0.015])
-		i_15 += 1
+			put.call(j_7, x_8, y_8, z_7, r_2)
+		var ball = f_5
+		ball.call((37 + i_16), [S, E, F, f2], [0.032, 0.022, 0.018, 0.015])
+		ball.call((39 + i_16), [HH, K, OK, PH, h2], [0.054, 0.042, 0.018, 0.018, 0.015])
+		i_16 += 1
 	if cat.get("hat"):
 		var e_2 = hatSwing(cat, X, Y, Z, P, t)
 		O[27] = 1
@@ -2476,19 +2533,19 @@ func catBones(cat = null, t = null) -> Variant:
 	var by = 0
 	var bz = 0
 	var br2 = 0
-	var i_16 = 0
-	while (i_16 < 8):
-		var p_2 = tail[i_16]
-		put.call((28 + i_16), p_2[0], p_2[1], p_2[2], ((0.0190 - ((0.0030 * i_16) / 7)) - (0.0070 * pow((1.0 * i_16 / 7), 4))))
+	var i_17 = 0
+	while (i_17 < 8):
+		var p_2 = tail[i_17]
+		put.call((28 + i_17), p_2[0], p_2[1], p_2[2], ((0.0190 - ((0.0030 * i_17) / 7)) - (0.0070 * pow((1.0 * i_17 / 7), 4))))
 		grow.call(p_2[0], p_2[1], p_2[2], 0.022)
 		bx += (1.0 * p_2[0] / 8)
 		by += (1.0 * p_2[1] / 8)
 		bz += (1.0 * p_2[2] / 8)
-		i_16 += 1
-	var i_17 = 0
-	while (i_17 < 8):
-		br2 = max(br2, sqrt(_sq((tail[i_17][0] - bx)) + _sq((tail[i_17][1] - by)) + _sq((tail[i_17][2] - bz))))
 		i_17 += 1
+	var i_18 = 0
+	while (i_18 < 8):
+		br2 = max(br2, sqrt(_sq((tail[i_18][0] - bx)) + _sq((tail[i_18][1] - by)) + _sq((tail[i_18][2] - bz))))
+		i_18 += 1
 	put.call(36, bx, by, bz, (br2 + 0.022))
 	var G = 0.010
 	put.call(41, (lo[0] - G), (lo[1] - G), (lo[2] - G), (cat.happy if cat.happy else 0))
@@ -2498,11 +2555,11 @@ func catBones(cat = null, t = null) -> Variant:
 	var sa = O[173]
 	var cp = O[174]
 	var sp = O[175]
-	var f_5 = func(x_8 = null, y_8 = null, z_7 = null):
-		var u_4 = ((cp * x_8) - (sp * (y_8 - 0.17)))
-		var v_3 = (((sp * x_8) + (cp * (y_8 - 0.17))) + 0.17)
-		return [((cat.x + (ca * u_4)) - (sa * z_7)), (cat.y + v_3), ((cat.z + (sa * u_4)) + (ca * z_7))]
-	var world = f_5
+	var f_6 = func(x_9 = null, y_9 = null, z_8 = null):
+		var u_4 = ((cp * x_9) - (sp * (y_9 - 0.17)))
+		var v_4 = (((sp * x_9) + (cp * (y_9 - 0.17))) + 0.17)
+		return [((cat.x + (ca * u_4)) - (sa * z_8)), (cat.y + v_4), ((cat.z + (sa * u_4)) + (ca * z_8))]
+	var world = f_6
 	var mid = world.call((1.0 * (lo[0] + hi[0]) / 2), (1.0 * (lo[1] + hi[1]) / 2), (1.0 * (lo[2] + hi[2]) / 2))
 	var rad = ((0.5 * sqrt(_sq((hi[0] - lo[0])) + _sq((hi[1] - lo[1])) + _sq((hi[2] - lo[2])))) + G)
 	put.call(44, mid[0], mid[1], mid[2], (rad * rad))
@@ -2522,6 +2579,7 @@ func catPut(cat = null, place = null, pose = null, wait = 30) -> Variant:
 		cat.dunks = null
 		cat.paws = null
 		cat.leapSpin = 0
+		cat.dive = 0
 	cat.x = p.get("at")[0]
 	cat.y = p.get("at")[1]
 	cat.z = p.get("at")[2]
@@ -2578,6 +2636,8 @@ func catPut(cat = null, place = null, pose = null, wait = 30) -> Variant:
 		cat.a = p.get("face")
 	return null
 func catSend(cat = null, place = null, you = null) -> Variant:
+	if (cat.heeds and (cat.still < 0.12)):
+		return false
 	if (cat.mode != "rest"):
 		return false
 	if (place == "you"):
@@ -2596,15 +2656,7 @@ func catSend(cat = null, place = null, you = null) -> Variant:
 	cat.purr = 0
 	cat.tries = 0
 	return true
-var DUNKS = {"spin": {"spot": "dunk", "wait": "dunk0", "way": [["dunkA", "walk"], ["dunk", "jump"], ["door", "fall"]], "turn": true, "slam": true, "pitch": 0.50, "sh": [(-0.052), (-0.016)]}, "chair": {"spot": "dunkC", "wait": "stool", "warm": "stoolA", "way": [["dunkC", "jump"], ["door", "fall"]], "slam": false, "pitch": 0.35, "sh": [(-0.056), (-0.010)]}, "shelf": {"spot": "dunkS", "wait": "top3", "way": [["dunkS", "jump"], ["door", "fall"]], "slam": true, "pitch": (-0.25), "sh": [(-0.082), 0.066]}}
-var RIM = {"x": 0, "y": 1.72, "z": 2.125, "r": 0.105, "wall": 2.262}
-var LEAP_G = 9.8
-var SLAM_CROUCH = 0.24
-var SWING = 7.5
-var GRIP = 0.35
-var REACH = 0.164
-var SHX = 0.098
-var SHY = 0.184
+var DUNKS = {"spin": {"spot": "dunk", "wait": "dunk0", "way": [["dunkA", "walk"], ["dunk", "jump"], ["door", "fall"]], "turn": true, "slam": true, "pitch": 0.50, "sh": [(-0.052), (-0.016)]}, "chair": {"spot": "dunkC", "wait": "dunkR", "way": [["stoolA", "walk"], ["stool", "jump"], ["dunkC", "jump"], ["dunkB", "walk"], ["door", "walk"]], "dives": true}, "shelf": {"spot": "dunkS", "wait": "top3", "way": [["dunkS", "jump"], ["door", "fall"]], "slam": true, "pitch": (-0.25), "sh": [(-0.082), 0.066]}}
 func slamAt(s = null, t = null) -> Variant:
 	var phi = ((s.get("phi0") * exp((1.0 * (-t) / s.get("fade")))) * cos((SWING * t)))
 	var pitch = (HALF + phi)
@@ -2652,6 +2704,69 @@ func slamPlan(cat = null, g = null) -> Variant:
 	s.v0 = sqrt(((2 * LEAP_G) * top))
 	s.T = ((1.0 * s.get("v0") / LEAP_G) + sqrt((1.0 * (2 * (top - rise)) / LEAP_G)))
 	return s
+var DIVE = {"crouch": 0.17, "over": 0.62, "net": 0.30, "drag": 22}
+var MID = 0.17
+func diveStep(cat = null, g = null, dt = null) -> Variant:
+	if (not g.get("dive")):
+		var c0 = (g.get("from")[1] + MID)
+		var v0 = sqrt(((2 * LEAP_G) * ((RIM.get("y") + DIVE.get("over")) - c0)))
+		var T = ((1.0 * v0 / LEAP_G) + sqrt((1.0 * (2 * DIVE.get("over")) / LEAP_G)))
+		var a = atan2((RIM.get("z") - g.get("from")[2]), (RIM.get("x") - g.get("from")[0]))
+		var x = (RIM.get("x") - (0.020 * cos(a)))
+		var z = (RIM.get("z") - (0.020 * sin(a)))
+		g.dive = {"v0": v0, "T": T, "to": [x, z], "vx": (1.0 * (x - g.get("from")[0]) / T), "vz": (1.0 * (z - g.get("from")[2]) / T), "a": a, "t": 0, "x": g.get("from")[0], "y": c0, "z": g.get("from")[2], "vy": v0, "face": cat.a}
+	var s = g.get("dive")
+	g.t += dt
+	if (_n(g.get("t")) < _n(DIVE.get("crouch"))):
+		cat.sit = catEase(cat.sit, 0.5, 14, dt)
+		cat.land = ((0.9 * smooth01((g.get("t") / 0.10))) / (1 - min(0.5, (dt * 7))))
+		cat.pitch = catEase(cat.pitch, 0.35, 12, dt)
+		return null
+	var left = min(dt, (g.get("t") - DIVE.get("crouch")))
+	while (left > 1e-9):
+		var h = min(left, (1.0 * 1 / 480))
+		left -= h
+		s.t += h
+		if (((_n(s.get("vy")) < 0) and (_n(s.get("y")) < (RIM.get("y") + 0.10))) and (_n(s.get("y")) > (RIM.get("y") - DIVE.get("net")))):
+			var k = exp(((-h) * DIVE.get("drag")))
+			s.vx = ((s.get("vx") * k) + (((s.get("to")[0] - s.get("x")) * (1 - k)) * 4))
+			s.vz = ((s.get("vz") * k) + (((s.get("to")[1] - s.get("z")) * (1 - k)) * 4))
+		s.x += (s.get("vx") * h)
+		s.z += (s.get("vz") * h)
+		s.y += ((s.get("vy") * h) - (((0.5 * LEAP_G) * h) * h))
+		s.vy -= (LEAP_G * h)
+	var down = (0 if (_n(s.get("vy")) >= 0) else max(0, (((RIM.get("y") - DIVE.get("net")) - 0.06) - s.get("y"))))
+	var flat = smooth01((down / 0.95))
+	var along = atan2(s.get("vy"), sqrt(_sq(s.get("vx")) + _sq(s.get("vz"))))
+	var dives = max((-1.52), min(1.15, along))
+	cat.pitch = catEase(cat.pitch, (dives + (((-0.22) - dives) * flat)), (14 if (_n(s.get("t")) < 0.2) else 34), dt)
+	cat.a = ((s.get("a") - (catWrap((s.get("a") - s.get("face"))) * (1 - smooth01(((s.get("t") - 0.08) / 0.26))))) + (catWrap((PI - s.get("a"))) * smooth01((down / 0.45))))
+	cat.air = smooth01((s.get("t") / 0.09))
+	cat.sit = catEase(cat.sit, 0, 16, dt)
+	cat.nod = catEase((cat.nod if cat.nod else 0), 0, 12, dt)
+	cat.head = catEase(cat.head, 0, 12, dt)
+	var tuck = (smooth01(((s.get("t") - 0.25) / 0.3)) * (1 - smooth01((down / 0.5))))
+	cat.dive = tuck
+	cat.paws = ([[(SHX + 0.150), 0.150, 0.026, tuck], [(SHX + 0.150), 0.150, (-0.026), tuck]] if (tuck > 0) else null)
+	cat.x = s.get("x")
+	cat.z = s.get("z")
+	cat.y = (s.get("y") - MID)
+	g.u = min(1, (s.get("t") / (s.get("T") - 0.073)))
+	if ((_n(g.get("u")) >= 1) and (cat.place != g.get("to"))):
+		cat.place = g.get("to")
+	if (cat.y <= 0):
+		cat.y = 0
+		cat.land = 1
+		cat.dive = 0
+		cat.paws = null
+		CAT_PLACES.get("here").at = [cat.x, 0, cat.z]
+		cat.place = "here"
+		cat.leg = null
+		cat.dunks = null
+		cat.speed = 0
+	return null
+func catWrap(a = null) -> Variant:
+	return atan2(sin(a), cos(a))
 func slamPaws(cat = null, s = null, w = null) -> Variant:
 	var cp = cos(cat.pitch)
 	var sp = sin(cat.pitch)
@@ -2682,7 +2797,6 @@ func slamPaws(cat = null, s = null, w = null) -> Variant:
 		p[3] = w
 		i += 1
 	return null
-var LEAP_TURN = [0.10, 0.88]
 var WARM = 1.5
 func catWarm(cat = null) -> Variant:
 	if (cat.mode != "rest"):
@@ -2717,6 +2831,9 @@ func catLeap(cat = null) -> Variant:
 	if CAT_PLACES[cat.place].get("top"):
 		return {"u": 1, "hangs": (((not (not g)) and (not (not g.get("slam")))) and (_n(g.get("slam").get("hung")) >= 0))}
 	return ({"u": (g.get("u") if g.get("u") else 0), "hangs": false} if ((g and (g.get("how") == "jump")) and CAT_PLACES[g.get("to")].get("top")) else null)
+func catNet(cat = null) -> Variant:
+	var s = (cat.leg.get("dive") if ((cat.mode == "go") and cat.leg) else null)
+	return ((smooth01((((RIM.get("y") + 0.34) - s.get("y")) / 0.14)) * (1 - smooth01(((1.34 - s.get("y")) / 0.28)))) if (s and (_n(s.get("vy")) < 0)) else 0)
 func catJaws(cat = null) -> Variant:
 	var n = (cat.get("noseAt") if ((cat.get("noseAt") and (sqrt(_sq((cat.get("noseAt")[0] - cat.x)) + _sq((cat.get("noseAt")[2] - cat.z))) < 0.45)) and (abs((cat.get("noseAt")[1] - cat.y)) < 0.6)) else catFace(cat))
 	var a = (cat.a + (cat.head if cat.head else 0))

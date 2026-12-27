@@ -1,8 +1,8 @@
 name: Contributors
 
 # Keeps the names on the room's contributors' board (src/qml/room/Contributors.qml)
-# as GitHub lists them: after every merge and once a week. The next release
-# carries them. Nothing is committed unless the list has changed.
+# in the order of the lines they added: after every merge and once a week. The next release
+# carries them. The day of the last count goes with the names: the board shows it.
 on:
   push:
     branches: [main]
@@ -23,11 +23,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Ask GitHub
+          fetch-depth: 0        # (the lines are counted in the history)
+      - name: Count
         env:
           GITHUB_TOKEN: ${{ github.token }}
         # (no answer, or an empty one: the list stays as it is until the next time)
-        run: node scripts/contributors.mjs || echo "::warning::GitHub gave no list; the present one stays."
+        run: node scripts/contributors.mjs || echo "::warning::The names could not be counted; the present ones stay."
       - name: Commit the list if it has changed
         run: |
           set -euo pipefail
@@ -35,5 +36,5 @@ jobs:
           if git diff --cached --quiet; then exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Contributors' board: the list as GitHub has it"
+          git commit -m "Contributors' board: counted again"
           git push origin HEAD:main

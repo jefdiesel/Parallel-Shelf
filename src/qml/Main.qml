@@ -3143,12 +3143,25 @@ Item {
         objectName: "shelf.room"
         anchors.fill: parent
         active: root.roomOpen
+        // Reading the room's file takes seconds, at every opening where compiled files are not kept: not in this window's own
+        // time, or it stands still meanwhile and the pointer spins.
+        asynchronous: true
         source: "room/Room.qml"
         onLoaded: {
             item.privacy = library.privacy
             item.shelf = root
             item.forceActiveFocus()
         }
+    }
+
+    // Until the room is there: its ground, and the name.
+    Rectangle {
+        objectName: "shelf.roomComing"
+        anchors.fill: parent
+        visible: room3d.active && room3d.status === Loader.Loading
+        color: "#152521"
+        Text { anchors.centerIn: parent; text: "Parallel Shelf"; color: "#F5F5EF"; font.family: "Georgia"; font.pixelSize: 30 }
+        MouseArea { anchors.fill: parent }
     }
 
     // Dims the shelf behind a panel. A click outside the panel closes it.

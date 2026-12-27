@@ -48,7 +48,7 @@ Item {
 
     // An open card has its own part of the room behind it. One picture at a time, and none while no card is open.
     readonly property var views: ({ shelves: "shelves", mine: "shelves", desk: "desk", pc: "desk", wiki: "desk", node: "desk", requests: "desk", chair: "chair", yours: "chair", walkman: "chair",
-                                    easel: "easel", studio: "easel", collection: "easel", delivery: "hatch", darts: "darts" })      // (the contributors' board hangs by the door, behind you there: its card is over the room as it is)
+                                    studio: "easel", collection: "easel", delivery: "hatch", darts: "darts" })      // (the contributors' board hangs by the door, behind you there: its card is over the room as it is)
     readonly property alias view: viewImage
     Image {
         id: viewImage
@@ -83,7 +83,8 @@ Item {
             objectName: "still." + modelData[0]
             x: at.x - width / 2; y: at.y - height / 2; width: 7; height: 7
             visible: !still.room.panel && still.inView(at)
-            color: still.room.signal; opacity: lit ? 1 : 0.72
+            color: still.room.signal; opacity: lit ? 1 : 0.5
+            Behavior on opacity { NumberAnimation { duration: 180 } }
             Rectangle { anchors.centerIn: parent; width: parent.lit ? 21 : 13; height: width; color: "transparent"; border.color: still.room.signal; opacity: parent.lit ? 0.9 : 0.35 }
         }
     }

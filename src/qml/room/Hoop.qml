@@ -59,8 +59,10 @@ Item {
     // while she dunks: where the ball is carried, and then the ball itself, coming down through the net
     property var carried: null
     property var loose: null
+    property real opens: 0                      // she goes through the ring herself: so wide the net stands open round her
     onCarriedChanged: place()
     function dunked(slam) { carried = null; loose = Game.newBall([Game.RING.x, Game.RING.y + 0.06, Game.RING.z], slam ? Game.SLAM : Game.DROP); if (room) room.sound("dart") }
+    function dropped(at) { carried = null; opens = 0; loose = Game.newBall(at, [-0.7, 0.5, -0.5]) }      // (on her feet again she lets go of it, and it rolls away)
     function falls(b, dt) {                     // a step of its way, with what is heard of it
         quietFor += dt; Game.ballStep(b, dt)
         for (const n of b.news.splice(0)) if (room && n[0] !== "net" && n[1] > 0.22 && quietFor > 0.09) { quietFor = 0; room.sound("dart") }
@@ -71,7 +73,7 @@ Item {
     readonly property var paws: [eye.x + 0.06, 0.24, eye.z + 0.36]          // (where you cannot look while you stand here)
     onHandChanged: place()
     function show(p, net) { ballAt = Qt.vector4d(p[0], p[1], p[2], net) }
-    function place() { if (carried) show(carried, 0); else if (loose) return; else if (!shown) ballAt = rest; else if (!ball && !coming) show(yours ? hand : paws, 0) }
+    function place() { if (carried) show(carried, 2.4 * opens); else if (loose) return; else if (!shown) ballAt = rest; else if (!ball && !coming) show(yours ? hand : paws, 0) }
     onShownChanged: {
         held = -1; draw = 0; loose = null
         if (!shown) { if (ball && !counted) { for (let i = 0; i < 400 && !Game.settled(ball); i++) Game.ballStep(ball, 1 / 60); count() } keyed = false; talk.hush(); ball = null; coming = null; counted = false; wait = 0.4 }      // (one on its way when you leave gets there)

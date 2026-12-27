@@ -51,6 +51,14 @@ test("mining, errors and the log are put in plain words", () => {
   assert.equal(node.logLine("2026-12-19T21:25:48Z  INFO a: b").grade, "")
   assert.deepEqual(node.logLine("no time here"), { at: "", grade: "", says: "no time here" })
 })
+test("a node that has every block and is not online yet says so, and for how long", () => {
+  const at = (o) => ({ state: "Bootstrapping", now: 70000, tipSlot: 69900, tick: 1000, ...o })
+  assert.equal(node.settling(at({})), true)
+  assert.equal(node.settling(at({ tipSlot: 60000 })), false, "blocks are missing")
+  assert.equal(node.settling(at({ state: "Online" })), false)
+  assert.equal(node.settling(at({ now: -1 })), false); assert.equal(node.settling(at({ tipSlot: 0 })), false); assert.equal(node.settling(null), false)
+  assert.equal(node.settlesIn(0, 5), 0); assert.equal(node.settlesIn(1000, 1000), 60); assert.equal(node.settlesIn(1000, 1000 + 45 * 60000), 15); assert.equal(node.settlesIn(1000, 1000 + 90 * 60000), 0)
+})
 test("how far the node has come, step by step", () => {
   const some = { waiting: 1, total: "5" }, none = { waiting: 0, total: "0" }, old = { total: "5", notes: 1 }, young = { total: "0", notes: 0 }
   for (const s of ["off", "away", "stopping", ""]) assert.equal(node.laneOf(s, "5", old, some), -1)

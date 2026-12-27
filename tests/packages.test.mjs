@@ -249,7 +249,7 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   // Cancelled only: a private download (Stop in its popup), a cover (stopDownload),
   // and one over the size limit.
   assert.equal(library.match(/"storage_module", "downloadCancel"/g).length, 3)
-  assert.match(library, /property bool privacy: true/)
+  assert.match(library, /property bool privacy: false/)
   assert.match(library, /function cancelPrivate\(cid, why\) \{\n\s+call\("storage_module", "downloadCancel"/)
   const main = readFileSync(new URL("../src/qml/Main.qml", import.meta.url), "utf8")
   const bookcase = readFileSync(new URL("../src/qml/Bookcase.qml", import.meta.url), "utf8")
@@ -888,7 +888,7 @@ test("the two extras are pinned, and the app says how large they are", () => {
   const voice = readFileSync(new URL("../core/src/recorded_voice.h", import.meta.url), "utf8")
   const room = readFileSync(new URL("../src/qml/room/Room.qml", import.meta.url), "utf8")
   assert.match(extras, /"https:\/\/github\.com\/uNexpectedR\/Parallel-Shelf\/releases\/download\/extras-\d+\/"/)
-  const window = extras.match(/"room-window-macos-arm64\.tar\.xz", "[0-9a-f]{64}", (\d+)/), said = room.match(/property int getSize: (\d+)/)
+  const window = extras.match(/"room-window-macos-arm64-\d+\.tar\.xz", "[0-9a-f]{64}", (\d+)/), said = room.match(/property int getSize: (\d+)/)
   assert.equal(Number(said[1]), Math.round(window[1] / 1e6))
   const sound = voice.match(/"bagira-serbian-voice\.zip",\s*"[0-9a-f]{64}",\s*(\d+)/)
   assert.ok(room.includes("Her voice, about " + Math.round(sound[1] / 1e6) + " MB"))

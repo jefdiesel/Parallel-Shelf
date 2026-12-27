@@ -62,8 +62,8 @@ Parallel Shelf opens in the doorway of a room. Choose a place from the list, or 
 | System | This machine's own Logos blockchain node, the list of your books, and the log |
 | The hatch | Books you asked for arrive here |
 | Requests | A board for notes: ask other readers for a book |
-| Paint station | An easel. Paint freely, or follow a lesson in **Learn to draw** |
-| The collection, The most liked picture | Pictures readers shared, and the one most readers like |
+| The Art | The easel and the pictures by the door open one page: paint freely, follow a lesson in **Learn to draw**, and see the pictures readers shared |
+| The most liked picture | The picture most readers like |
 | Darts, Bagira's hoop | Play alone or against Bagira. A finished game of 501 can go on the leaderboard |
 | Privacy switch, Party switch | [Privacy](#covers-and-privacy), and music with lights |
 
@@ -73,11 +73,12 @@ Parallel Shelf opens in the doorway of a room. Choose a place from the list, or 
 | --- | --- |
 | `W` `A` `S` `D`, and the mouse | Walk and look |
 | `E` | Use what you look at |
-| `1`–`6` | Go to a place |
+| `1`–`5` | Go to a place |
 | `G`, `F` | Throw the wool, throw a treat |
 | `Shift`, `Space` | Walk slowly, jump |
 | `−` `+` | How fast you look around |
-| `M` | Mute Bagira, or hear her again |
+| `M` | Mute every sound, or turn them on again |
+| `V` | Choose the view, also while you walk |
 | `Esc` | Back, or close |
 
 ### Three views
@@ -173,7 +174,7 @@ On the bookcases, opening a book fetches it directly. To get one privately there
 
 ### Covers and privacy
 
-The **Privacy** switch, in the doorway, by the door of the room and in the List of Books under **Settings**, is about covers. Whoever sends you a cover can see your address. So with the switch on, as it comes, no single cover is fetched: small covers come in packs of up to 100 through the mixnet, and until then you see a card with the title. When you share a book on, its small cover goes along in a pack of your own, so it stays available when the first sharer is offline. If the mixnet is switched off in Logos Storage on your computer (its setting `mix-enabled`), the List of Books and the download question say so. Off, covers and packs are fetched the direct way. A whole book is never fetched just for its cover.
+The **Privacy** switch, in the doorway, by the door of the room and in the List of Books under **Settings**, is about covers. Whoever sends you a cover can see your address. It is off until you switch it on (if you used an earlier version and never touched it, it stays on). With it on, no single cover is fetched: small covers come in packs of up to 100 through the mixnet, and until then you see a card with the title. When you share a book on, its small cover goes along in a pack of your own, so it stays available when the first sharer is offline. If the mixnet is switched off in Logos Storage on your computer (its setting `mix-enabled`), the List of Books and the download question say so. Off, covers and packs are fetched the direct way. A whole book is never fetched just for its cover.
 
 ### Edit
 

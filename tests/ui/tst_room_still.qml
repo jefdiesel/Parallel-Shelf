@@ -335,29 +335,38 @@ Item {
             verify(!room.covered && !reader.shelf.reading)
             compare(room.panel, "wiki")
         }
-        // From every number along the top a thin line shows where that place is in the picture. Faint at rest; the one of what you
-        // point at lights up, in the picture, along the top or in the menu, and the name of the thing comes up only then.
-        function test_a_gold_line_leads_to_every_number() {
+        // The numbers along the top belong to the still view: gold lines join them to its button, folded or open, in a wide
+        // window and in a narrow one. What you point at lights its way; with another view chosen the lines are gone.
+        function test_gold_lines_join_the_numbers_to_the_still_view() {
             var reader = start("ready"), room = reader.shelf.roomView.item
             tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
-            var still = find(room, "stillView").item, keys = ["shelves", "desk", "chair", "easel"]
+            var still = find(room, "stillView").item, rail = find(room, "still.rail"), frame = find(room, "hero.room"), end = find(room, "still.rail.end"), keys = ["shelves", "desk", "chair", "easel"]
             compare(still.guides.map(function (g) { return g.key }), keys)
+            function joined(what) {
+                verify(rail.visible && rail.opacity === 1, what)
+                keys.forEach(function (k) { var g = find(room, "still.guide." + k), n = find(room, "nav." + k), at = n.mapToItem(still, n.numberAt, 0); verify(Math.abs(g.head.x - at.x) < 1, what + ": " + k + " hangs from its number"); verify(g.head.x <= rail.turn + 1, what + ": and leads on to the right") })
+                var at = frame.mapToItem(still, 0, 0), x = end.x + end.width / 2, y = end.y + end.height / 2
+                verify(x >= at.x - 1 && x <= at.x + frame.width && y >= at.y - 1 && y <= at.y + frame.height && (Math.abs(x - at.x) <= 1 || Math.abs(y - at.y) <= 1), what + ": it ends on the button's edge: " + [x, y, at.x, at.y])
+            }
             mouseMove(room, 5, room.height / 2)
-            keys.forEach(function (k) {
-                var g = find(room, "still.guide." + k), n = find(room, "nav." + k), at = n.mapToItem(still, n.numberAt, 0)
-                verify(g.visible, k); verify(Math.abs(g.head.x - at.x) < 1, k + " begins under its number")
-                tryVerify(function () { return g.opacity < 0.3 }, 2000, k + " is faint at rest")
-            })
+            tryVerify(function () { return frame.lift === 0 }, 3000); compare(frame.height, frame.folded, "the choice of views is folded")
+            compare(find(room, "hero.room.now").text, "Static view")
+            joined("folded")
             verify(!find(room, "still.name").visible || find(room, "still.name").opacity === 0, "no name without the pointer")
             var lit = function () { return keys.filter(function (k) { return find(room, "still.guide." + k).lit }).join() }
             compare(lit(), "")
-            keys.forEach(function (k) { var n = find(room, "nav." + k); mouseMove(n, n.width / 2, n.height / 2); compare(lit(), k, "at its number"); })
+            keys.forEach(function (k) { var n = find(room, "nav." + k); mouseMove(n, n.width / 2, n.height / 2); compare(lit(), k, "at its number"); verify(rail.lit) })
             mouseMove(room, 5, room.height / 2)
             still.aim = "node"; compare(lit(), "desk", "at a thing on the desk"); verify(find(room, "still.name").visible)
             still.aim = ""; compare(lit(), "")
-            var frame = find(room, "hero.room")
-            tryVerify(function () { return frame.lift === 0 }, 3000); compare(frame.height, frame.folded, "the choice of views is folded")
-            verify(frame.opacity < 0.6, "and faded"); compare(find(room, "hero.room.now").text, "Static view")
+            frame.touched = true; tryCompare(frame, "lift", 1, 3000); joined("open"); frame.touched = false
+            var was = reader.width
+            reader.width = 1700; wait(50); joined("wide"); verify(rail.beside, "in from the left"); reader.width = was; wait(50)
+            room.panel = "contributors"; verify(!rail.visible, "not over a page"); room.panel = ""
+            tryVerify(function () { return rail.visible }, 3000)
+            reader.shelf.library.roomWindow = true
+            if (room.roomKind !== "still") verify(!rail.visible, "another view: no lines")
+            reader.shelf.library.roomWindow = false
         }
         // In the still view nobody walks: a page the menu brought up closes to the doorway, not to a picture you are stuck at.
         function test_a_page_closes_to_the_doorway_data() { return ["shelves", "desk", "chair", "easel"].map(function (p) { return { tag: p } }) }

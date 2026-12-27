@@ -4143,7 +4143,7 @@ Item {
         anchors.fill: parent
         active: root.still
         sourceComponent: Still { room: root; picture: doorway; words: door; numbers: navNumbers; numbersAt: nav.x * 7.3 + nav.y;          // (not with its width: it ends at the right, so the two would cancel out)
-                              clearFrom: roomKinds.x - 8; clearTo: roomKinds.y + roomKinds.folded + 10; more: [tourWords, leftWords]; moreAt: bagira.x + leftWords.x + leftWords.visible + bagira.y + tourWords.x + tourWords.y + tourWords.width + tourWords.height; glows: door.glows }
+                              buttonTop: roomKinds.y; button: Qt.point(roomKinds.x, roomKinds.y + roomKinds.folded * (1 - roomKinds.lift) / 2 + roomKinds.lift * (roomKinds.folded + (door.low ? 21 : 26))); more: [tourWords, leftWords]; moreAt: bagira.x + leftWords.x + leftWords.visible + bagira.y + tourWords.x + tourWords.y + tourWords.width + tourWords.height; glows: door.glows }
     }
 
     Darts {
@@ -4269,7 +4269,7 @@ Item {
                 Row {
                     id: nr
                     anchors.verticalCenter: parent.verticalCenter; spacing: 8
-                    Label { id: number; text: Lang.t(parent.parent.modelData[1]); color: parent.parent.on || parent.parent.pointed || (stillView.item && stillView.item.guided === parent.parent.modelData[0]) ? root.signal : root.grey }
+                    Label { id: number; text: Lang.t(parent.parent.modelData[1]); color: parent.parent.on || parent.parent.pointed || (root.roomKind === "still" && !root.panel) ? root.signal : root.grey }
                     Label { text: Lang.t(parent.parent.modelData[2]); visible: root.width >= 1060 || parent.parent.on; color: parent.parent.on || nh.hovered ? root.paper : root.fog }      // (in a narrow window the numbers do, or they run into the name on the left)
                 }
                 Rectangle { y: 28; height: 2; color: root.signal; width: parent.on ? parent.width : nh.hovered ? 16 : 0        // it draws itself under the place you are at
@@ -5062,8 +5062,8 @@ Item {
         Timer { id: kindsLinger; interval: 300 }
         Timer { interval: 6000; running: roomKinds.touched; onTriggered: roomKinds.touched = false }
         width: kindRows.width; height: folded + Math.round(kindRows.height * lift); clip: true
-        color: root.thin(root.ink, 0.72 + 0.2 * lift); border.color: root.outline
-        enabled: door.shown; opacity: door.opacity * (0.5 + 0.5 * lift); visible: opacity > 0.01 && !root.filming
+        color: root.thin(root.ink, 0.72 + 0.2 * lift); border.color: root.roomKind === "still" ? root.signal : root.outline
+        enabled: door.shown; opacity: door.opacity * (root.roomKind === "still" ? 0.85 + 0.15 * lift : 0.5 + 0.5 * lift); visible: opacity > 0.01 && !root.filming
         Item {
             id: kindHead
             width: parent.width; height: door.low ? 24 : 28

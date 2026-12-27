@@ -97,23 +97,24 @@ Item {
         id: rail
         objectName: "still.rail"
         parent: still.room; z: 1; anchors.fill: parent                                       // (over the shade that lies on the picture, as the numbers are)
-        readonly property var heads: { const moved = still.numbersAt, l = []; for (let i = 1; still.numbers && i < still.numbers.count; i++) { const n = still.numbers.itemAt(i); if (n) l.push(n.mapToItem(still, n.numberAt + 0 * n.x, 28)) } return l }
+        readonly property var heads: { const moved = still.numbersAt, made = still.numbers ? still.numbers.made : 0, l = []; for (let i = 1; still.numbers && i < still.numbers.count; i++) { const n = still.numbers.itemAt(i); if (n) l.push(n.mapToItem(still, n.numberAt + 0 * n.x, 28)) } return l }
         readonly property point last: heads.length ? heads[heads.length - 1] : Qt.point(0, 0)
         readonly property real y0: Math.round(last.y) + 13                                   // how high the rail lies
         readonly property bool beside: still.button.x - 14 > last.x                          // it comes in from the left
         readonly property real turn: Math.round(beside ? still.button.x - 14 : Math.max(last.x, still.button.x + 14))
         readonly property real into: Math.round(beside ? still.button.y : still.buttonTop)   // and where it goes in
-        readonly property bool lit: { for (let i = 0; i < ways.count; i++) { const w = ways.itemAt(i); if (w && w.lit) return true } return false }
+        readonly property bool lit: { for (let i = 0; ways.made && i < ways.count; i++) { const w = ways.itemAt(i); if (w && w.lit) return true } return false }
         visible: heads.length > 0 && opacity > 0.01 && !still.room.panel && still.room.roomKind === "still"
         opacity: still.words ? still.words.opacity : 1
         Repeater {
             id: ways
+            property int made: 0; onItemAdded: made++
             model: still.guides
             Item {
                 id: way
                 required property var modelData
                 required property int index
-                readonly property Item number: still.numbers && still.numbers.count > index + 1 ? still.numbers.itemAt(index + 1) : null       // (the first is the doorway, where you are)
+                readonly property Item number: still.numbers && still.numbers.made && still.numbers.count > index + 1 ? still.numbers.itemAt(index + 1) : null       // (the first is the doorway, where you are)
                 readonly property point head: rail.heads[index] || Qt.point(0, 0)
                 readonly property bool lit: !!number && number.pointed || still.guided === modelData.key
                 readonly property real half: number ? number.numberAt : 0

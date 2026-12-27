@@ -4185,9 +4185,10 @@ Item {
             visible: before && opacity > 0.01
             opacity: root.fade * Math.min(1, Math.max(0, (far - 0.30) / 0.35))
             Rectangle {                                 // the ring on the floor: a circle, as flat as it lies before you
-                visible: mark.wide > 6 && mark.wide < 1400
-                x: mark.foot.x - width / 2; y: mark.foot.y - height / 2; width: mark.wide; height: width; radius: width / 2
-                transform: Scale { origin.y: mark.wide / 2; yScale: Math.max(0.04, Math.min(1, mark.deep / mark.wide)) }
+                // (none while it is out of view: right under you its size has no bounds, and a hidden one still takes its room in memory)
+                visible: width > 0
+                x: mark.foot.x - width / 2; y: mark.foot.y - height / 2; width: mark.before && mark.wide > 6 && mark.wide < 1400 ? mark.wide : 0; height: width; radius: width / 2
+                transform: Scale { origin.y: Math.min(mark.wide, 1400) / 2; yScale: Math.max(0.04, Math.min(1, mark.deep / Math.max(1, mark.wide))) }
                 color: root.thin(root.signal, 0.10); border.color: root.signal; border.width: 2.5; antialiasing: true
             }
             Rectangle {                                 // the stem
@@ -4257,6 +4258,7 @@ Item {
         Behavior on opacity { NumberAnimation { duration: 400 } }
         Repeater {
             id: navNumbers
+            property int made: 0; onItemAdded: made++                 // (the room is made beside the window: an item can come later than the count of them)
             model: [["door", "01", "Doorway"], ["shelves", "02", "Shelves"], ["desk", "03", "Desk"], ["chair", "04", "Corner"], ["easel", "05", "Art"]]
             delegate: Item {
                 required property var modelData
@@ -5081,9 +5083,10 @@ Item {
         Column {
             id: kindRows
             y: kindHead.height; enabled: roomKinds.lift > 0.5
-            width: [0, 1, 2].reduce((w, i) => { const row = i < kindList.count ? kindList.itemAt(i) : null; return row ? Math.max(w, row.needs) : w }, Math.ceil(15 + kindTitle.implicitWidth + 16 + kindNow.implicitWidth + 12))
+            width: [0, 1, 2].reduce((w, i) => { const row = kindList.made && i < kindList.count ? kindList.itemAt(i) : null; return row ? Math.max(w, row.needs) : w }, Math.ceil(15 + kindTitle.implicitWidth + 16 + kindNow.implicitWidth + 12))
             Repeater {
                 id: kindList
+                property int made: 0; onItemAdded: made++
                 model: [["still", "Static view", "Picture", "pictures"], ["full", "Room view", "QML", "room"]].concat(root.lib && root.lib.canWindow === false ? [] : [["window", "3D view", "", "window"]])
                 Item {
                     id: kind

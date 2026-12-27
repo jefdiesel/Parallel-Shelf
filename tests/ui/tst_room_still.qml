@@ -39,6 +39,7 @@ Item {
 
         function init() {
             failOnWarning(/room\/\w+\.(qml|mjs):\d+.*(Error|not an lvalue|Unable to assign)/)
+            mouseMove(bench, 600, 90)          // (the pointer does not rest where the last test left it)
         }
 
         function find(item, name) {
@@ -145,6 +146,7 @@ Item {
         // The choice of views rests folded and faded; under the pointer it opens, and then a row can be pressed.
         function pick(room, kind) {
             var frame = find(room, "hero.room"), head = find(room, "hero.room.head")
+            tryVerify(function () { var row = find(room, "hero.room." + kind); return row && (kind === "still" || row.y > 0) }, 5000, "the row is there: the 3D view's comes once the core has said that this computer can have it")
             mouseMove(room, 5, room.height / 2); mouseMove(head, head.width / 2, head.height / 2)
             tryVerify(function () { return frame.lift === 1 }, 3000, "it opens under the pointer")
             mouseClick(find(room, "hero.room." + kind))
@@ -470,6 +472,7 @@ Item {
         function test_the_three_views_stand_on_the_right() {
             var reader = start("ready"), room = reader.shelf.roomView.item
             tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            tryVerify(function () { var row = find(room, "hero.room.window"); return row && row.y > 0 }, 5000, "the core has said that this computer can have the 3D view")
             var frame = find(room, "hero.room"), nav = find(room, "roomNav"), at = frame.mapToItem(room, 0, 0)
             verify(frame.visible && at.x > room.width / 2 && at.y >= nav.y + nav.height)
             compare(at.x + frame.width, nav.x + nav.width)
@@ -524,6 +527,7 @@ Item {
         function test_the_3d_view_says_how_far_it_is() {
             var reader = start("ready"), room = reader.shelf.roomView.item, extra = reader.shelf.library.roomExtra
             tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            tryVerify(function () { return find(room, "hero.room.by.window") }, 5000, "the core has said that this computer can have it")
             var by = find(room, "hero.room.by.window"), far = find(room, "get3d.far"), yes = find(room, "get3d.yes"), stop = find(room, "get3d.cancel")
             room.getAsk = true
             compare([yes.label, stop.label, far.visible], ["Download", "Not now", false])

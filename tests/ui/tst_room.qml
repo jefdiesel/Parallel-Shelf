@@ -67,6 +67,7 @@ Item {
             failOnWarning(/Binding loop detected/)              // and so is a value that is worked out twice because asking for it changed it
             forget()
             network = createTemporaryObject(networkMaker, bench)
+            mouseMove(bench, 600, 90)          // (the pointer does not rest where the last test left it: a row under it would have the light)
         }
 
         function cleanup() {
@@ -3124,6 +3125,7 @@ Item {
             tryVerify(function () { return glow.opacity > 0.5 }, 5000, "with the light round her")
             verify(!room.touring && !room.tourWanted)
             mouseMove(bench, 600, 90)
+            tryVerify(function () { return !her.hot && glow.opacity < 0.55 }, 3000, "no hand on her")
             if (way.tag === "click") {
                 var at = her.mapToItem(bench, face.width / 2, her.height / 2), dim = glow.opacity
                 mouseMove(bench, at.x, at.y)

@@ -874,6 +874,7 @@ Item {
     property string localHung: ""
     readonly property var pictures: gallery ? gallery.list : localPictures
     readonly property string hangingArt: gallery ? gallery.hung : localHung
+    property string artAsked: ""           // the picture its page was opened for; opened for none, the page begins with the sheet
     readonly property var myPictures: pictures.filter(p => p.mine)
     readonly property var otherPictures: pictures.filter(p => !p.mine)
     readonly property var newestPictures: pictures.slice().sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0))      // everybody's, the newest first
@@ -1441,7 +1442,7 @@ Item {
         if (name === "privacy") { if (walks) press([-0.80, 1.33, 2.25], togglePrivacy); else togglePrivacy() }
         else if (name === "party") { if (walks) press([0.80, 1.33, 2.25], toggleParty); else toggleParty() }
         else if (name === "rakija") { if (walks) comeTo(glassAt, 0.72, [1.20, -0.02], takeGlass); else drink() } else if (name === "cat") petCat(); else if (name === "easel") sitAt("easel", () => openStudio(false)); else if (name === "canvases") { const open = () => { panel = "collection"; held = ({}) }; if (walks) comeTo([2.12, 0.40, 1.80], 0.95, [1.42, 1.76], open); else open() }
-        else if (name === "liked") { const open = () => { if (mostLiked) picked = mostLiked.id; panel = "collection"; held = ({}) }; if (walks) comeTo([1.62, 1.85, 2.24], 1.25, [1.42, 1.72], open); else open() }
+        else if (name === "liked") { const open = () => { const p = mostLiked || newestPictures[0]; if (p) picked = artAsked = p.id; panel = "collection"; held = ({}) }; if (walks) comeTo([1.62, 1.85, 2.24], 1.25, [1.42, 1.72], open); else open() }
         else if (name === "darts") { if (walks && !still) toGame("darts"); else go("darts") }
         else if (name === "hoop") tryHoop()
         else if (name === "mixnet" || name === "weblink") say(linkSays(name), true)
@@ -7768,78 +7769,178 @@ Item {
         at: "collection"; name: "collection"; kicker: "05  ·  Made by readers"; title: Lang.t("The collection")
         sub: "Every picture on this machine: yours, and what other readers have shared. The one with the most likes hangs by the door. Pictures and likes go out without a name; the node that passes them on can see your network address. Nobody checks them: hide what you do not want to see."
         countLine: root.pictures.length === 0 ? "" : root.myPictures.length + (root.myPictures.length === 1 ? " picture is" : " pictures are") + " yours  ·  " + root.otherPictures.length + " from other readers"
-        onShownChanged: if (shown && !root.pickedPicture && root.newestPictures.length) root.picked = root.newestPictures[0].id
-        readonly property var seen: root.pickedPicture || (root.newestPictures.length ? root.newestPictures[0] : null)
+        readonly property var house: ({ id: "logos", art: Lessons.HOUSE, at: 0, mine: false, house: true })          // the one that hangs here from the start
+        readonly property var seen: root.pickedPicture || (root.picked === house.id ? house : null)
+        readonly property bool twoUp: bodyWidth >= 640          // both halves side by side, else one under the other
+        readonly property bool roomy: bodyHeight >= 440
+        function paint(tool, colour) { root.openStudio(false); if (tool >= 0) root.easelPick(tool); if (colour >= 0) root.easelPaint(colour) }
+        onShownChanged: if (shown && root.picked && root.picked !== root.artAsked) root.picked = ""; else if (!shown) root.artAsked = ""
         foot: [
-            Btn { objectName: "collection.paint"; label: Lang.t("Paint one"); onClicked: root.use("easel") },
+            Btn { objectName: "easel.studio"; label: Lang.t("Sit down at the easel"); onClicked: collectionCard.paint(-1, -1) },
+            Btn { objectName: "easel.learn"; outlined: true; arrow: false; visible: !collectionCard.seen; label: Lang.t("Learn to draw"); onClicked: { root.openStudio(false); studio.open = "learn" } },
+            Btn { objectName: "easel.pictures"; outlined: true; arrow: false; visible: !collectionCard.seen && root.myPictures.length > 0 && collectionCard.wide; label: Lang.t("Your pictures"); onClicked: root.openStudio(true) },
             Btn { objectName: "collection.hang"; outlined: true; arrow: false; label: Lang.t("Hang it in the frame"); visible: !!collectionCard.seen && collectionCard.seen.art !== root.hangingArt; onClicked: root.hang(collectionCard.seen.art) },
             Btn { objectName: "collection.share"; outlined: true; arrow: false; label: Lang.t("Share with readers"); visible: root.live && !!collectionCard.seen && collectionCard.seen.mine && !collectionCard.seen.shared; onClicked: { root.sharePicture(collectionCard.seen.id); root.say(root.easelNote) } }
         ]
-        tall: Math.max(collectionWall.y + collectionWall.height, collectionLarge.visible ? collectionLarge.y + collectionLarge.height + 40 : 0)
-        // the one you are looking at, as large as the card allows
-        Rectangle {
-            id: collectionLarge
-            visible: !!collectionCard.seen
-            width: collectionCard.wide ? Math.min(collectionCard.bodyWidth * 0.56, (collectionCard.bodyHeight - 44) * 1.484) : collectionCard.bodyWidth
-            height: Math.round(width / 1.484); color: root.ink; border.color: root.outline
-            SmallShade { }
-            Drawing { objectName: "collection.large"; anchors.fill: parent; anchors.margins: 1; art: collectionCard.seen ? collectionCard.seen.art : "" }
+        tall: Math.max(artLeft.y + artLeft.height, herStrip.y + herStrip.height)
+
+        Item {
+            id: artLeft
+            width: collectionLarge.width; height: collectionCard.seen ? collectionLarge.height + 34 : artColours.y + artColours.height + 4
+            // the sheet as it stands on the easel, or the picture you chose
+            Rectangle {
+                id: collectionLarge
+                objectName: "easel.sheet"
+                readonly property real under: 14 + 2 * artTools.tall + 6 + 14 + 24 + 6           // what stands below it
+                width: collectionCard.twoUp ? Math.round(Math.max(collectionCard.bodyWidth * (collectionCard.wide ? 0.34 : 0.41), Math.min(collectionCard.bodyWidth * 0.48, (collectionCard.bodyHeight - under) * 1.484))) : Math.min(collectionCard.bodyWidth, 460)
+                height: Math.round(width / 1.484); color: root.paper; border.color: sheetHere.hovered && !collectionCard.seen ? root.signal : root.outline
+                SmallShade { }
+                Drawing { objectName: "collection.large"; anchors.fill: parent; anchors.margins: 1; visible: art !== ""
+                          art: !collectionCard.visible ? "" : collectionCard.seen ? collectionCard.seen.art : root.easelStrokes.length ? root.easelArt : "" }
+                Column {
+                    anchors.centerIn: parent; spacing: 4; visible: !collectionCard.seen && !root.easelStrokes.length
+                    Display { anchors.horizontalCenter: parent.horizontalCenter; size: 34; color: root.ink; text: Lang.t("Paint something") }
+                    Small { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 14; color: root.moss; text: Lang.t("Press the sheet, a tool or a colour.") }
+                }
+                HoverHandler { id: sheetHere; enabled: !collectionCard.seen; cursorShape: Qt.PointingHandCursor }
+                TapHandler { enabled: !collectionCard.seen; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: collectionCard.paint(-1, -1) }
             Like { id: collectionLike; objectName: "collection.like"; y: parent.height + 6; anchors.right: parent.right
                    readonly property int n: root.likesOf(collectionCard.seen)
-                   still: !!collectionCard.seen && collectionCard.seen.mine; visible: root.live && !!root.likes && !!collectionCard.seen && (!still || n > 0)
+                   still: !!collectionCard.seen && (collectionCard.seen.mine || !!collectionCard.seen.house); visible: root.live && !!root.likes && !!collectionCard.seen && (!still || n > 0)
                    on: root.likesPicture(collectionCard.seen); words: Lang.t(n ? root.countLikes(n) : "Like"); onTapped: root.likePicture(collectionCard.seen) }
-            Meta { y: parent.height + 12; width: parent.width - (collectionLike.visible ? collectionLike.width + 20 : 0); wrapMode: Text.Wrap; maximumLineCount: 1; elide: Text.ElideRight
-                   text: Lang.t(!collectionCard.seen ? "" : (root.mostLiked && collectionCard.seen.id === root.mostLiked.id ? "Hangs by the door  ·  " : "") + (collectionCard.seen.mine ? "Yours" : "From another reader") + "  ·  " + root.ago(collectionCard.seen.at)
-                       + (collectionCard.seen.art === root.hangingArt ? "  ·  hangs in the frame" : "")
-                       + (collectionCard.seen.mine ? (collectionCard.seen.sent ? "  ·  shared" : collectionCard.seen.shared ? "  ·  waiting to be sent" : "  ·  only on this machine") : "")) }
-        }
-        Flow {
-            id: collectionWall
-            visible: !!collectionCard.seen
-            x: collectionCard.wide ? collectionLarge.width + 28 : 0; y: collectionCard.wide ? 0 : collectionLarge.height + 44
-            width: collectionCard.bodyWidth - x; spacing: 10
-            readonly property int across: Math.max(2, Math.floor((width + 10) / 150))
-            readonly property real each: (width - (across - 1) * 10) / across
-            Repeater {
-                model: root.newestPictures
-                Thumb { required property var modelData; required property int index; objectName: "collection." + index; picture: modelData; width: collectionWall.each; height: Math.round(width / 1.484); keeps: true }
+                Meta { visible: !!collectionCard.seen; y: parent.height + 12; width: parent.width - (collectionLike.visible ? collectionLike.width + 20 : 0); maximumLineCount: 1; elide: Text.ElideRight
+                       text: Lang.t(!collectionCard.seen ? "" : collectionCard.seen.house ? "Hangs here from the start" + (collectionCard.seen.art === root.hangingArt ? "  ·  hangs in the frame" : "") : (root.mostLiked && collectionCard.seen.id === root.mostLiked.id ? "Hangs by the door  ·  " : "") + (collectionCard.seen.mine ? "Yours" : "From another reader") + "  ·  " + root.ago(collectionCard.seen.at)
+                           + (collectionCard.seen.art === root.hangingArt ? "  ·  hangs in the frame" : "")
+                           + (collectionCard.seen.mine ? (collectionCard.seen.sent ? "  ·  shared" : collectionCard.seen.shared ? "  ·  waiting to be sent" : "  ·  only on this machine") : "")) }
             }
-        }
-        Item {                                                                                    // nothing painted yet: canvases stand on their board with their faces to the wall, one is turned round and waits
-            id: bare
-            visible: !collectionCard.seen && height > 84
-            readonly property var sizes: [[0.92, 1.30, 0], [0.70, 0.76, 0], [1.00, 1.36, 1], [0.60, 1.24, 0], [0.84, 0.78, 0]]                // height in the room they have, width to height, turned round
-            y: bareWords.y + bareWords.height + 30; width: collectionCard.bodyWidth; height: Math.min(240, collectionCard.bodyHeight - y - 14)
-            Row {
-                x: 14; spacing: 22; height: bare.height - 7; width: bare.width - 28
+            Grid {                                                   // what lies in the box: eight of the tools, each with a stroke of its own
+                id: artTools
+                readonly property real tall: collectionCard.roomy ? 38 : 30
+                visible: !collectionCard.seen; y: collectionLarge.height + 14; columns: 4; spacing: 6
                 Repeater {
-                    model: bare.sizes
-                    Item {
-                        id: canvas; required property var modelData; required property int index
-                        readonly property bool turned: modelData[2] === 1
-                        readonly property int bar: Math.max(5, Math.round(face.height * 0.075))
-                        height: parent.height; width: Math.round(height * modelData[0] * modelData[1])
-                        opacity: x + width <= bare.width - 28 ? 1 : 0
-                        Rectangle { x: 5; y: face.y + 5; width: parent.width; height: face.height - 5; color: root.night; opacity: 0.45 }
-                        Rectangle { id: face; anchors.bottom: parent.bottom; width: parent.width; height: Math.round(parent.height * canvas.modelData[0])
-                                    color: canvas.turned ? Qt.tint(root.fog, root.thin(root.tan, 0.22)) : Qt.tint(root.rust, root.thin(root.tan, 0.45))
-                                    Rectangle { visible: canvas.turned; anchors.right: parent.right; width: 2; height: parent.height; color: root.grey }
-                                    Rectangle { visible: !canvas.turned; anchors.fill: parent; anchors.margins: canvas.bar; color: Qt.tint(root.moss, root.thin(root.tan, 0.35))            // the linen, seen from behind
-                                                Rectangle { width: parent.width; height: 3; color: root.thin(root.night, 0.5) }
-                                                Rectangle { anchors.horizontalCenter: parent.horizontalCenter; visible: parent.width > 90; width: canvas.bar; height: parent.height; color: face.color } }
-                                    Rectangle { width: parent.width; height: 1; color: root.thin(root.paper, canvas.turned ? 0.9 : 0.35) } }
+                    model: [0, Paint.PENCIL, 2, 1, Paint.CHALK, Paint.WATER, 3, Paint.WORDS]
+                    Rectangle {
+                        id: oneTool
+                        required property int modelData
+                        objectName: "easel.tool." + modelData
+                        readonly property color tone: toolHere.hovered ? root.signal : root.paper
+                        width: Math.floor((collectionLarge.width - 18) / 4); height: artTools.tall; color: root.thin(root.night, 0.45); border.color: toolHere.hovered ? root.signal : root.rule
+                        Text { textFormat: Text.PlainText; x: parent.width < 84 ? 6 : 9; width: parent.width - x - 5 - (toolMark.visible ? toolMark.width : 0); anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight
+                               font.family: root.sans; font.pixelSize: collectionLarge.width < 360 ? 11 : 12; color: oneTool.tone; text: Lang.t(Paint.nameOf(oneTool.modelData)) }
+                        Canvas {
+                            id: toolMark
+                            visible: oneTool.width >= 112
+                            anchors.right: parent.right; anchors.rightMargin: 5; anchors.verticalCenter: parent.verticalCenter; width: 26; height: 18
+                            readonly property string tone: String(oneTool.tone)
+                            onToneChanged: requestPaint()
+                            onAvailableChanged: if (available) requestPaint()
+                            onPaint: if (oneTool.modelData === Paint.WORDS) Paint.icon(getContext("2d"), width, height, oneTool.modelData, "1", false); else Paint.mark(getContext("2d"), width, height, oneTool.modelData, tone)
+                        }
+                        HoverHandler { id: toolHere; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: collectionCard.paint(oneTool.modelData, -1) }
                     }
                 }
             }
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 7; color: root.rust; Rectangle { width: parent.width; height: 1; color: root.tan } }
+            Row {                                                    // and the twelve colours that lie open
+                id: artColours
+                visible: !collectionCard.seen; y: artTools.y + 2 * artTools.tall + 6 + 14; spacing: 6; height: 24
+                Repeater {
+                    model: Paint.COLOURS_FIRST
+                    Rectangle {
+                        id: oneColour
+                        required property int modelData
+                        objectName: "easel.colour." + modelData
+                        width: (collectionLarge.width - 66) / 12; height: 24; color: Paint.COLOURS[modelData]; border.color: colourHere.hovered ? root.signal : root.outline; border.width: colourHere.hovered ? 2 : 1
+                        HoverHandler { id: colourHere; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: collectionCard.paint(-1, oneColour.modelData) }
+                    }
+                }
+            }
+        }
+
+        Item { id: artRight; x: collectionCard.twoUp ? artLeft.width + (collectionCard.wide ? 36 : 24) : 0; y: collectionCard.twoUp ? 0 : artLeft.height + 26; width: collectionCard.bodyWidth - x }
+        Flow {
+            id: collectionWall
+            objectName: "collection.wall"
+            x: artRight.x; y: artRight.y; width: artRight.width; spacing: 10
+            // (as large as they all fit over the lessons, two across at the most; where they do not, small and many)
+            readonly property int most: Math.max(2, Math.floor((width + 10) / 150))
+            readonly property real room_: Math.max(collectionCard.bodyHeight, artLeft.height) - herStrip.height - 28
+            readonly property int across: { const n = root.pictures.length + 2; for (let a = 2; a < most; a++) if (Math.ceil(n / a) * (tallOf(a) + 10) - 10 <= room_) return a; return most }
+            readonly property real each: wideOf(across)
+            function wideOf(a) { return Math.floor((width - (a - 1) * 10) / a) }
+            function tallOf(a) { return Math.round(wideOf(a) / 1.484) }
+            Rectangle {                                              // the first is the sheet on your easel: it puts it back at the left
+                objectName: "collection.sheet"
+                readonly property bool on: !collectionCard.seen
+                width: collectionWall.each; height: Math.round(width / 1.484); color: root.paper
+                Drawing { anchors.fill: parent; art: collectionCard.visible && root.easelStrokes.length ? root.easelArt : ""; visible: art !== "" }
+                Column {
+                    anchors.centerIn: parent; spacing: 0; visible: !root.easelStrokes.length
+                    Display { anchors.horizontalCenter: parent.horizontalCenter; size: collectionWall.each > 180 ? 30 : 22; color: root.ink; text: "+" }
+                    Small { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 12; color: root.moss; text: Lang.t("Your sheet") }
+                }
+                Rim { on: parent.on }
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.picked = "" }
+            }
+            Rectangle {                                              // the Logos picture, in a frame of wood
+                objectName: "collection.logos"
+                readonly property int bar: Math.max(5, Math.round(width * 0.034))
+                width: collectionWall.each; height: Math.round(width / 1.484); color: Qt.tint(root.rust, root.thin(root.tan, 0.45))
+                Rectangle { width: parent.width; height: 1; color: root.thin(root.paper, 0.35) }
+                Rectangle { anchors.fill: parent; anchors.margins: parent.bar - 1; color: root.night }
+                Drawing { anchors.fill: parent; anchors.margins: parent.bar; art: collectionCard.visible ? Lessons.HOUSE : "" }
+                Rim { on: !!collectionCard.seen && !!collectionCard.seen.house }
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.picked = root.picked === "logos" ? "" : "logos" }
+            }
+            Repeater {
+                model: root.newestPictures
+                Thumb { required property var modelData; required property int index; objectName: "collection." + index; picture: modelData; width: collectionWall.each; height: Math.round(width / 1.484) }
+            }
         }
         Column {
             id: bareWords
-            visible: !collectionCard.seen; width: Math.min(560, collectionCard.bodyWidth); y: 20; spacing: 12
-            Display { width: parent.width; size: 40; text: Lang.t("Bare canvases, so far.") }
-            Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: 15; lineHeight: 1.35; lineHeightMode: Text.ProportionalHeight; color: root.fog
-                   text: Lang.t(!root.gallery ? "Paint one at the easel and it stands here. Inside Parallel Shelf, pictures other readers share stand here too."
-                       : root.gallery.listening ? "No one has shared a picture yet. Paint one at the easel, and it is the first." : "Not listening yet: Logos Messaging is still starting. Pictures other readers share will stand here.") }
+            visible: !root.pictures.length; x: artRight.x; y: collectionWall.y + collectionWall.height + 14; width: artRight.width; spacing: 4
+            Display { width: parent.width; size: 26; text: Lang.t("The rest of the wall is free.") }
+            Small { width: parent.width; font.pixelSize: 14; color: root.fog
+                    text: Lang.t(!root.gallery ? "Paint one at the easel and it stands here. Inside Parallel Shelf, pictures other readers share stand here too."
+                        : root.gallery.listening ? "No one has shared a picture yet. Paint one at the easel, and it is the first." : "Not listening yet: Logos Messaging is still starting. Pictures other readers share will stand here.") }
+        }
+        // Bagira teaches, for whoever wants it: the next of her lessons, at the foot of the page
+        Item {
+            id: herStrip
+            objectName: "easel.lessons"
+            readonly property real least: root.pictures.length ? collectionWall.y + collectionWall.height + 24 : bareWords.y + bareWords.height + 16
+            readonly property var next: Lessons.ALL.filter((l) => root.lessonsKnown.indexOf(l.key) < 0).concat(Lessons.ALL.filter((l) => root.lessonsKnown.indexOf(l.key) >= 0))
+            readonly property int fits: Math.max(1, Math.min(4, Math.floor((width - stripFace.width - 14 - 168) / 98)))
+            x: artRight.x; width: artRight.width; height: 86; y: collectionCard.twoUp ? Math.max(least, Math.max(collectionCard.bodyHeight, artLeft.height) - height - 4) : least
+            Rectangle { width: parent.width; height: 1; color: root.rule }
+            Image { id: stripFace; objectName: "easel.bagira"; y: 14; height: 72; width: height * 822 / 768; source: "tex/bagira.png"; asynchronous: true; mipmap: true; smooth: true
+                    Hat { } }
+            Column {
+                x: stripFace.width + 14; width: herLessons.x - x - 12; anchors.verticalCenter: stripFace.verticalCenter; spacing: 1
+                Display { width: parent.width; size: 23; text: Lang.t("Draw with Bagira") }
+                Small { width: parent.width; font.pixelSize: 12; color: root.fog; text: Lang.t("One area at a time.") }
+            }
+            Row {
+                x: 14; spacing: 22; height: bare.height - 7; width: bare.width - 28
+                Repeater {
+                    model: collectionCard.visible ? herStrip.fits : 0
+                    Item {
+                        id: hersOne
+                        required property int index
+                        readonly property var it: herStrip.next[index]
+                        objectName: "easel.lesson." + index
+                        width: 90; height: 61
+                        Drawing { anchors.fill: parent; art: Lessons.artOf(hersOne.it) }
+                        Rectangle { anchors.fill: parent; color: "transparent"; border.color: hersHere.hovered ? root.signal : root.outline; border.width: hersHere.hovered ? 2 : 1 }
+                        HoverHandler { id: hersHere; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { const key = hersOne.it.key; root.openStudio(false); root.learn(key) } }
+                    }
+                }
+            }
         }
     }
 

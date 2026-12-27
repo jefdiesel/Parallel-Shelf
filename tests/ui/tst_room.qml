@@ -2495,6 +2495,111 @@ Item {
             room.width = w0
         }
 
+        // Muted, nothing sounds at all: not her, not the mice, no step, no dart, no hatch, and the party plays no music.
+        function test_mute_is_for_every_sound() {
+            var reader = install({}), room = openRoom(reader), lib = reader.shelf.library, core = reader.basecamp
+            tryCompare(room, "fade", 1, 5000)
+            var all = ["chime", "hatch", "purr", "meow", "trill", "chirrup", "step1", "step2", "dart", "squeak1", "squeak2", "notes-up", "notes-down"]
+            wait(50); room.muteAll(true); wait(100)
+            var had = core.soundsPlayed.length
+            all.forEach(function (n) { room.sound(n); wait(5) })
+            room.ping(); wait(50)
+            compare(core.soundsPlayed.length, had, "muted: " + core.soundsPlayed.slice(had))
+            room.party = true; verify(!room.music, "the party goes on without its music"); wait(100)
+            verify(core.soundsPlayed.slice(had).indexOf("party") < 0)
+            verify(findChild(room, "keysHint.mute").pair[1] === "unmute")
+            room.muteAll(false); verify(room.music, "and with it when the sound is on again")
+            tryVerify(function () { return core.soundsPlayed.slice(had).indexOf("party") >= 0 }, 3000)
+            room.muteAll(true); tryVerify(function () { return core.soundsPlayed[core.soundsPlayed.length - 1] === "party-off" }, 5000, "muted while it plays, it stops")
+            room.party = false; room.muteAll(false)
+            had = core.soundsPlayed.length; room.sound("squeak1")
+            tryVerify(function () { return core.soundsPlayed.length > had }, 2000)
+            // the 3D view has the same switch
+            room.outsideRoom.hear({ did: "mute", on: true }); verify(room.catMuted && lib.catMuted && room.outsideRoom.muted)
+            room.outsideRoom.hear({ did: "mute", on: false }); verify(!room.catMuted && !lib.catMuted)
+        }
+
+        // A book saved on this computer is told like one that comes to the hatch: the hatch sounds, and a line says which.
+        function test_a_saved_book_is_told() {
+            var reader = install({}), room = openRoom(reader), core = reader.basecamp
+            tryCompare(room, "fade", 1, 5000)
+            var had = core.soundsPlayed.length
+            reader.shelf.library.saveReady({ title: "Utopia", cid: "zDvUtopia" }, "/nowhere/utopia.epub")
+            compare(room.notice, "\u201cUtopia\u201d is saved on this computer.")
+            tryVerify(function () { return core.soundsPlayed.slice(had).indexOf("hatch") >= 0 }, 2000)
+        }
+
+        // Painting and the collection are one page: the sheet with its tools and colours at the left, every picture at the
+        // right, Bagira's lessons under them. The sheet, a tool, a colour and a lesson each sit you down at the easel with it.
+        function test_the_art_is_one_page_to_paint_and_to_look_data() { return [{ tag: "1440 x 860", w: 1440, h: 860 }, { tag: "1100 x 720", w: 1100, h: 720 }, { tag: "900 x 560", w: 900, h: 560 }] }
+        function test_the_art_is_one_page_to_paint_and_to_look(size) {
+            var reader = install(), room = openRoom(reader); tryCompare(room, "fade", 1, 5000); sized(reader, room, size.w, size.h)
+            var card = find(room, "collection"), desk = find(room, "desk.close").parent, studio = find(room, "studio"), large = find(room, "collection.large"), body = find(room, "collection.body")
+            function open() { room.closeCard(); room.panel = "collection"; wait(60); tryCompare(card, "opacity", 1, 3000) }
+            function press(name) { var it = find(room, name); verify(it && it.visible, name); if (name.indexOf("learn") < 0 && name.indexOf("hang") < 0) { body.contentY = 0; body.contentY = Math.max(0, it.mapToItem(body, 0, it.height).y - body.height) } wait(60); pressAt(it) }
+            open()
+            compare([card.width, card.height], [desk.width, desk.height], "as large as the desk's page")
+            verify(!large.visible, "it begins with the sheet, empty")
+            if (size.h >= 720) verify(card.tall <= card.bodyHeight + 1, "all of it in sight: " + card.tall + " of " + card.bodyHeight)
+            // the Logos picture hangs there from the start: large at a press, to hang in the room's frame, not yours to share
+            press("collection.logos"); verify(large.visible && large.art === LessonBook.HOUSE, "the Logos picture, large")
+            verify(find(room, "collection.hang").visible && !find(room, "collection.share").visible && !find(room, "collection.like").visible)
+            press("collection.hang"); compare(room.hangingArt, LessonBook.HOUSE, "it hangs in the frame"); verify(!find(room, "collection.hang").visible)
+            compare(room.pictures.length, 0, "and is no picture of yours"); room.hang("")
+            open(); verify(!large.visible, "opened again, the page begins with the sheet")
+            press("easel.sheet"); compare(room.panel, "studio"); compare(studio.open, "", "straight to painting")
+            open(); press("easel.tool.17"); compare(room.panel, "studio"); compare(room.easelTool, 17, "with the chalk in your hand")
+            open(); press("easel.colour.3"); compare(room.panel, "studio"); compare(room.easelInk.toUpperCase(), "#C8452C", "with the red on it")
+            open(); press("easel.learn"); compare(room.panel, "studio"); compare(studio.open, "learn", "all her lessons")
+            open(); var key = find(room, "easel.lessons").next[0].key
+            press("easel.lesson.0"); compare(room.panel, "studio"); compare(room.lessonKey, key, "the lesson has begun")
+            room.lessonStop(); room.easelClear()
+            // a picture you keep: seen large when you choose it, and the sheet comes back
+            room.gallery.keep(LessonBook.artOf(LessonBook.ALL[0])); tryVerify(function () { return room.pictures.length === 1 }, 3000)
+            open(); compare(room.picked, "", "it begins with the sheet again")
+            press("collection.0"); compare(card.seen.id, room.pictures[0].id); verify(large.visible && large.art === room.pictures[0].art, "large at the left")
+            verify(!find(room, "easel.learn").visible && find(room, "collection.hang").visible)
+            press("collection.sheet"); compare(card.seen, null, "and your sheet again")
+            room.closeCard()
+        }
+
+        // Every page the menu or a number brings up: Esc closes it, and you can walk from there at once. So does its Close.
+        function test_after_esc_you_are_free_to_walk_data() {
+            var out = []
+            ;["shelves", "desk", "chair", "easel", "hatch"].forEach(function (p) { ["Esc", "Close"].forEach(function (by) { out.push({ tag: p + ", " + by, place: p, by: by }) }) })
+            return out
+        }
+        function test_after_esc_you_are_free_to_walk(way) {
+            var room = openRoom(install()); tryCompare(room, "fade", 1, 5000)
+            room.go(way.place)
+            tryVerify(function () { return room.panel !== "" && !room.glide }, 9000)
+            if (way.by === "Esc") for (var i = 0; i < 3 && room.panel !== ""; i++) keyClick(Qt.Key_Escape)
+            else { var name = ({ shelves: "others", hatch: "delivery", chair: "table", easel: "collection" })[way.place] || way.place, close = find(room, name + ".close"); verify(!!close, name); tryVerify(function () { return close.parent.opacity === 1 }, 4000); pressAt(close) }
+            compare([room.panel, room.mode], ["", "roam"])
+            var at = [room.me.x, room.me.z], far = 0
+            for (var k of [Qt.Key_S, Qt.Key_W, Qt.Key_A, Qt.Key_D]) { keyPress(k); wait(350); keyRelease(k); far = Math.max(far, Math.hypot(room.me.x - at[0], room.me.z - at[1])) }
+            verify(far > 0.15, "you walked: " + far)
+            keyClick(Qt.Key_Escape); compare(room.mode, "menu", "and Esc again is the menu"); compare(room.at, "door")
+        }
+
+        // The recommendations: twelve of each source, and a button for every page of them.
+        function test_every_page_of_the_recommendations_has_its_number() {
+            var room = openRoom(install({})), pc = findChild(room, "pc")
+            tryCompare(room, "fade", 1, 5000)
+            room.panel = "pc"
+            tryCompare(pc, "opacity", 1, 3000)
+            ;["books", "archive", "doi"].forEach(function (tab) {
+                room.pcTab = tab; wait(50)
+                verify(pc.pages > 2, tab + ": more than a first and a last page: " + pc.pages)
+                for (var p = pc.pages; p >= 1; p--) {
+                    var b = findChild(room, "pc.page." + p)
+                    if (!b || !b.visible) continue
+                    mouseClick(b); compare(pc.page, p - 1, tab + ", page " + p)
+                }
+                compare(pc.page, 0)
+            })
+        }
+
         // Muted, she still says everything in writing, in its own time, and nothing of her is heard. The Shelf keeps
         // the choice; M or a click on its hint at the foot of the window turns it.
         function test_she_can_be_muted() {

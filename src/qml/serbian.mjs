@@ -256,7 +256,7 @@ export const TEXTS = {
   "A copy hangs in the frame, and it is kept on this machine. The sheet is still here to go on with.": "Kopija visi u ramu i čuva se na ovom uređaju. List je i dalje tu, možeš da nastaviš.",
   "Three marks: where you throw the ball from decides how she dunks it.": "Tri oznake: odakle baciš loptu, tako će je zakucati.",
   "With a turn: a run-up, and once round in the air.": "S okretom: zalet, pa jedan krug u vazduhu.",
-  "Off the chair: from the painter's chair to the ring.": "Sa stolice: od slikarske stolice do obruča.",
+  "Off the chair: a run, up off the painter's chair, and through the ring with the ball.": "Sa stolice: zalet, skok sa slikarske stolice i kroz obruč zajedno s loptom.",
   "From the bookcases: she goes up to the top of them first.": "S polica: prvo se popne na sam vrh.",
   "You put the ball back.": "Vraćaš loptu na mesto.",
   "Something stands in the way.": "Nešto stoji na putu.",

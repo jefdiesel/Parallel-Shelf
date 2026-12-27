@@ -112,7 +112,7 @@ export const SPOTS = {
   // (DUNKS): a run-up and a turn in the air, off the painter's chair, from the top of the bookcases. Each mark is where
   // that dunk is best seen from: the place she starts from and the ring are both before you.
   dunk:    { x: -0.95,  z: 0.75,  yaw: -2.54, pitch: -0.12, full: true },   // to one side of her run-up to the hoop
-  dunkC:   { x: 0.35,   z: 0.45,  yaw: 3.60,  pitch: -0.15, full: true },   // the painter's chair before you on the right, the door beyond it on the left
+  dunkC:   { x: 0.10,   z: -0.15, yaw: 3.95,  pitch: -0.10, full: true },   // her run-up passes before you, to the painter's chair; the door is beyond it on the left
   dunkPick: { x: 0.50,  z: 1.52,  yaw: 0.50,  pitch: -0.30, full: true },   // with the ball in your hand, turned to the room: the three marks before you
   dunkS:   { x: -0.30,  z: -0.40, yaw: 1.92,  pitch: 0.22,  full: true },   // in the middle of the room, looking up to the top of the last bookcase: her whole way to the ring crosses before you
   desk:    { x: -0.68, z: 0.05,  yaw: 0,     pitch: -0.04, show: "desk" },
@@ -444,8 +444,10 @@ export const CAT_PLACES = {
   // ... and of the dunk that opens a game at the hoop: where she waits for the ball, where she leaps from, and the top of it, her mouth over the ring
   dunk0: { at: [0.55, 0, 0.10], rest: ["sit"], face: 2.73, tour: true },
   dunkA: { at: [0, 0, 1.10], last: 9 },
+  dunkR: { at: [0.68, 0, -0.80], rest: ["sit"], face: 3.00, tour: true },      // (where her run-up to the painter's chair begins)
+  dunkB: { at: [-0.52, 0, 1.86], last: 9 },                                    // (and where she runs out to, when she has come down through the ring)
   dunk:  { at: [0, 1.54, 1.90], high: true, top: true },
-  dunkC: { at: [0.137, 1.54, 1.963], high: true, top: true, last: 99 },   // (the same, come at from the painter's chair ...)
+  dunkC: { at: [0.137, 1.54, 1.963], high: true, top: true, last: 99 },   // (the same, come at from the painter's chair: through it ...)
   dunkS: { at: [-0.165, 1.54, 2.00], high: true, top: true, last: 99 },   // (... and from the top of the bookcases. last: no way of her own goes over either)
   you:   { at: [0, 0, 0.9], rest: ["sit"], visit: true },                  // at your feet, wherever you are standing (see catVisit)
   here:  { at: [0, 0, 0], rest: ["sit"], visit: true },                    // wherever she is on the floor, when she is turned round in the middle of a walk (see catRedirect)
@@ -484,6 +486,7 @@ const CAT_WAYS = [
   ["switch0", "tour0", "walk"], ["switch0", "nook", "walk"], ["switch0", "door", "walk"], ["switch0", "cases", "walk"],
   ["tour0", "partyA", "walk"], ["mid", "partyA", "walk"], ["door", "partyA", "walk"],
   ["stool", "swat", "jump", 1], ["partyA", "swat", "jump", 1], ["swat", "party0", "fall"], ["party0", "switch0", "walk", 1],      // (so the only way to stand under the party switch is to jump at it)
+  ["dunkR", "chair0", "walk"], ["dunkR", "rug", "walk"], ["dunkR", "mid", "walk"],
   ["dunkA", "dunk", "jump", 1], ["dunk", "door", "fall"],
   ["stool", "dunkC", "jump", 1], ["dunkC", "door", "fall"], ["top3", "dunkS", "jump", 1], ["dunkS", "door", "fall"],      // (her other two dunks: off the painter's chair, and from the top of the bookcases)
   ["desk0", "chair0", "walk"], ["chair0", "easel0", "walk"],              // round the room without going back through the middle
@@ -1238,8 +1241,9 @@ export function catStep(cat, dt, you, taken, random = Math.random) {
         // not a spin on the spot; she picks up speed from a stand, passes through the places on her way without
         // stopping, and slows into the last one.
         const left = Math.hypot(g.at[0] - cat.x, g.at[2] - cat.z);
+        const runs = !!cat.dunks && !!DUNKS[cat.dunks].dives && cat.path.length > 0 && cat.path[0][1] === "jump";      // (her run-up to the chair: at a gallop)
         const last = cat.path.length === 0 || (cat.path[0][1] !== "walk" && !cat.fast);       // (running, she takes a jump out of her stride)
-        cat.a = catTurn(cat.a, want, dt * (1.5 + 1.3 * Math.min(1, Math.abs(err))) * (mark ? 1.7 : 1));
+        cat.a = catTurn(cat.a, want, dt * (1.5 + 1.3 * Math.min(1, Math.abs(err))) * (mark ? 1.7 : runs ? 3 : 1));
         const facing = Math.max(0.10, 1 - Math.abs(err) / 1.1);
         let paceTo = (cat.y > 1 ? 0.38 : 0.58) * (cat.fast ? 2.4 : cat.tour ? 2.2 : 1) * facing * (last ? Math.min(1, 0.25 + left * 3.2) : 1);
         // You have stepped in front of her: she stops short of you, and then goes round from where she stands.
@@ -1259,18 +1263,23 @@ export function catStep(cat, dt, you, taken, random = Math.random) {
             else { if (!tired) catSays(cat, "barred"); cat.barred = true; }
           }
         } else g.stuck = 0;
-        cat.speed += (paceTo - cat.speed) * Math.min(1, dt * (mark ? 6 : 3.5));
+        if (runs && paceTo > 0) paceTo = 2.6 * facing;
+        cat.speed += (paceTo - cat.speed) * Math.min(1, dt * (mark ? 6 : runs ? 5 : 3.5));
         const go = Math.min(left, cat.speed * dt), near = Math.min(1, left / 0.18);
         let dx = Math.cos(cat.a) * near + (left > 1e-5 ? (g.at[0] - cat.x) / left : 0) * (1 - near);
         let dz = Math.sin(cat.a) * near + (left > 1e-5 ? (g.at[2] - cat.z) / left : 0) * (1 - near);
         const dl = Math.hypot(dx, dz) || 1;
         cat.x += dx / dl * go; cat.z += dz / dl * go;
         catGoes(cat, go); gaitTo = Math.min(1, 0.35 + cat.speed / 0.4);
+        if (runs || cat.dunks && cat.gallop) { cat.gallop = runs ? smooth01((cat.speed - 0.7) / 0.7) : 0; cat.bound = ((cat.bound || 0) + go * 2 * Math.PI / 0.72) % (2 * Math.PI); cat.y = 0.030 * cat.gallop * Math.max(0, Math.sin(cat.bound)); }
         if (!turned && left - go < (last ? 0.005 : 0.08)) { if (last) { cat.x = g.at[0]; cat.z = g.at[2]; } cat.place = g.to; cat.leg = null; }
+      } else if (!g.turned && cat.dunks && DUNKS[cat.dunks].dives && CAT_PLACES[g.to].top) { g.turned = true;      // (off the chair she turns in the air, over its back)
       } else if (!g.turned) {                                                 // a jump: first she squares up to it, stepping round, and looks where she will land
-        cat.a = catTurn(cat.a, want, dt * (cat.fast ? 6.5 : cat.hurry ? 4.5 : 1.4 + 1.5 * Math.min(1, Math.abs(err)))); gaitTo = 0.5; cat.phase += dt * 8; cat.speed = 0; look = { at: g.at };
+        cat.a = catTurn(cat.a, want, dt * (cat.gallop ? 14 : cat.fast ? 6.5 : cat.hurry ? 4.5 : 1.4 + 1.5 * Math.min(1, Math.abs(err)))); gaitTo = 0.5; cat.phase += dt * 8; cat.speed = 0; look = { at: g.at };
         if (Math.abs(off(want)) < 0.03) g.turned = true;
       } else if (cat.dunks && CAT_PLACES[g.to].top) {                         // the leap of a dunk: thrown, and at the ring something to hold
+        if (DUNKS[cat.dunks].dives) { diveStep(cat, g, dt); look = null; }
+        else {
         if (!g.slam) g.slam = slamPlan(cat, g);
         const s = g.slam;
         g.t += dt; look = { at: [RIM.x, RIM.y + 0.08, RIM.z] };
@@ -1293,8 +1302,10 @@ export function catStep(cat, dt, you, taken, random = Math.random) {
           slamPaws(cat, s, smooth01((u - (cat.leapSpin ? 0.84 : 0.62)) / (cat.leapSpin ? 0.16 : 0.32)));
           if (u >= 1) { cat.x = s.at[0]; cat.y = s.at[1]; cat.z = s.at[2]; cat.pitch = s.at[3]; cat.a = s.a; cat.leapSpin = 0; cat.place = g.to; s.hung = 0; slamPaws(cat, s, 1); }      // her paws are on the rim: the ball goes in
         }
+        }
       } else {                                                                // then she gathers herself, and goes
-        const crouch = g.quick ? 0 : cat.fast ? 0.10 : cat.hurry ? 0.14 : 0.36, time = g.heavy ? Math.sqrt(2 * Math.abs(g.rise) / LEAP_G) : 0.34 + 0.13 * Math.abs(g.rise) + 0.16 * g.far, drops = g.rise < -0.3 && !g.quick;
+        if (cat.gallop) { cat.gallop = 0; g.from[1] = 0; g.dash = true; }
+        const crouch = g.quick ? 0 : g.dash ? 0.04 : cat.fast ? 0.10 : cat.hurry ? 0.14 : 0.36, time = g.heavy ? Math.sqrt(2 * Math.abs(g.rise) / LEAP_G) : 0.34 + 0.13 * Math.abs(g.rise) + 0.16 * g.far, drops = g.rise < -0.3 && !g.quick;
         g.t += dt; look = { at: [g.at[0], g.at[1] + 0.12, g.at[2]] };
         if (g.t < crouch) { if (drops) stalkTo = 0.6; else { sitTo = 0.42; cat.sit = catEase(cat.sit, 0.42, 9, dt); } }
         else {
@@ -1304,7 +1315,7 @@ export function catStep(cat, dt, you, taken, random = Math.random) {
           cat.x = g.from[0] + (g.at[0] - g.from[0]) * u; cat.z = g.from[2] + (g.at[2] - g.from[2]) * u; cat.y = yOf(u);
           // she stretches out, and gathers again to land; coming down she stays stretched, front paws first
           // (in a hurry, and another jump to come: she turns to it in the air, lands facing it, and is off again)
-          if (cat.fast && u > 0.25 && cat.path.length && cat.path[0][1] === "jump") { const n = CAT_PLACES[cat.path[0][0]].at; cat.a = catTurn(cat.a, Math.atan2(n[2] - g.at[2], n[0] - g.at[0]), dt * 6.5); }
+          if (cat.fast && u > 0.25 && cat.path.length && cat.path[0][1] === "jump" && !(cat.dunks && DUNKS[cat.dunks].dives)) { const n = CAT_PLACES[cat.path[0][0]].at; cat.a = catTurn(cat.a, Math.atan2(n[2] - g.at[2], n[0] - g.at[0]), dt * 6.5); }
           cat.air = g.heavy && u < 0.5 ? 1 : drops && u > 0.5 ? 1 - 0.40 * (u - 0.5) * 2 : Math.sin(Math.PI * u); cat.sit = catEase(cat.sit, u > 0.72 && !drops ? 0.30 : 0, 12, dt);
           const slope = (yOf(Math.min(1, u + 0.02)) - yOf(Math.max(0, u - 0.02))) / (0.04 * Math.max(0.2, g.far));
           if (g.heavy && cat.paws) { const w = cat.paws[0][3] - dt * 7; if (w <= 0 || u >= 1) cat.paws = null; else cat.paws[0][3] = cat.paws[1][3] = w; }      // (her forelegs come down from the rim)
@@ -1611,6 +1622,12 @@ export function catBones(cat, t) {
     toe[4 * i] += (0.80 - toe[4 * i]) * air; toe[4 * i + 1] += (-0.60 - toe[4 * i + 1]) * air; toe[4 * i + 2] += (-0.55 - toe[4 * i + 2]) * air; toe[4 * i + 3] += (-0.83 - toe[4 * i + 3]) * air;
   }
   P[6] += 0.030 * air; P[7] -= 0.020 * air;
+  // through the ring: her neck stretched out and her head low, in one line with her back; her hind legs close together
+  const dv = cat.dive || 0;
+  if (dv > 0) {
+    P[6] += (P[0] + 0.128 - P[6]) * dv; P[7] += (P[1] - 0.012 - P[7]) * dv;
+    for (let i = 0; i < 2; i++) { const o = 12 + 21 * i, z = i === 0 ? 1 : -1; for (const [j, x, y, w] of [[12, -0.060, -0.034, 0.040], [15, -0.135, -0.020, 0.030], [18, -0.205, -0.030, 0.026]]) { P[o + j] += (P[3] + x - P[o + j]) * dv; P[o + j + 1] += (P[4] + y - P[o + j + 1]) * dv; P[o + j + 2] += (w * z - P[o + j + 2]) * dv; } }
+  }
   // her breath: slower asleep
   const br = Math.sin(cat.breath || 0), rib = 0.0016 * br * (1 + 0.9 * n), bel = 0.0024 * Math.sin((cat.breath || 0) - 0.5) * (1 + 0.9 * n);
   // her head: where it is turned, and how. It turns on her neck, not on its own middle.
@@ -1656,14 +1673,14 @@ export function catBones(cat, t) {
   // her tail
   for (let i = 0; i < 7; i++) { const u = cat.proud || 0; for (let j = 0; j < 2; j++) bT[i][j] = TAIL_EASY[i][j] + (TAIL_UP[i][j] - TAIL_EASY[i][j]) * u; }
   bTail(TAIL_HOOK, cat.hook || 0); const rd = cat.round === undefined ? Math.min(1, s + l) : cat.round;
-  bTail(TAIL_ROUND, rd * (1 - hang)); bTail(TAIL_HANG, rd * hang); bTail(TAIL_STALK, k); bTail(TAIL_STALK, e * 0.6 * (1 - rd)); bTail(TAIL_CURL, n * cu); bTail(TAIL_BOW, bw); bTail(TAIL_EASY, cl);
+  bTail(TAIL_ROUND, rd * (1 - hang)); bTail(TAIL_HANG, rd * hang); bTail(TAIL_STALK, k); bTail(TAIL_STALK, e * 0.6 * (1 - rd)); bTail(TAIL_CURL, n * cu); bTail(TAIL_BOW, bw); if (cat.dive) for (const v of bT) { v[0] *= 1 - cat.dive; v[1] *= 1 - cat.dive; } bTail(TAIL_EASY, cl);
   const down = Math.min(1, rd * (1 - cl) + k), wake = 1 - n;
   const flick = Math.pow(Math.max(Math.sin(t * 2.7), 0), 2) * smooth01((Math.sin(t * 0.31) + 0.5 * Math.sin(t * 0.13 + 2) + 0.1) / 0.6) * wake, curlT = Math.sin(t * 0.62) * wake, twitch = k * Math.sin(cat.t * 7.3) * (0.5 + 0.5 * Math.sin(cat.t * 1.9));
   const T1 = P[4] + (0.016 - 0.056 * s * (1 - cl) - 0.038 * l - 0.004 * k) * (1 - n * cu) - 0.036 * n * cu, tail = [[P[3] - 0.056 * (1 - n * cu) - 0.029 * n * cu, T1, P[5] + 0.048 * n * cu]];
   for (let i = 0; i < 7; i++) {
     const u = (i + 0.5) / 7, u3 = u * u * u, v = bT[i];
     let x = -Math.cos(v[0]) * Math.cos(v[1]), y = Math.sin(v[1]), z = Math.sin(v[0]) * Math.cos(v[1]);
-    z += (1 - down) * (1 - bw) * (0.30 * u * u * Math.sin(t * 1.9 - u * 2.6) * (0.45 + 0.55 * gait) + 0.16 * u * Math.sin(cat.phase - u * 2.2) * gait);
+    z += (1 - down) * (1 - bw) * (1 - 0.85 * (cat.dive || 0)) * (0.30 * u * u * Math.sin(t * 1.9 - u * 2.6) * (0.45 + 0.55 * gait) + 0.16 * u * Math.sin(cat.phase - u * 2.2) * gait);
     if (hang > 0) { x += hang * 0.30 * u * Math.sin(t * 1.3 - u); z += hang * 0.10 * u * (1 + Math.sin(t * 1.3 + 1.2 - u)); y += hang * flick * 0.5 * u3; }
     else if (down > 0) { y += down * (0.95 * flick * u3 + 0.10 * twitch * u3 * 6) + (cat.petAmount || 0) * u3 * (0.9 + 0.3 * Math.sin(t * 3.1)); z += down * (0.42 * curlT * u3 + 0.55 * twitch * u3) + (cat.petAmount || 0) * u3 * 0.35 * Math.sin(t * 2.3); }
     const d = Math.hypot(x, y, z) || 1, q = tail[i];
@@ -1678,7 +1695,7 @@ export function catBones(cat, t) {
   put(0, P[0], P[1], P[2] * W, rC); put(1, P[9], P[10], P[11] * W, rB); put(2, P[3], P[4], P[5] * W, rH); put(3, P[0] + 0.006 * s, P[1] - 0.022 * s, P[2] * W, 0.054 + 0.004 * s + 0.6 * rib);
   grow(P[0], P[1], P[2], rC); grow(P[9], P[10], P[11], rB); grow(P[3], P[4], P[5], rH);
   const nc = n * cu;
-  put(4, P[0] + 0.030 * (1 - nc) + 0.026 * nc, P[1] + 0.026 * (1 - 0.6 * n), P[2] + 0.026 * nc, 0.058 - 0.006 * n);
+  put(4, P[0] + 0.030 * (1 - nc) + 0.026 * nc, P[1] + 0.026 * (1 - 0.6 * n) * (1 - 0.8 * (cat.dive || 0)), P[2] + 0.026 * nc, 0.058 - 0.006 * n);
   put(5, P[6] + (-0.030 * cn + 0.022 * sn) * (1 - nc) + (-0.030 * X[0]) * nc, P[7] + (-0.030 * sn - 0.022 * cn) * (1 - nc) - 0.010 * nc, P[8] - 0.030 * X[2] * nc, 0.036);
   put(6, P[6], P[7], P[8], 0); put(7, X[0], X[1], X[2], 0.30 + (cat.earR || 0)); put(8, Y[0], Y[1], Y[2], 0.30 + (cat.earL || 0)); put(9, Z[0], Z[1], Z[2], free + (1 - Math.min(1, s + l + n)) * (1 - free));
   grow(P[6], P[7], P[8], 0.108);
@@ -1715,7 +1732,7 @@ export function catBones(cat, t) {
 // set her down somewhere, settled (the room's tests, and the times she has something to say)
 export function catPut(cat, place, pose, wait = 30) {
   const p = CAT_PLACES[place];
-  if (cat.dunks) { cat.dunks = null; cat.paws = null; cat.leapSpin = 0; }
+  if (cat.dunks) { cat.dunks = null; cat.paws = null; cat.leapSpin = 0; cat.dive = 0; }
   cat.x = p.at[0]; cat.y = p.at[1]; cat.z = p.at[2]; cat.place = place; cat.mode = "rest"; cat.path = []; cat.leg = null; cat.air = 0; cat.pitch = 0; cat.gait = 0; cat.speed = 0; cat.purr = 0; cat.hurry = false; cat.talk = 0;
   cat.stalk = cat.eat = cat.nap = cat.bow = cat.bowT = cat.claw = cat.clawT = cat.peek = cat.land = cat.lean = cat.hook = cat.wash = cat.hold = cat.caught = cat.slept = cat.restT = cat.crouch = cat.feed = cat.head = cat.nod = 0; cat.asleep = cat.rubbed = false; cat.rub = null; cat.headAt = null; cat.act = ""; cat.mark = null; cat.game = null; cat.paws = null; cat.gallop = 0; cat.wag = 0; cat.bout = null; cat.clawed = false; cat.leaves = false;
   cat.round = pose === "stand" || (!pose && p.dish) ? 0 : 1;
@@ -1736,13 +1753,14 @@ export function catSend(cat, place, you) {
   return true;
 }
 // With the ball in her mouth: a run, a leap, and down again under the hoop.
+// (dives: she does not stop at the ring, but goes through it: diveStep)
 // The dunk, three ways, by where the ball is thrown to her from (SPOTS.dunk, dunkC, dunkS). wait: where she takes the ball
 // in her mouth; warm: where she stretches first (catWarm), when there is no room for it where she waits; way: from there
 // to the ring and down; turn: once round herself in the air; slam: how the ball leaves her mouth; pitch: how she lies
 // (nose up) as her paws come down on the rim, and sh: where her shoulders are then from her paws (along her way, up).
 export const DUNKS = {
   spin:  { spot: "dunk",  wait: "dunk0", way: [["dunkA", "walk"], ["dunk", "jump"], ["door", "fall"]], turn: true, slam: true, pitch: 0.50, sh: [-0.052, -0.016] },
-  chair: { spot: "dunkC", wait: "stool", warm: "stoolA", way: [["dunkC", "jump"], ["door", "fall"]], slam: false, pitch: 0.35, sh: [-0.056, -0.010] },
+  chair: { spot: "dunkC", wait: "dunkR", way: [["stoolA", "walk"], ["stool", "jump"], ["dunkC", "jump"], ["dunkB", "walk"], ["door", "walk"]], dives: true },
   shelf: { spot: "dunkS", wait: "top3",  way: [["dunkS", "jump"], ["door", "fall"]], slam: true, pitch: -0.25, sh: [-0.082, 0.066] },
 };
 // The leap of a dunk. She is thrown as anything is thrown: fast from the floor, slower, over, and down again by the same
@@ -1783,6 +1801,39 @@ function slamPlan(cat, g) {
   s.v0 = Math.sqrt(2 * LEAP_G * top); s.T = s.v0 / LEAP_G + Math.sqrt(2 * (top - rise) / LEAP_G);
   return s;
 }
+// Or she goes through it herself, the ball in her teeth. Off the chair she is thrown high over the ring, and comes down on
+// it head first, all of her along the way she flies, her forelegs under her chin; the net takes what is left of her way
+// across, as it does the ball's. Under it she turns her belly to the floor, along the door, and lands on her feet.
+const DIVE = { crouch: 0.17, over: 0.62, net: 0.30, drag: 22 }, MID = 0.17;          // how long she gathers; how high over the ring her middle flies; how far under it the net has hold of her, and how hard; how high her middle is
+function diveStep(cat, g, dt) {
+  if (!g.dive) {
+    const c0 = g.from[1] + MID, v0 = Math.sqrt(2 * LEAP_G * (RIM.y + DIVE.over - c0)), T = v0 / LEAP_G + Math.sqrt(2 * DIVE.over / LEAP_G);
+    const a = Math.atan2(RIM.z - g.from[2], RIM.x - g.from[0]), x = RIM.x - 0.020 * Math.cos(a), z = RIM.z - 0.020 * Math.sin(a);      // (her back is what goes through the middle: it is a little over her own)
+    g.dive = { v0: v0, T: T, to: [x, z], vx: (x - g.from[0]) / T, vz: (z - g.from[2]) / T, a: a, t: 0, x: g.from[0], y: c0, z: g.from[2], vy: v0, face: cat.a };
+  }
+  const s = g.dive;
+  g.t += dt;
+  if (g.t < DIVE.crouch) { cat.sit = catEase(cat.sit, 0.5, 14, dt); cat.land = 0.9 * smooth01(g.t / 0.10) / (1 - Math.min(0.5, dt * 7)); cat.pitch = catEase(cat.pitch, 0.35, 12, dt); return; }
+  for (let left = Math.min(dt, g.t - DIVE.crouch); left > 1e-9;) {
+    const h = Math.min(left, 1 / 480); left -= h; s.t += h;
+    if (s.vy < 0 && s.y < RIM.y + 0.10 && s.y > RIM.y - DIVE.net) { const k = Math.exp(-h * DIVE.drag); s.vx = s.vx * k + (s.to[0] - s.x) * (1 - k) * 4; s.vz = s.vz * k + (s.to[1] - s.z) * (1 - k) * 4; }
+    s.x += s.vx * h; s.z += s.vz * h; s.y += s.vy * h - 0.5 * LEAP_G * h * h; s.vy -= LEAP_G * h;
+  }
+  const down = s.vy >= 0 ? 0 : Math.max(0, RIM.y - DIVE.net - 0.06 - s.y), flat = smooth01(down / 0.95);           // how far she is out of the net
+  // her nose goes where she flies; out of the net she comes level again
+  const along = Math.atan2(s.vy, Math.hypot(s.vx, s.vz)), dives = Math.max(-1.52, Math.min(1.15, along));
+  cat.pitch = catEase(cat.pitch, dives + (-0.22 - dives) * flat, s.t < 0.2 ? 14 : 34, dt);
+  cat.a = s.a - catWrap(s.a - s.face) * (1 - smooth01((s.t - 0.08) / 0.26)) + catWrap(Math.PI - s.a) * smooth01(down / 0.45);      // (off the chair she rises along its back, and turns to the ring when she is over it)
+  cat.air = smooth01(s.t / 0.09); cat.sit = catEase(cat.sit, 0, 16, dt); cat.nod = catEase(cat.nod || 0, 0, 12, dt); cat.head = catEase(cat.head, 0, 12, dt);
+  const tuck = smooth01((s.t - 0.25) / 0.3) * (1 - smooth01(down / 0.5));
+  cat.dive = tuck;
+  cat.paws = tuck > 0 ? [[SHX + 0.150, 0.150, 0.026, tuck], [SHX + 0.150, 0.150, -0.026, tuck]] : null;
+  cat.x = s.x; cat.z = s.z; cat.y = s.y - MID;
+  g.u = Math.min(1, s.t / (s.T - 0.073));                                              // (1: the ball is in the ring, her nose behind it)
+  if (g.u >= 1 && cat.place !== g.to) cat.place = g.to;
+  if (cat.y <= 0) { cat.y = 0; cat.land = 1; cat.dive = 0; cat.paws = null; CAT_PLACES.here.at = [cat.x, 0, cat.z]; cat.place = "here"; cat.leg = null; cat.dunks = null; cat.speed = 0; }
+}
+const catWrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 // Her forepaws to the rim, by so much (w): where the rim is in her own frame, and no farther than her forelegs are long.
 function slamPaws(cat, s, w) {
   const cp = Math.cos(cat.pitch), sp = Math.sin(cat.pitch), ca = Math.cos(cat.a), sa = Math.sin(cat.a), wide = RIM.r * Math.sin(GRIP), most = 0.166;
@@ -1812,6 +1863,11 @@ export function catLeap(cat) {
   const g = cat.leg;
   if (CAT_PLACES[cat.place].top) return { u: 1, hangs: !!g && !!g.slam && g.slam.hung >= 0 };
   return g && g.how === "jump" && CAT_PLACES[g.to].top ? { u: g.u || 0, hangs: false } : null;
+}
+// How far she holds the net open as she goes through it: 0, or up to 1 while any of her is in it.
+export function catNet(cat) {
+  const s = cat.mode === "go" && cat.leg ? cat.leg.dive : null;
+  return s && s.vy < 0 ? smooth01((RIM.y + 0.34 - s.y) / 0.14) * (1 - smooth01((1.34 - s.y) / 0.28)) : 0;
 }
 export function catJaws(cat) {                             // where a ball is that she has in her mouth
   const n = cat.noseAt && Math.hypot(cat.noseAt[0] - cat.x, cat.noseAt[2] - cat.z) < 0.45 && Math.abs(cat.noseAt[1] - cat.y) < 0.6 ? cat.noseAt : catFace(cat), a = cat.a + (cat.head || 0);

@@ -2654,7 +2654,7 @@ Item {
     }
     // You take the ball from the floor. Three marks show where it can be thrown from, and you carry it to one of them
     // (or press the mark's number, and you walk there). How she dunks goes by the mark (logic.mjs: DUNKS): with a run-up
-    // and one turn in the air; off the painter's chair; or from the top of the bookcases, through the air to the ring.
+    // and one turn in the air; off the painter's chair and through the ring, the ball in her teeth; or from the top of the bookcases, through the air to the ring.
     // She warms up first: she says so, and stretches. Then she goes to where she starts from, you throw the ball to her,
     // she takes it in her mouth and puts it through the ring; and with that a game is open.
     property int dunk: 0                        // 0 no; 1 the ball is in your hand: to a mark with it; 2 she warms up, and goes to where she starts from; 3 your arm; 4 the ball on its way to her; 5 she has it; 6 it is through
@@ -2686,7 +2686,7 @@ Item {
         glide = Logic.glideTo(me, "dunkPick", Date.now(), null)
         say("Three marks: where you throw the ball from decides how she dunks it.", true)
     }
-    readonly property var dunkSays: ({ spin: "With a turn: a run-up, and once round in the air.", chair: "Off the chair: from the painter's chair to the ring.", shelf: "From the bookcases: she goes up to the top of them first." })
+    readonly property var dunkSays: ({ spin: "With a turn: a run-up, and once round in the air.", chair: "Off the chair: a run, up off the painter's chair, and through the ring with the ball.", shelf: "From the bookcases: she goes up to the top of them first." })
     function dunkAt(how) {                      // you stand on a mark, or have asked to be taken to it
         if (dunk !== 1 || !Logic.DUNKS[how] || goTo || glide && glide.name !== "dunkPick") return
         dunkHow = how; dunk = 2; dunkT = dunkAsk = dunkSeen = dunkSaid = 0; dunkWarm = 0; catWatch = true; catSetYaw = null
@@ -2698,7 +2698,7 @@ Item {
         if (catLine >= 0 || quiet) return
         catLines = [her(Comebacks.pick("hoopWarm", dunkTold, Math.random, hasHers))]; catLine = 0; catLineT = 0; catSaid = ""
     }
-    function endDunk() { dunk = 0; dunkHow = ""; dunkWarm = 0; hoop.carried = null; hoop.loose = null; hoop.place(); kitty.fast = kitty.heeds = false; kitty.leapSpin = 0; kitty.tour = !!catWant || touring; kitty.wait = Math.max(kitty.wait, 4) }
+    function endDunk() { dunk = 0; dunkHow = ""; dunkWarm = 0; hoop.carried = null; hoop.loose = null; hoop.opens = 0; hoop.place(); kitty.fast = kitty.heeds = false; kitty.leapSpin = 0; kitty.tour = !!catWant || touring; kitty.wait = Math.max(kitty.wait, 4) }
     function dunkStep(dt) {
         if (mode !== "roam" || panel) { endDunk(); return }
         dunkT += dt
@@ -2736,20 +2736,21 @@ Item {
             if (k === 1) { kitty.meow = 0; dunk = 5; dunkT = 0; Logic.catDunk(kitty, dunkHow) }
         } else if (dunk === 5) {
             hoop.carried = Logic.catJaws(kitty)
-            if (Logic.CAT_PLACES[kitty.place].top) { dunk = 6; dunkT = 0; hoop.dunked(d.slam) }           // (her paws are on the rim: the ball goes in)
+            if (Logic.CAT_PLACES[kitty.place].top) { dunk = 6; dunkT = 0; if (d.dives) sound("dart"); else hoop.dunked(d.slam) }           // (her paws are on the rim: the ball goes in; or it goes through in her teeth, and she after it)
             else if (dunkT > 9) endDunk()                                             // (somebody stood in her way)
         } else {
-            hoop.falls(hoop.loose, dt)                                                    // (she hangs from the rim, lets go, and lands: logic.mjs)
+            if (d.dives && !hoop.loose) { if (!kitty.dunks) hoop.dropped(Logic.catJaws(kitty)) }
+            else hoop.falls(hoop.loose, dt)                                                    // (she hangs from the rim, lets go, and lands: logic.mjs)
             if (dunkT > (d.slam ? 2.2 : 1.7)) { const how = dunkHow; endDunk(); hoop.fresh(how); toGame("hoop") }
         }
     }
     property var dunkFrom: [0, 0, 0]
     // (your eyes: on her until she is well on her way, then on the ring)
     function dunkLeap() {
-        if (dunk > 5) return true
+        if (dunk > 5) return dunkHow !== "chair" || dunkT < 0.12                      // (through the ring and down to the floor: your eyes go with her)
         if (dunk !== 5) return false
         const l = Logic.catLeap(kitty)
-        return !!l && (dunkHow === "spin" || l.u > (dunkHow === "chair" ? 0.3 : 0.8))
+        return !!l && (dunkHow === "spin" || l.u > (dunkHow === "chair" ? 0.5 : 0.8))
     }
     // Where a place in the room is in the window (and in z how far before you it lies: behind you it is less than nothing).
     function onView(x, y, z) {
@@ -3014,7 +3015,7 @@ Item {
         let turn = Math.atan2(-dx, -dz) - me.yaw
         while (turn > Math.PI) turn -= 2 * Math.PI
         while (turn < -Math.PI) turn += 2 * Math.PI
-        const k = 1 - Math.exp(-dt * (kitty.game && kitty.game.do === "hop" ? 7 : dunk === 5 ? 9 : 3.2))        // (her leap at the ring is as fast as a leap is: your eyes keep up)
+        const k = 1 - Math.exp(-dt * (kitty.game && kitty.game.do === "hop" ? 7 : dunk === 5 || dunk === 6 && dunkHow === "chair" ? 9 : 3.2))        // (her leap at the ring is as fast as a leap is: your eyes keep up)
         let tilt = Math.atan2(dy, Math.hypot(dx, dz)) - me.pitch
         // (your throw: the wool at your feet stays in view, above what is written at the foot of it)
         if (woolYours && kitty.game) tilt = Math.min(tilt, Math.atan2(0.05 - (Logic.EYE + me.y - sit - crouch), Math.hypot(ball.x - me.x, ball.z - me.z)) + 0.30 - me.pitch)
@@ -3029,6 +3030,7 @@ Item {
         const b = Logic.catBones(k, clock), m = []
         for (let i = 0; i < 192; i += 16) m.push(Qt.matrix4x4(b[i], b[i + 4], b[i + 8], b[i + 12], b[i + 1], b[i + 5], b[i + 9], b[i + 13], b[i + 2], b[i + 6], b[i + 10], b[i + 14], b[i + 3], b[i + 7], b[i + 11], b[i + 15]))
         catB = m; catAt = Qt.vector4d(k.x, k.y, k.z, k.a)
+        if (dunk > 4 && k.dunks && hoop.carried) { hoop.opens = Logic.catNet(k); hoop.carried = Logic.catJaws(k) }        // (the ball is in her teeth where they are now, not where they were a frame ago)
     }
     // A scratch behind the ear: your right hand comes up to her head and works there (the shader draws it
     // while petNow runs 0 to 1, and her head, ears and tail answer it); your eyes go to her.

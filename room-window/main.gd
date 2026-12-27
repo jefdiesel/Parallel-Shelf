@@ -381,6 +381,7 @@ func _live(dt: float) -> void:
 		eye.rotation = Vector3(me.pitch, me.yaw, 0)
 		hoop.in_fist()
 		bagira.live(dt * hoop.slow, me, false)       # (the room goes slowly for the last of her leap)
+		hoop.in_teeth()
 		return
 	if darts.on:                                     # at the line: your feet are still
 		darts.live(dt)

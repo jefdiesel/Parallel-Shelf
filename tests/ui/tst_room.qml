@@ -677,7 +677,7 @@ Item {
         function test_where_you_throw_from_decides_how_she_dunks_data() {
             return [{ tag: "spin", key: Qt.Key_1, text: "1", wait: "dunk0", warm: "dunk0", word: "hoopSpin", walk: false, turn: true, high: 1.3 },
                     { tag: "shelf", key: Qt.Key_2, text: "2", wait: "top3", warm: "top3", word: "hoopShelf", walk: false, turn: false, high: 2.25 },
-                    { tag: "chair", key: Qt.Key_3, text: "3", wait: "stool", warm: "stoolA", word: "hoopChair", walk: true, turn: false, high: 1.3 }]
+                    { tag: "chair", key: Qt.Key_3, text: "3", wait: "dunkR", warm: "dunkR", word: "hoopChair", walk: true, turn: false, high: 1.9, dives: true }]
         }
         function test_where_you_throw_from_decides_how_she_dunks(d) {
             var reader = install(), room = openRoom(reader), hoop = find(room, "hoop")
@@ -711,7 +711,7 @@ Item {
             compare(room.dunkHow, d.tag); compare(room.dunk, 2); verify(room.glide && room.glide.name === RoomLogic.DUNKS[d.tag].spot)
             compare(room.notice, room.dunkSays[d.tag])
             verify(find(room, "dunk.mark." + d.tag) === null || !find(room, "dunk.mark." + d.tag).visible, "the signs are gone")
-            var seen = [], top = 0, near = 9, turned = 0, from = null, waited = "", hung = 0, low = 9, bowed = 0, bowedAt = "", said = "", close = 9, flew = 0, over = 9
+            var seen = [], top = 0, near = 9, turned = 0, from = null, waited = "", hung = 0, low = 9, bowed = 0, bowedAt = "", said = "", close = 9, flew = 0, over = 9, wide = 0, held = 0, ran = 0, laid = null
             tryVerify(function () {
                 for (var k = 0; k < 4; k++) {
                     room.idleT = 0
@@ -725,7 +725,7 @@ Item {
                     if (room.dunk === 3 && seen[seen.length - 1] !== 3) verify(room.catSaid === "" || room.dunkSaid > 5.5, "the ball waits for her to have said it")
                     if (room.dunk === 3) waited = room.kitty.place
                     if (room.dunk === 5) {
-                        top = Math.max(top, room.kitty.y); close = Math.min(close, room.fov)
+                        ran = Math.max(ran, room.kitty.speed); top = Math.max(top, room.kitty.y); close = Math.min(close, room.fov)
                         var mouth = RoomLogic.catFace(room.kitty), l = RoomLogic.catLeap(room.kitty)
                         verify(Math.hypot(mouth[0] - hoop.ballAt.x, mouth[1] - hoop.ballAt.y, mouth[2] - hoop.ballAt.z) < 0.25, "in her mouth")
                         if (l && l.u > 0 && l.u < 1) { flew += 0.03; if (from === null) from = room.kitty.a; turned = Math.max(turned, Math.abs(room.kitty.a - from)) }
@@ -733,6 +733,10 @@ Item {
                     if (room.dunk === 5) { near = Math.hypot(hoop.ballAt.x, hoop.ballAt.z - 2.125); over = hoop.ballAt.y - 1.72 }                       // (the last of it: as it leaves her mouth)
                     if (room.dunk === 6) {                                                       // her paws are on the rim, and the rest of her under it
                         var l6 = RoomLogic.catLeap(room.kitty)
+                        if (d.dives && room.kitty.dunks) {                       // ... or she is on her way through it, the ball in her teeth and the net wide round her
+                            var teeth = RoomLogic.catJaws(room.kitty); held++; wide = Math.max(wide, hoop.ballAt.w)
+                            verify(Math.hypot(teeth[0] - hoop.ballAt.x, teeth[1] - hoop.ballAt.y, teeth[2] - hoop.ballAt.z) < 0.02, "still in her teeth")
+                        } else if (d.dives) laid = hoop.ballAt.y
                         if (l6 && l6.hangs) { hung++; low = Math.min(low, room.kitty.y); verify(room.kitty.paws && room.kitty.paws[0][3] === 1, "she holds on with both forepaws") }
                     }
                     room.step(0.03); room.showCat()
@@ -743,10 +747,11 @@ Item {
             verify(bowed > 0.9, "she stretched first: " + bowed); compare(bowedAt, d.warm, "where there is room for it")
             verify(Comebacks.SAID.hoopWarm.indexOf(said) >= 0, "and said so: " + said)
             compare(waited, d.wait, "where she took the ball")
-            verify(top > d.high, "that was a leap: " + top); verify(near < 0.105 && over > 0.045 && over < 0.18, "the ball is over the ring, and inside its edge: " + near + " " + over)
-            verify(d.turn ? turned > 6.0 : turned < 0.5, "turned in the air: " + turned)
-            verify(flew > 0.3 && flew < 1.0, "a leap as long as a leap is, with nothing slowed: " + flew)
-            verify(hung >= 6 && hung <= 22, "and she hung from the rim for a moment: " + hung); verify(low < 1.42 && low > 1.15, "under it: " + low)
+            verify(top > d.high, "that was a leap: " + top); verify(near < 0.105 && over > (d.dives ? -0.10 : 0.045) && over < 0.18, "the ball is over the ring, and inside its edge: " + near + " " + over)
+            verify(d.turn ? turned > 6.0 : turned < (d.dives ? 1.4 : 0.5), "turned in the air: " + turned)
+            verify(flew > 0.3 && flew < (d.dives ? 1.1 : 1.0), "a leap as long as a leap is, with nothing slowed: " + flew)
+            if (d.dives) { compare(hung, 0, "she does not stop at the rim"); verify(held >= 8 && held <= 16, "through it and down: " + held); verify(wide > 2.2, "the net gives way: " + wide); verify(ran > 2, "she ran: " + ran); verify(laid !== null && laid < 0.12, "and the ball rolls on the floor: " + laid) }
+            else { verify(hung >= 6 && hung <= 22, "and she hung from the rim for a moment: " + hung); verify(low < 1.42 && low > 1.15, "under it: " + low) }
             compare(room.kitty.paws, null, "and let go")
             verify(close < RoomLogic.EYE * 0 + 0.66, "and you looked closer: " + close)
             compare(room.dunk, 0); compare(room.panel, "hoop"); verify(hoop.open)

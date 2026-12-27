@@ -145,7 +145,8 @@ Item {
     property real hatchPing: 99              // seconds since a book came down it: the lamp on the hatch flares, then settles
     NumberAnimation on hatchPing { id: pingRun; running: false; from: 0; to: 6; duration: 6000 }
     function sound(name) {                                    // (the Shelf's core plays it; on its own the room is silent)
-        if ((quiet || catMuted) && /^(meow|trill|chirrup|purr)$/.test(name) || quiet && /^squeak/.test(name)) return
+        if (catMuted) return
+        if (quiet && /^(meow|trill|chirrup|purr)$/.test(name) || quiet && /^squeak/.test(name)) return
         if (lib && typeof lib.playSound === "function") lib.playSound(name)
     }
     // A book open to read, or something playing: Bagira keeps quiet. No lines, no reminders, none of her
@@ -169,11 +170,12 @@ Item {
         if (lib && lib.lookStep !== undefined) lib.lookStep = n; else lookStepHere = n
         say("Looking around: speed " + (n + Logic.LOOK_STEPS + 1) + " of " + (2 * Logic.LOOK_STEPS + 1) + ". Minus is slower, plus is faster.")
     }
-    function toggleMute() {
-        const on = !catMuted
+    function toggleMute() { muteAll(!catMuted) }
+    function muteAll(on) {
+        if (on === catMuted) return
         if (on) catAloud("")
         if (lib && lib.catMuted !== undefined) lib.catMuted = on; else mutedHere = on
-        say(on ? "Bagira is muted. What she says still comes up in writing. Press M to hear her again." : "Bagira can be heard again.")
+        say(on ? "All sound is off. What Bagira says still comes up in writing. Press M to turn it on again." : "Sound is on again.")
     }
     function ping() { pingRun.restart(); sound("chime") }
     property string notice: ""               // a line that shows for a few seconds
@@ -201,7 +203,7 @@ Item {
     property bool party: false
     // Its music (the app's core plays it, softly, and lower still while Bagira talks): on with the party, off with it, and off
     // while you read or listen, or are not here to hear it.
-    readonly property bool music: party && visible && !atBook
+    readonly property bool music: party && visible && !atBook && !catMuted
     onMusicChanged: if (lib && typeof lib.music === "function") lib.music(music)
     Component.onDestruction: if (music && lib && typeof lib.music === "function") lib.music(false)
     property real partyLevel: 0         // 0..1: how far it has come up (the lamps fade, the ball gathers speed)
@@ -3800,10 +3802,11 @@ Item {
         yours: root.live ? root.added : []; parallel: root.live ? root.parallel : []; reading: root.live ? root.readingList : []; liked: root.live ? root.likedList : []
         names: root.contributors; asked: root.requests; node: root.chain
         art: [root.hangingArt, root.mostLikedArt, root.easelSeen].concat([0, 1, 2].map((k) => root.newestPictures[k] ? root.newestPictures[k].art : "")); painter: forOutside
-        plate: root.mostLiked ? root.countLikes(root.mostLikes) : ""; privacy: root.privacyState; says: root.catBookLines.concat(root.bookNudges)
+        plate: root.mostLiked ? root.countLikes(root.mostLikes) : ""; privacy: root.privacyState; muted: root.catMuted; says: root.catBookLines.concat(root.bookNudges)
         best: darts.best; leaders: root.scores
         onPlayed: (b) => darts.keep(b)
         onSpoke: (line) => root.catAloud(line)
+        onMute: (on) => root.muteAll(on)
         onTaken: (work) => root.shelf.open(work)
         onMenu: (what) => root.menuFromWindow(what)
         onFailed: (why) => root.say(why + " Walk around opens the room here.", true)
@@ -5089,7 +5092,7 @@ Item {
             CatKey { cap: "F"; word: Lang.t("Treat"); lit: root.catWant === "feed" && root.bookOffer <= 0 }
             CatKey { cap: "G"; word: Lang.t("Throw wool"); visible: aimRow.cat && !root.touring && !root.tourWanted && !root.catWant }      // (on the tour, or with a wish of her own, she would not play)
             CatKey { cap: "T"; word: Lang.t(root.touring || root.tourWanted ? "End the tour" : "Tour") }      // (her name stands before it: the doorway's "Tour with Bagira", as short as the doorway has it beside her picture)
-            CatKey { objectName: "aim.mute"; cap: "M"; word: Lang.t(root.catMuted ? "Hear her" : "Mute"); visible: aimRow.cat && root.width >= 1000 }
+            CatKey { objectName: "aim.mute"; cap: "M"; word: Lang.t(root.catMuted ? "Unmute" : "Mute"); visible: aimRow.cat && root.width >= 1000 }
             CatKey { cap: "B"; word: Lang.t(root.bookOffer > 0 && root.tip ? "See the book" : root.bookOffer > 0 ? "Tell her" : "Ask about a book"); lit: root.bookOffer > 0; visible: aimRow.cat && !root.touring }
             Display { anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.NoWrap; size: 24; visible: !aimRow.cat; text: Lang.t(!root.aimed ? "" : root.aimed[0] === "privacy" ? "Privacy: " + root.privacyState : root.aimed[0] === "party" ? "Party: " + (root.party ? "on" : "off") : Logic.NAMES[root.aimed[0]] + root.howMany(root.aimed[0])) }
         }
@@ -5340,7 +5343,7 @@ Item {
         Label { id: privacyLabel; objectName: "privacyState"; visible: !door.shown; font.capitalization: Font.MixedCase; color: root.privacy ? root.signal : root.grey; text: Lang.t("privacy " + root.privacyState) }      // (the doorway has the switch itself, which says it: not twice on one page)
         Label { id: partyLabel; objectName: "partyState"; font.capitalization: Font.MixedCase; color: root.signal; text: Lang.t("party on")
                 visible: root.party && (!keysHint.visible || 28 + (door.shown ? whereLabel.x + whereLabel.width : privacyLabel.x + privacyLabel.width) + 14 + implicitWidth + 14 <= keysHint.x) }      // (where it would run into the keys it is left off: the lights say it)
-        Label { objectName: "muteState"; visible: root.catMuted && !door.shown && !root.narrow; font.capitalization: Font.MixedCase; color: root.grey; text: Lang.t("Bagira muted") }
+        Label { objectName: "muteState"; visible: root.catMuted && !door.shown && !root.narrow; font.capitalization: Font.MixedCase; color: root.grey; text: Lang.t("Sound off") }
         // Logos Storage or Logos Messaging is down, or the Shelf has lost its peers: said here, on every page, since only the desk's card said it. A click reconnects.
         Label { id: netLabel; objectName: "netState"; visible: root.needsRetry; font.capitalization: Font.MixedCase; color: "#ED7B58"; text: Lang.t("not connected")
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -5358,10 +5361,10 @@ Item {
             : looker.away && root.narrow ? "Bring the pointer back to look around"
             : looker.away ? "The pointer has left the room  ·  bring it back to look around"
             : root.mode === "roam" && root.dunk === 1 ? (root.narrow ? "1  turn     2  bookcases     3  chair     Esc  menu" : "1  with a turn     2  from the bookcases     3  off the chair     W A S D  or walk to a mark     Esc  menu")
-            : root.mode === "roam" && root.seat ? (root.narrow ? "W A S D  stand up     E  use     Esc  menu" : "Seated     Mouse  look     W A S D  stand up     E  use     1–6  places     Esc  menu")
-            : root.mode === "roam" ? (root.narrow ? "W A S D  walk     E  use     " + (root.width < 720 ? "" : "G  wool     ") + "Esc  menu" : "Mouse  look     W A S D  walk     Shift  slow     Space  jump     E  use     F  treat     G  wool     " + (root.width >= 1360 ? muteSays : "") + (root.width >= 1520 ? "− +  look speed     " : "") + "1–6  places     Esc  menu")
-            : muteSays + (root.still ? "Click  open     1–6  places" : "Drag  look around     1–6  places")
-        readonly property string muteSays: root.catMuted ? "M  hear Bagira     " : "M  mute Bagira     "
+            : root.mode === "roam" && root.seat ? (root.narrow ? "W A S D  stand up     E  use     Esc  menu" : "Seated     Mouse  look     W A S D  stand up     E  use     1–5  places     Esc  menu")
+            : root.mode === "roam" ? (root.narrow ? "W A S D  walk     E  use     " + (root.width < 720 ? "" : "G  wool     ") + "Esc  menu" : "Mouse  look     W A S D  walk     Shift  slow     Space  jump     E  use     F  treat     G  wool     " + (root.width >= 1360 ? muteSays : "") + (root.width >= 1520 ? "− +  look speed     " : "") + "1–5  places     Esc  menu")
+            : muteSays + (root.still ? "Click  open     1–5  places" : "Drag  look around     1–5  places")
+        readonly property string muteSays: root.catMuted ? "M  unmute     " : "M  mute     "
             Repeater {
             model: keysHint.says.split(/ {5}/)
             Row {

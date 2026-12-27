@@ -14,6 +14,7 @@ QtObject {
     property var node: null             // what this machine's node says of itself
     property var art: []                // strokes: what hangs in your frame, the most liked, the easel's sheet, the three newest
     property string plate: ""           // the words under the most liked
+    property bool muted: false          // no sound at all, here or there
     property string privacy: ""         // on or off, as the room says it: it stands in a corner of that window
     property var says: []               // what Bagira says when she is asked
     property var best: ({})             // your fewest darts for 301 and 501, and how well Bagira throws, there and at the hoop
@@ -24,6 +25,7 @@ QtObject {
     signal taken(var work)
     signal menu(string what)            // a thing of the room was chosen there: its menu opens here
     readonly property var menus: ["shelves", "mine", "yours", "desk", "pc", "wiki", "node", "painting", "easel", "canvases", "walkman", "artwork", "liked", "requests", "delivery", "contributors", "privacy", "mixnet", "weblink"]
+    signal mute(bool on)                // the sound was turned off or on there
     signal spoke(string line)           // she says this there: in the voice she has here ("": she stops)
     signal played(var best)             // a game of darts is over there: as `best` is now
     signal failed(string why)
@@ -38,7 +40,7 @@ QtObject {
     // What hangs on the walls goes with the books, as the last of the list (the core takes a list, and 400,000 bytes at the
     // most): the fifteen newest requests, as on the board in this room, and as many of the pictures as there is room for.
     function walls() {
-        return { lang: Lang.serbian ? "sr" : "", names: names.map(String), asked: asked.length, node: node ? { state: node.state, height: node.height, peers: node.peers, epoch: node.epoch } : {}, plate: plate, privacy: privacy, says: says, darts: { best: best, leaders: leaders.slice(0, 7).map(function (e) { return { n: e.n, name: String(e.name).slice(0, 8) } }) },
+        return { lang: Lang.serbian ? "sr" : "", names: names.map(String), asked: asked.length, node: node ? { state: node.state, height: node.height, peers: node.peers, epoch: node.epoch } : {}, plate: plate, privacy: privacy, muted: muted, says: says, darts: { best: best, leaders: leaders.slice(0, 7).map(function (e) { return { n: e.n, name: String(e.name).slice(0, 8) } }) },
                  notes: asked.slice(0, 15).map(function (n) { return { id: String(n.id), text: String(n.text || "").slice(0, 300), mine: !!n.mine } }) }
     }
     function all(jpegs) { return packed(list, walls(), jpegs) }
@@ -61,6 +63,7 @@ QtObject {
     onNamesChanged: soon.restart()
     onPlateChanged: soon.restart()
     onPrivacyChanged: soon.restart()
+    onMutedChanged: soon.restart()
     property Timer soon: Timer { interval: 500; onTriggered: outside.tell() }
     property Connections language: Connections { target: Lang; function onSerbianChanged() { outside.soon.restart() } }
     function tell() {
@@ -115,6 +118,7 @@ QtObject {
         } else if (n.did === "open") {
             if (menus.indexOf(n.what) >= 0) { order("front", ""); menu(n.what) }
         } else if (n.did === "speak") spoke(String(n.line || "").slice(0, 400))
+        else if (n.did === "mute") mute(n.on === true)
         else if (n.did === "darts") played(better(n.best))
         else if (n.did === "pace") console.log("room window: " + n.fps + " pictures a second, longest " + n.worst + " ms")
     }

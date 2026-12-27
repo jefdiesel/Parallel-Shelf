@@ -979,11 +979,11 @@ Item {
             tryVerify(function () { return ben.shelf.shownOthers.some(function (w) { return w.cid === cid }) }, 10000)
             var card = findChild(room, "arrival"), title = findChild(room, "arrival.title")
             verify(card && title && !card.visible)
-            var chimes = ben.basecamp.calls.filter(function (c) { return c.method === "playSound" && c.args[0] === "chime" }).length
+            var chimes = ben.basecamp.calls.filter(function (c) { return c.method === "playSound" && c.args[0] === "hatch" }).length
             room.order(ben.shelf.shownOthers.find(function (w) { return w.cid === cid }), false, "read")
             tryVerify(function () { return card.shown && card.opacity > 0.9 }, 20000, "it says so when the book is there")
             compare(title.text, "Farewell to Westphalia")
-            compare(ben.basecamp.calls.filter(function (c) { return c.method === "playSound" && c.args[0] === "chime" }).length, chimes + 1, "alongside the chime")
+            compare(ben.basecamp.calls.filter(function (c) { return c.method === "playSound" && c.args[0] === "hatch" }).length, chimes + 1, "and the hatch is heard")
             compare(room.waiting, 1)
             var go = findChild(room, "arrival.go"), at = go.mapToItem(bench, go.width / 2, go.height / 2)
             mouseClick(bench, at.x, at.y)

@@ -177,7 +177,7 @@ Item {
         if (lib && lib.catMuted !== undefined) lib.catMuted = on; else mutedHere = on
         say(on ? "All sound is off. What Bagira says still comes up in writing. Press M to turn it on again." : "Sound is on again.")
     }
-    function ping() { pingRun.restart(); sound("chime") }
+    function ping() { pingRun.restart(); sound("hatch") }
     property string notice: ""               // a line that shows for a few seconds
     property string noticeShown: ""          // (its words stay while it fades out, so the box does not shrink to a dot)
     onNoticeChanged: if (notice !== "") noticeShown = notice
@@ -561,6 +561,7 @@ Item {
         function onFetchFailed(work, why) { if (work && root.sentFor(work.cid)) root.landed(work.cid, String(why || "it could not be fetched")) }
         function onPrivateDone(work, why) { if (work) root.landed(work.cid, why ? String(why) : "") }
         function onKeptRevChanged() { root.landIfHere() }
+        function onSaveReady(work) { root.ping(); if (!root.covered) root.say("“" + (work && work.title || "The book") + "” is saved on this computer.") }
     }
     onMineChanged: landIfHere()
     readonly property var westphalia: live ? byTitle(/westphalia/i) : null              // the book on the wall, if somebody shares it
@@ -850,7 +851,8 @@ Item {
         function onFreeBookReady(path, size, title, author, source) {
             if (root.pcStage !== "fetching") return
             root.pcFile = { path: path, size: size, title: title, author: author, source: source }
-            root.pcStage = "ready"; root.pcStatus = ""
+            root.pcStage = "ready"; root.pcStatus = ""; root.ping()
+            if (root.panel !== "pc") root.say("“" + title + "” is here. It waits on the left computer: put it on Your Shelf, or let it go.", true)
             pcTitle.text = title; pcAuthor.text = author
         }
         function onFreeBookFailed(why, landing) {

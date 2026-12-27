@@ -3395,7 +3395,7 @@ Item {
             Rectangle { x: 190; y: 90; width: 812; height: 658; radius: 34; color: "#1C1C1C" }
             Camp { id: nodeSays; x: 232; y: 112; text: Lang.t(tubes.up ? "Online" : tubes.here ? "Syncing" : "Offline"); font.pixelSize: 108; font.weight: Font.Bold; color: "#FFFFFF" }
             Rectangle { x: nodeSays.x + nodeSays.width + 26; y: 172; width: 34; height: 34; radius: 17; color: tubes.up ? "#49F563" : tubes.here ? "#FEBC2E" : "#5C5C5C" }
-            Camp { x: 236; y: 244; text: Lang.t(tubes.up ? "Following the chain" : tubes.here ? "Catching up with the chain" : "The node is not running") }
+            Camp { x: 236; y: 244; text: Lang.t(tubes.up ? "Following the chain" : tubes.here ? (Node.settling(root.chain) ? "Up to date, online soon" : "Catching up with the chain") : "The node is not running") }
             Repeater {
                 model: [["Height", tubes.here ? root.figure(tubes.here.height) : "–", 232, 312, 728, 208, 118], ["Peers", root.figure(tubes.here ? tubes.here.peers : -1), 232, 540, 356, 178, 78], ["Epoch", root.figure(tubes.here ? tubes.here.epoch : -1), 604, 540, 356, 178, 78]]
                 Rectangle {
@@ -8140,6 +8140,8 @@ Item {
                 readonly property string stage: it.stage
                 readonly property bool on: stage === "online"
                 readonly property bool runs: on || stage === "syncing"
+                readonly property bool settles: root.live && stage === "syncing" && Node.settling(c)
+                readonly property int minutes: { const asked = link.asked; return settles ? Node.settlesIn(link.settledAt, Date.now()) : 0 }
                 readonly property bool free: !it.order                 // (one order at a time)
                 readonly property int inner: width - 28
                 readonly property bool snug: height < 440 && inner >= 600          // (a low window: name, tabs and buttons in one line, and so the steps)
@@ -8269,7 +8271,7 @@ Item {
                             NodePlain { id: chainStageSays
                                     readonly property bool beside: chainPart.inner > 400 && (chainPart.on || chainPart.stage === "syncing" || chainPart.stage === "stopping")
                                     visible: !chainWay.lined; x: beside ? chainStage.x + chainStage.width + 12 : 12; y: beside ? 16 : 37; width: parent.width - x - 12; wrapMode: Text.WordWrap; horizontalAlignment: beside ? Text.AlignRight : Text.AlignLeft
-                                    text: Lang.t(!root.live ? "Sample figures" : ({ online: "Following the chain" + (chainPart.it.network ? "  ·  " + chainPart.it.network : ""), syncing: "Syncing with the chain" + (chainPart.c && chainPart.c.now > 0 && chainPart.c.tipSlot >= 0 ? "  ·  " + Math.floor(100 * Math.min(1, chainPart.c.tipSlot / chainPart.c.now)) + "%" : ""),
+                                    text: Lang.t(!root.live ? "Sample figures" : ({ online: "Following the chain" + (chainPart.it.network ? "  ·  " + chainPart.it.network : ""), syncing: chainPart.settles ? "It has every block. For up to an hour more it only listens, then it goes online: leave it running." + (chainPart.minutes > 0 && chainPart.minutes < 60 ? "  ·  about " + chainPart.minutes + " min" : "") : "Syncing with the chain" + (chainPart.c && chainPart.c.now > 0 && chainPart.c.tipSlot >= 0 ? "  ·  " + Math.floor(100 * Math.min(1, chainPart.c.tipSlot / chainPart.c.now)) + "%" : ""),
                                         starting: "It goes through what it has stored first. That can take a few minutes.", stopping: "It saves its state first.",
                                         off: "The node is not running. Start Node turns it on.", away: "The Blockchain app comes with a node and sets it up. After that you turn it on and off here." })[chainPart.stage]) }
                             Canvas {                             // how far it has come, step by step

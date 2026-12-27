@@ -368,6 +368,23 @@ Item {
             if (room.roomKind !== "still") verify(!rail.visible, "another view: no lines")
             reader.shelf.library.roomWindow = false
         }
+        // Under the places: the words stand over the middle of the button they lead on to, and the buttons end where the rows end.
+        function test_the_buttons_line_up_with_the_places_data() { return [{ tag: "960", w: 960, h: 680 }, { tag: "1300", w: 1300, h: 800 }, { tag: "1700", w: 1700, h: 950 }, { tag: "sr", w: 1300, h: 800, sr: true }] }
+        function test_the_buttons_line_up_with_the_places(way) {
+            var reader = start("ready"), was = Lang.serbian; reader.width = way.w; reader.height = way.h
+            try {
+                Lang.serbian = !!way.sr
+                var room = reader.shelf.roomView.item
+                tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000); wait(60)
+                function at(name) { var i = find(room, name), p = i.mapToItem(room, 0, 0); return { x: p.x, r: p.x + i.width, y: p.y, b: p.y + i.height, on: i.visible } }
+                var list = at("hero.list"), keys = at("hero.keys"), roam = at("hero.roam"), last = at("hero.language").on ? at("hero.language") : at("hero.privacy")
+                compare(roam.x, list.x, "the first button begins where the rows begin")
+                verify(Math.abs(last.r - list.r) <= 1 || last.r > list.r, "the last ends where they end: " + [last.r, list.r])
+                verify(keys.on && keys.b <= roam.y && roam.y - keys.b < 12, "the words are close over the button")
+                verify(keys.y - list.b >= roam.y - keys.b, "and further from the rows")
+                if (keys.r - keys.x < roam.r - roam.x) verify(Math.abs(keys.x + keys.r - roam.x - roam.r) <= 2, "over its middle")
+            } finally { Lang.serbian = was }
+        }
         // The two rows left of Bagira are a mirror of the two on her right: keys, words, lines and pictures.
         function test_the_rows_beside_her_are_a_mirror() {
             var reader = start("ready"); reader.width = 1500; reader.height = 900

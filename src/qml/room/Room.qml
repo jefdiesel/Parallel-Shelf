@@ -192,7 +192,7 @@ Item {
         : "Still starting. The Shelf log at the System computer shows how far it is.", true) }
     function say(text, stay) { notice = text; noticeOff.interval = stay ? 9000 : 5000; noticeOff.restart() }
     // privacy: one switch, in two places (on the wall by the door, and on the doorway's menu)
-    property bool privacy: true
+    property bool privacy: false
     property real flip: 9               // seconds since the switch was thrown: the room answers it with a ring of light
     function togglePrivacy() {
         privacy = !privacy; flip = 0; sound(privacy ? "notes-up" : "notes-down")
@@ -4679,7 +4679,7 @@ Item {
         readonly property real cheek: Math.round(wide * 0.36) + 18                            // from the middle of her to the rows on either side
         readonly property real halfNeed: cheek + rowsNeed + 12                                // (a ball rolls 12 further)
         readonly property real sidesTop: root.height - 49 - 2 * rowH - 26 - pictureMost       // the top of the pictures there: where the menu's list ends lower, they keep clear of the list too
-        readonly property real leftFree: 18 + Math.max(past, sidesTop < door.y + doorButtons.y ? door.x + Math.max(doorList.width, doorKeys.visible ? doorKeys.x + doorKeys.width : 0) : 0)
+        readonly property real leftFree: 18 + Math.max(past, sidesTop < door.y + doorFoot.y ? door.x + Math.max(doorList.width, doorKeys.visible ? doorKeys.x + doorKeys.width : 0) : 0)
         readonly property real midLeast: Math.max(midPlain, leftFree + halfNeed)
         readonly property bool fitsSides: !tight && midLeast + halfNeed <= root.width - 26
         readonly property real midSides: Math.max(midLeast, Math.min(root.width - 26 - halfNeed, (leftFree + root.width - 26) / 2))
@@ -4691,7 +4691,7 @@ Item {
         readonly property real colLeft: x + tourWords.x
         readonly property real colTop: {                                                     // no row may stand higher than this
             let top = shelfName.y + shelfName.height + 12
-            if (colLeft < door.x + door.width + 12) top = Math.max(top, door.y + doorButtons.y)        // (under the menu's rows; its buttons end before her)
+            if (colLeft < door.x + door.width + 12) top = Math.max(top, door.y + doorFoot.y + doorButtons.y)        // (under the menu's rows; its buttons end before her)
             if (roomKinds.visible && colLeft + tourWords.wide + 24 > roomKinds.x) top = Math.max(top, roomKinds.y + roomKinds.folded + 12)
             if (root.still) for (const n of ["darts", "painting", "artwork", "contributors"]) {      // (the picture's lamp on a thing that no place of the menu leads to stays free: the rows end under it)
                 const t = Logic.TARGETS.find((t) => t[0] === n), at = t ? Logic.fromDoor(t[2], root.width, root.height, root.doorUnit) : null
@@ -4921,7 +4921,7 @@ Item {
         // The heading takes the room the window has left: what stands under it has the height it needs, and over the
         // page and under it there is air, half as much again as between two of its own rows.
         readonly property real air: Math.round(spacing * 1.5)
-        readonly property real headRoom: bandFoot - bandTop - 2 * air - doorKicker.height - (terse ? 0 : doorSays.height + spacing) - doorList.height - doorButtons.height - 3 * spacing
+        readonly property real headRoom: bandFoot - bandTop - 2 * air - doorKicker.height - (terse ? 0 : doorSays.height + spacing) - doorList.height - doorFoot.height - 3 * spacing
         FontMetrics { id: headFace; font.family: root.serif; font.pixelSize: 100 }       // (how tall a line of the heading is for its size)
         // One light stands on the list, as on any console: under the hand, or moved with the arrow keys; Return goes
         // there. While you move it, the place itself lights up in the room behind (the glow of what you aim at).
@@ -5018,23 +5018,29 @@ Item {
                 }
             }
             Rectangle { width: parent.width; height: 1; color: root.rule }
-            Item { width: 1; height: 9; visible: doorKeys.visible }
-            Label { id: doorKeys; objectName: "hero.keys"; visible: root.height >= 480; size: 11; color: root.signal; text: Lang.t("Use the numbers or") }      // (a window lower than that keeps the room for the rows)
         }
-        Row {
-            id: doorButtons
-            spacing: 12
-            Btn { id: roamBtn; objectName: "hero.roam"; big: !door.low; label: Lang.t("Walk around"); onClicked: root.go("roam")
-                  // pressed, and the room is still being made ready: a light runs along the foot of the button you pressed
-                  Item { id: roamWait; objectName: "hero.roam.wait"; visible: root.still && root.wanted === "roam"; x: 12; y: parent.height - 7; width: parent.width - 24; height: 3; clip: true
-                      Rectangle { width: Math.round(parent.width * 0.45); height: 3
-                                  gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: root.thin(root.ink, 0) } GradientStop { position: 0.5; color: root.ink } GradientStop { position: 1; color: root.thin(root.ink, 0) } }
-                                  SequentialAnimation on x { running: roamWait.visible && root.visible; loops: Animation.Infinite
-                                      NumberAnimation { from: -roamBtn.width * 0.45; to: roamBtn.width; duration: 1500; easing.type: Easing.InOutSine } } } } }
-            Btn { objectName: "hero.privacy"; height: roamBtn.height; outlined: true; arrow: false; lamp: true; lit: root.privacy
-                  label: Lang.t("Privacy: " + root.privacyState); onClicked: root.togglePrivacy() }
-            Btn { objectName: "hero.language"; visible: root.width >= 1060 && !!root.lib && typeof root.lib.setSerbian === "function"; height: roamBtn.height; outlined: true; arrow: false
-                  label: Lang.serbian ? "English" : "Srpski"; onClicked: root.lib.setSerbian(!root.lib.serbian) }
+        Column {                                                             // how you go in: the words, close over the button they lead on to
+            id: doorFoot
+            spacing: 8
+            Label { id: doorKeys; objectName: "hero.keys"; visible: root.height >= 480                    // over the middle of the button it leads on to (a window lower than that keeps the room for the rows)
+                    x: Math.max(0, Math.round((roamBtn.width - implicitWidth) / 2)); size: 11; color: root.signal; text: Lang.t("Use the numbers or") }
+            Row {
+                id: doorButtons
+                spacing: 12
+                readonly property var others: [doorPrivacy, doorLanguage].filter((b) => b.shown)
+                readonly property real spare: Math.max(0, doorList.width - roamBtn.width - others.reduce((w, b) => w + 12 + b.fit, 0))      // (shared out, so the buttons end where the rows end)
+                Btn { id: roamBtn; objectName: "hero.roam"; big: !door.low; label: Lang.t("Walk around"); onClicked: root.go("roam")
+                      // pressed, and the room is still being made ready: a light runs along the foot of the button you pressed
+                      Item { id: roamWait; objectName: "hero.roam.wait"; visible: root.still && root.wanted === "roam"; x: 12; y: parent.height - 7; width: parent.width - 24; height: 3; clip: true
+                          Rectangle { width: Math.round(parent.width * 0.45); height: 3
+                                      gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: root.thin(root.ink, 0) } GradientStop { position: 0.5; color: root.ink } GradientStop { position: 1; color: root.thin(root.ink, 0) } }
+                                      SequentialAnimation on x { running: roamWait.visible && root.visible; loops: Animation.Infinite
+                                          NumberAnimation { from: -roamBtn.width * 0.45; to: roamBtn.width; duration: 1500; easing.type: Easing.InOutSine } } } } }
+                Btn { id: doorPrivacy; objectName: "hero.privacy"; readonly property bool shown: true; width: fit + doorButtons.spare / doorButtons.others.length; height: roamBtn.height; outlined: true; arrow: false; lamp: true; lit: root.privacy
+                      label: Lang.t("Privacy: " + root.privacyState); onClicked: root.togglePrivacy() }
+                Btn { id: doorLanguage; objectName: "hero.language"; readonly property bool shown: root.width >= 1060 && !!root.lib && typeof root.lib.setSerbian === "function"; visible: shown; width: fit + doorButtons.spare / doorButtons.others.length; height: roamBtn.height; outlined: true; arrow: false
+                      label: Lang.serbian ? "English" : "Srpski"; onClicked: root.lib.setSerbian(!root.lib.serbian) }
+            }
         }
     }
 

@@ -73,11 +73,12 @@ Parallel Shelf opens in the doorway of a room. Choose a place from the list, or 
 | --- | --- |
 | `W` `A` `S` `D`, and the mouse | Walk and look |
 | `E` | Use what you look at |
-| `1`–`6` | Go to a place |
+| `1`–`5` | Go to a place |
 | `G`, `F` | Throw the wool, throw a treat |
 | `Shift`, `Space` | Walk slowly, jump |
 | `−` `+` | How fast you look around |
 | `M` | Mute Bagira, or hear her again |
+| `V` | Choose the view, also while you walk |
 | `Esc` | Back, or close |
 
 ### Three views

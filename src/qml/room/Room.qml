@@ -1532,6 +1532,7 @@ Item {
             if (e.key === Qt.Key_Y || (e.text || "").toLowerCase() === "y") { e.accepted = true; answerArrival(true); return }
             if (e.key === Qt.Key_N || (e.text || "").toLowerCase() === "n") { e.accepted = true; answerArrival(false); return }
         }
+        if (viewKey(e)) { e.accepted = true; return }
         if (dunk === 1 && mode === "roam" && !panel && !e.isAutoRepeat && !(e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {      // the ball is in your hand: a mark's number, and you walk to it
             const n = ["1", "2", "3"].indexOf(e.text || "")
             if (n >= 0) { e.accepted = true; dunkAt(dunkMarks[n].how); return }
@@ -1642,7 +1643,7 @@ Item {
     }
     Instantiator {
         model: [["W", Qt.Key_W], ["A", Qt.Key_A], ["S", Qt.Key_S], ["D", Qt.Key_D], ["Up", Qt.Key_Up], ["Down", Qt.Key_Down], ["Left", Qt.Key_Left], ["Right", Qt.Key_Right],
-                ["E", Qt.Key_E], ["F", Qt.Key_F], ["G", Qt.Key_G], ["T", Qt.Key_T], ["B", Qt.Key_B], ["M", Qt.Key_M], ["Y", Qt.Key_Y], ["N", Qt.Key_N], ["Space", Qt.Key_Space], ["Return", Qt.Key_Return],
+                ["E", Qt.Key_E], ["F", Qt.Key_F], ["G", Qt.Key_G], ["T", Qt.Key_T], ["B", Qt.Key_B], ["M", Qt.Key_M], ["V", Qt.Key_V], ["Y", Qt.Key_Y], ["N", Qt.Key_N], ["Space", Qt.Key_Space], ["Return", Qt.Key_Return],
                 ["L", Qt.Key_L], ["-", Qt.Key_Minus], ["+", Qt.Key_Plus], ["=", Qt.Key_Equal],          // her lessons from the doorway, and how fast you look around
                 ["Home", Qt.Key_Home], ["End", Qt.Key_End], ["Esc", Qt.Key_Escape]]
         Shortcut {
@@ -3857,6 +3858,25 @@ Item {
     // The third way: walking about happens in a window of its own (../RoomWindow.qml), and here the picture stays.
     readonly property bool inWindow: !!lib && lib.roomWindow === true
     readonly property alias outsideRoom: outside
+    // While you walk about, the places and the view stand along the top too, joined by the same gold lines. The pointer is
+    // hidden then, so the choice of views has a key: V opens it and lets the pointer go, 1 to 3 choose, V or Esc closes it.
+    readonly property bool topWalks: mode === "roam" && !panel && !guided && !filming
+    property bool viewAsked: false
+    onTopWalksChanged: if (!topWalks) viewAsked = false
+    function chooseView(kind) {
+        viewAsked = false
+        if (kind === "window") chooseWindow(); else if (kind === "still") chooseRoom(false); else if (still && !wanted) chooseRoom(true)
+    }
+    function viewKey(e) {                // true where the key was for the choice of views
+        if (!topWalks || e.isAutoRepeat || e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return false
+        const t = (e.text || "").toLowerCase()
+        if (e.key === Qt.Key_V || t === "v") { viewAsked = !viewAsked; letGo(); return true }
+        if (!viewAsked) return false
+        if (e.key === Qt.Key_Escape) { viewAsked = false; return true }
+        const n = ["1", "2", "3"].indexOf(t)
+        if (n >= 0) { if (n < kindList.count) chooseView(kindList.model[n][0]); return true }
+        return false
+    }
     readonly property string roomKind: wanted ? "full" : !still ? "full" : inWindow ? "window" : "still"
     Shelf.RoomWindow {
         id: outside
@@ -4059,7 +4079,7 @@ Item {
         }
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         hoverEnabled: true
-        readonly property bool free: root.mode === "roam" && !root.panel && !root.glide && !root.covered && !root.questioned
+        readonly property bool free: root.mode === "roam" && !root.panel && !root.viewAsked && !root.glide && !root.covered && !root.questioned
         readonly property real turn: 0.0034 * root.lookPace // radians a pixel: about 5 pixels a degree, at the middle speed
         property bool inside: false                         // over the room, and not on its rim
         readonly property bool hidden: free && inside
@@ -4133,6 +4153,7 @@ Item {
             const click = dragging && moved < 6
             dragging = false
             if (!click || root.mode !== "roam") return
+            if (root.viewAsked) { root.viewAsked = false; return }
             if (root.panel) root.closeCard(); else if (root.guided && root.tourSwitch) root.tourPress(); else if (root.clickOn) root.use(root.clickOn)
         }
     }
@@ -4142,8 +4163,8 @@ Item {
         objectName: "stillView"
         anchors.fill: parent
         active: root.still
-        sourceComponent: Still { room: root; picture: doorway; words: door; numbers: navNumbers; numbersAt: nav.x * 7.3 + nav.y;          // (not with its width: it ends at the right, so the two would cancel out)
-                              buttonTop: roomKinds.y; button: Qt.point(roomKinds.x, roomKinds.y + roomKinds.folded * (1 - roomKinds.lift) / 2 + roomKinds.lift * (roomKinds.folded + (door.low ? 21 : 26))); more: [tourWords, leftWords]; moreAt: bagira.x + leftWords.x + leftWords.visible + bagira.y + tourWords.x + tourWords.y + tourWords.width + tourWords.height; glows: door.glows }
+        sourceComponent: Still { room: root; picture: doorway; words: door
+                              more: [tourWords, leftWords]; moreAt: bagira.x + leftWords.x + leftWords.visible + bagira.y + tourWords.x + tourWords.y + tourWords.width + tourWords.height; glows: door.glows }
     }
 
     Darts {
@@ -4252,8 +4273,8 @@ Item {
         anchors.right: parent.right; anchors.rightMargin: 28
         y: 12                                    // (12 to 48: clear of a big card, whose top is at 50 or lower)
         spacing: root.width > 1240 ? 28 : 22
-        enabled: !studio.shown && !root.topTaken     // (the studio, or a card as tall as the window, lies over it: a press on their own buttons would reach these too)
-        opacity: root.mode === "menu" && !studio.shown ? root.fade * (1 - root.overTop) : 0
+        enabled: !studio.shown && !root.topTaken && (root.mode === "menu" || root.viewAsked)     // (the studio, or a card as tall as the window, lies over it: a press on their own buttons would reach these too)
+        opacity: (root.mode === "menu" || root.topWalks) && !studio.shown ? root.fade * (1 - root.overTop) : 0
         visible: opacity > 0.01
         Behavior on opacity { NumberAnimation { duration: 400 } }
         Repeater {
@@ -4271,8 +4292,8 @@ Item {
                 Row {
                     id: nr
                     anchors.verticalCenter: parent.verticalCenter; spacing: 8
-                    Label { id: number; text: Lang.t(parent.parent.modelData[1]); color: parent.parent.on || parent.parent.pointed || (root.roomKind === "still" && !root.panel) ? root.signal : root.grey }
-                    Label { text: Lang.t(parent.parent.modelData[2]); visible: root.width >= 1060 || parent.parent.on; color: parent.parent.on || nh.hovered ? root.paper : root.fog }      // (in a narrow window the numbers do, or they run into the name on the left)
+                    Label { id: number; text: Lang.t(parent.parent.modelData[1]); color: parent.parent.on || parent.parent.pointed || door.shown || root.topWalks ? root.signal : root.grey }
+                    Label { text: Lang.t(parent.parent.modelData[2]); visible: root.width >= (root.topWalks ? 900 : 1060) || parent.parent.on; color: parent.parent.on || nh.hovered ? root.paper : root.fog }      // (in a narrow window the numbers do, or they run into the name on the left)
                 }
                 Rectangle { y: 28; height: 2; color: root.signal; width: parent.on ? parent.width : nh.hovered ? 16 : 0        // it draws itself under the place you are at
                             Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } } }
@@ -4284,7 +4305,7 @@ Item {
         // not move under the hand when one of them is chosen.
         Item {
             width: navRoam.width; height: navRoam.height
-            Btn { id: navRoam; objectName: "nav.roam"; visible: !door.shown; outlined: true; label: Lang.t("Walk around"); onClicked: root.go("roam") }
+            Btn { id: navRoam; objectName: "nav.roam"; visible: !door.shown && root.mode === "menu"; outlined: true; label: Lang.t("Walk around"); onClicked: root.go("roam") }
         }
     }
 
@@ -4294,7 +4315,7 @@ Item {
         z: 100                               // over everything in the view: a notice nobody can see says nothing
         readonly property bool up: root.notice !== "" && root.saidAt === "card"      // (with a card open the line at the foot says it, at the easel the board under the bench: noteLine)
         readonly property bool aside: arrivalCard.aside                              // (the two keep one edge)
-        readonly property real rests: 58
+        readonly property real rests: !aside && root.topWalks && (root.width + width) / 2 > roomKinds.x - 12 ? roomKinds.y + roomKinds.folded + 12 : 58      // (clear of the choice of views)
         x: aside ? root.width - width - 28 : Math.round((root.width - width) / 2)
         y: rests
         visible: opacity > 0.01; opacity: up ? root.fade : 0
@@ -4334,7 +4355,7 @@ Item {
         readonly property bool stacked: most < need                                  // no room for that: the answers go under the book
         readonly property bool low: short_ || stacked
         readonly property bool keyed: root.hasKeys       // (while you type, the letters are yours)
-        readonly property real rests: 58
+        readonly property real rests: !aside && root.topWalks && (root.width + width) / 2 > roomKinds.x - 12 ? roomKinds.y + roomKinds.folded + 12 : 58      // (clear of the choice of views)
         x: aside ? root.width - width - 28 : Math.round((root.width - width) / 2)
         y: noticeCard.up ? noticeCard.y + noticeCard.height + 10 : rests
         Behavior on y { enabled: arrivalCard.visible; NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
@@ -5046,6 +5067,19 @@ Item {
         }
     }
 
+    Guides {
+        id: doorGuides
+        objectName: "door.rail"
+        z: 1; anchors.fill: parent; gold: root.signal
+        numbers: navNumbers; numbersAt: nav.x * 7.3 + nav.y
+        property real row: root.roomKind === "window" ? 2 : root.roomKind === "full" ? 1 : 0          // the chosen view's place in the list of them
+        Behavior on row { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+        buttonTop: roomKinds.y
+        button: Qt.point(roomKinds.x, roomKinds.y + roomKinds.folded * (1 - roomKinds.lift) / 2 + roomKinds.lift * (roomKinds.folded + (row + 0.5) * (door.low ? 42 : 52)))
+        aim: stillView.item ? stillView.item.aim : ""
+        opacity: roomKinds.there; visible: heads.length > 0 && opacity > 0.01 && !root.panel && !root.filming
+    }
+
     // How the room is shown: the picture, the room here, or the room in a window of its own. One frame on the right under
     // the index of the places, with a word over it for what it chooses; in it three rows of one size: a sign, a name in
     // the page's own letters, and under the name what draws it. The chosen row is lit as a row of the menu is.
@@ -5063,19 +5097,22 @@ Item {
         // stays open while the view you chose is made ready.
         readonly property real folded: kindHead.height                               // how tall it is at rest: what stands near it keeps clear of that
         property bool touched: false
-        readonly property bool open: kindsHover.hovered || kindsLinger.running || touched || !!root.wanted
+        readonly property bool open: kindsHover.hovered || kindsLinger.running || touched || !!root.wanted || root.viewAsked
+        readonly property real there: Math.max(door.opacity, walks)                  // at the doorway and while you walk about
+        property real walks: root.topWalks ? root.fade : 0
+        Behavior on walks { NumberAnimation { duration: 300 } }
         property real lift: open ? 1 : 0
         Behavior on lift { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
-        HoverHandler { id: kindsHover; onHoveredChanged: if (hovered) roomKinds.touched = false; else kindsLinger.restart() }
+        HoverHandler { id: kindsHover; enabled: roomKinds.enabled; onHoveredChanged: if (hovered) roomKinds.touched = false; else kindsLinger.restart() }
         Timer { id: kindsLinger; interval: 300 }
         Timer { interval: 6000; running: roomKinds.touched; onTriggered: roomKinds.touched = false }
         width: kindRows.width; height: folded + Math.round(kindRows.height * lift); clip: true
-        color: root.thin(root.ink, 0.72 + 0.2 * lift); border.color: root.roomKind === "still" ? root.signal : root.outline
-        enabled: door.shown; opacity: door.opacity * (root.roomKind === "still" ? 0.85 + 0.15 * lift : 0.5 + 0.5 * lift); visible: opacity > 0.01 && !root.filming
+        color: root.thin(root.ink, 0.72 + 0.2 * lift); border.color: root.signal
+        enabled: door.shown || root.viewAsked; opacity: there * (0.85 + 0.15 * lift); visible: opacity > 0.01 && !root.filming
         Item {
             id: kindHead
             width: parent.width; height: door.low ? 24 : 28
-            Label { id: kindTitle; objectName: "hero.room.head"; x: 15; anchors.verticalCenter: parent.verticalCenter; size: 11; text: Lang.t("View"); color: root.signal }
+            Label { id: kindTitle; objectName: "hero.room.head"; x: 15; anchors.verticalCenter: parent.verticalCenter; size: 11; text: root.topWalks ? "V  ·  " + Lang.t("View") : Lang.t("View"); color: root.signal }
             Label { id: kindNow; objectName: "hero.room.now"; anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; size: 11; font.capitalization: Font.MixedCase; text: Lang.t(roomKinds.label); color: root.paper; opacity: 1 - roomKinds.lift; visible: opacity > 0.01 }
             TapHandler { onTapped: roomKinds.touched = !roomKinds.touched }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: root.outline }
@@ -5127,7 +5164,7 @@ Item {
                                     NumberAnimation { to: 0.2; duration: 600 } NumberAnimation { to: 1; duration: 600 } } }
                     HoverHandler { id: kindHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { id: kindTap; onTapped: { root.forceActiveFocus()
-                        if (kind.modelData[0] === "window") root.chooseWindow(); else if (kind.modelData[0] === "full") { if (root.still && !root.wanted) root.chooseRoom(true) } else root.chooseRoom(false) } }
+                        root.chooseView(kind.modelData[0]) } }
                 }
             }
         }
@@ -5138,7 +5175,7 @@ Item {
         objectName: "aimPrompt"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom; anchors.bottomMargin: 64
-        visible: !!root.aimed && root.mode === "roam" && !root.panel && !root.filming && !root.guided && !root.tourSwitch && !root.handBusy && !root.goTo && !root.petGo && !woolBar.visible
+        visible: !!root.aimed && root.mode === "roam" && !root.panel && !root.viewAsked && !root.filming && !root.guided && !root.tourSwitch && !root.handBusy && !root.goTo && !root.petGo && !woolBar.visible
         width: aimRow.implicitWidth + 28; height: 46
         color: root.ink; border.color: root.outline
         scale: visible ? 1 : 0.94; Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
@@ -5425,7 +5462,7 @@ Item {
         anchors.right: parent.right; anchors.rightMargin: 28
         anchors.bottom: parent.bottom; anchors.bottomMargin: 22
         opacity: root.fade * (1 - Math.max(footLine.opacity, root.overStatus)); visible: !root.filming && opacity > 0.01 && !(root.width < 820 && door.shown)      // (in a narrow window Bagira stands there)
-        readonly property string says: root.panel && root.mode === "roam" ? (root.shelfUp && root.shelfUp.list.length ? "Arrows  choose     Return  read     " : "") + (root.escBack ? "Esc  back" : "Esc  close")
+        readonly property string says: root.viewAsked ? "1–" + kindList.count + "  choose     Esc  close" : root.panel && root.mode === "roam" ? (root.shelfUp && root.shelfUp.list.length ? "Arrows  choose     Return  read     " : "") + (root.escBack ? "Esc  back" : "Esc  close")
             : looker.away && root.narrow ? "Bring the pointer back to look around"
             : looker.away ? "The pointer has left the room  ·  bring it back to look around"
             : root.mode === "roam" && root.dunk === 1 ? (root.narrow ? "1  turn     2  bookcases     3  chair     Esc  menu" : "1  with a turn     2  from the bookcases     3  off the chair     W A S D  or walk to a mark     Esc  menu")

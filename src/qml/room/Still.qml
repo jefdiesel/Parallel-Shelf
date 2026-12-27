@@ -13,10 +13,6 @@ Item {
     property Item words: null            // the doorway's text, which lies over the left of the picture
     property var more: []                // what else lies over it: Bagira's rows. A lamp under one of them is not shown (the menu's places lead to those things)
     property real moreAt: 0              // changes when one of those moves: whoever asks `covered` asks again
-    property var numbers: null           // the places along the top of the window, each with its number (a Repeater), and
-    property real numbersAt: 0           // what changes when they move
-    property point button: Qt.point(width, 0)      // the button of this view in the choice of views: the middle of its left side,
-    property real buttonTop: 0                     // and how high the frame it stands in begins
     property int glows: 0                // the place the menu's light is on (its number in the table)
     readonly property var eye: Object.assign({ y: 0 }, Logic.SPOTS.door)
     readonly property var names: ["shelves", "mine", "requests", "pc", "wiki", "node", "desk", "painting", "yours", "chair", "walkman", "artwork", "easel", "canvases", "darts"]
@@ -76,57 +72,6 @@ Item {
         onExited: still.aim = ""
         onEnabledChanged: still.aim = ""
         onClicked: (m) => { still.room.forceActiveFocus(); const name = still.under(m.x, m.y); if (name) still.room.use(name) }
-    }
-    // The numbers along the top belong to this view: gold lines join them to its button in the choice of views. A bar under
-    // each number, a drop from it to one rail, and the rail runs into the button: from the left where there is room beside
-    // it, else from above. The way of the number you point at, there, in the menu or by its things in the picture, glows.
-    readonly property var guides: [
-        { key: "shelves", of: ["shelves", "mine"] },
-        { key: "desk",    of: ["pc", "wiki", "node", "requests", "desk"] },
-        { key: "chair",   of: ["chair", "yours", "walkman"] },
-        { key: "easel",   of: ["artwork", "easel", "canvases"] }
-    ]
-    readonly property string guided: { const g = aim ? guides.find((g) => g.of.indexOf(aim) >= 0) : null; return g ? g.key : "" }
-    component Stroke: Rectangle {                             // two points of gold, on a dark edge for the light parts of the picture
-        property bool lit: false
-        color: still.room.signal
-        Rectangle { z: -1; anchors.centerIn: parent; width: parent.width + 2; height: parent.height + 2; color: "#000000"; opacity: 0.4 }
-        Rectangle { anchors.centerIn: parent; width: parent.width + 6; height: parent.height + 6; radius: 3; color: still.room.signal; opacity: parent.lit ? 0.35 : 0; Behavior on opacity { NumberAnimation { duration: 180 } } }
-    }
-    Item {
-        id: rail
-        objectName: "still.rail"
-        parent: still.room; z: 1; anchors.fill: parent                                       // (over the shade that lies on the picture, as the numbers are)
-        readonly property var heads: { const moved = still.numbersAt, made = still.numbers ? still.numbers.made : 0, l = []; for (let i = 1; still.numbers && i < still.numbers.count; i++) { const n = still.numbers.itemAt(i); if (n) l.push(n.mapToItem(still, n.numberAt + 0 * n.x, 28)) } return l }
-        readonly property point last: heads.length ? heads[heads.length - 1] : Qt.point(0, 0)
-        readonly property real y0: Math.round(last.y) + 13                                   // how high the rail lies
-        readonly property bool beside: still.button.x - 14 > last.x                          // it comes in from the left
-        readonly property real turn: Math.round(beside ? still.button.x - 14 : Math.max(last.x, still.button.x + 14))
-        readonly property real into: Math.round(beside ? still.button.y : still.buttonTop)   // and where it goes in
-        readonly property bool lit: { for (let i = 0; ways.made && i < ways.count; i++) { const w = ways.itemAt(i); if (w && w.lit) return true } return false }
-        visible: heads.length > 0 && opacity > 0.01 && !still.room.panel && still.room.roomKind === "still"
-        opacity: still.words ? still.words.opacity : 1
-        Repeater {
-            id: ways
-            property int made: 0; onItemAdded: made++
-            model: still.guides
-            Item {
-                id: way
-                required property var modelData
-                required property int index
-                readonly property Item number: still.numbers && still.numbers.made && still.numbers.count > index + 1 ? still.numbers.itemAt(index + 1) : null       // (the first is the doorway, where you are)
-                readonly property point head: rail.heads[index] || Qt.point(0, 0)
-                readonly property bool lit: !!number && number.pointed || still.guided === modelData.key
-                readonly property real half: number ? number.numberAt : 0
-                objectName: "still.guide." + modelData.key
-                Stroke { lit: way.lit; x: Math.round(way.head.x - way.half); y: Math.round(way.head.y); width: Math.round(2 * way.half); height: 2 }
-                Stroke { lit: way.lit; x: Math.round(way.head.x) - 1; y: Math.round(way.head.y) + 2; width: 2; height: rail.y0 - y }
-                Stroke { lit: way.lit; x: Math.round(way.head.x) - 1; y: rail.y0; width: (way.index + 1 < rail.heads.length ? rail.heads[way.index + 1].x : rail.turn) - way.head.x + 2; height: 2 }
-            }
-        }
-        Stroke { lit: rail.lit; x: rail.turn - 1; y: rail.y0 + 2; width: 2; height: Math.max(0, rail.into - rail.y0 - (rail.beside ? 0 : 2)) }
-        Stroke { visible: rail.beside; lit: rail.lit; x: rail.turn - 1; y: rail.into; width: still.button.x - x; height: 2 }
-        Rectangle { objectName: "still.rail.end"; x: (rail.beside ? still.button.x : rail.turn) - 4; y: rail.into - 3; width: 8; height: 8; color: still.room.signal }
     }
     // a small lamp on everything you can open
     Repeater {

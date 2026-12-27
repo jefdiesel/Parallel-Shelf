@@ -353,15 +353,15 @@ Item {
             compare(room.panel, "wiki")
         }
         // The numbers along the top belong to the still view: gold lines join them to its button, folded or open, in a wide
-        // window and in a narrow one. What you point at lights its way; with another view chosen the lines are gone.
+        // window and in a narrow one. What you point at lights its way; with another view chosen they lead to that one.
         function test_gold_lines_join_the_numbers_to_the_still_view() {
             var reader = start("ready"), room = reader.shelf.roomView.item
             tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
-            var still = find(room, "stillView").item, rail = find(room, "still.rail"), frame = find(room, "hero.room"), end = find(room, "still.rail.end"), keys = ["shelves", "desk", "chair", "easel"]
-            compare(still.guides.map(function (g) { return g.key }), keys)
+            var still = find(room, "stillView").item, rail = find(room, "door.rail"), frame = find(room, "hero.room"), end = find(room, "door.rail.end"), keys = ["door", "shelves", "desk", "chair", "easel"]
+            compare(rail.guides.map(function (g) { return g.key }), keys)
             function joined(what) {
                 verify(rail.visible && rail.opacity === 1, what)
-                keys.forEach(function (k) { var g = find(room, "still.guide." + k), n = find(room, "nav." + k), at = n.mapToItem(still, n.numberAt, 0); verify(Math.abs(g.head.x - at.x) < 1, what + ": " + k + " hangs from its number"); verify(g.head.x <= rail.turn + 1, what + ": and leads on to the right") })
+                keys.forEach(function (k) { var g = find(room, "door.guide." + k), n = find(room, "nav." + k), at = n.mapToItem(still, n.numberAt, 0); verify(Math.abs(g.head.x - at.x) < 1, what + ": " + k + " hangs from its number"); verify(g.head.x <= rail.turn + 1, what + ": and leads on to the right") })
                 var at = frame.mapToItem(still, 0, 0), x = end.x + end.width / 2, y = end.y + end.height / 2
                 verify(x >= at.x - 1 && x <= at.x + frame.width && y >= at.y - 1 && y <= at.y + frame.height && (Math.abs(x - at.x) <= 1 || Math.abs(y - at.y) <= 1), what + ": it ends on the button's edge: " + [x, y, at.x, at.y])
             }
@@ -370,7 +370,7 @@ Item {
             compare(find(room, "hero.room.now").text, "Static view")
             joined("folded")
             verify(!find(room, "still.name").visible || find(room, "still.name").opacity === 0, "no name without the pointer")
-            var lit = function () { return keys.filter(function (k) { return find(room, "still.guide." + k).lit }).join() }
+            var lit = function () { return keys.filter(function (k) { return find(room, "door.guide." + k).lit }).join() }
             compare(lit(), "")
             keys.forEach(function (k) { var n = find(room, "nav." + k); mouseMove(n, n.width / 2, n.height / 2); compare(lit(), k, "at its number"); verify(rail.lit) })
             mouseMove(room, 5, room.height / 2)
@@ -382,8 +382,34 @@ Item {
             room.panel = "contributors"; verify(!rail.visible, "not over a page"); room.panel = ""
             tryVerify(function () { return rail.visible }, 3000)
             reader.shelf.library.roomWindow = true
-            if (room.roomKind !== "still") verify(!rail.visible, "another view: no lines")
+            compare(room.roomKind, "window"); tryCompare(rail, "row", 2, 2000); joined("the 3D view")
             reader.shelf.library.roomWindow = false
+        }
+        // Walking about, the places and the choice of views stand along the top too, with the lines between them. The pointer
+        // is hidden there: V opens the choice and lets it go, a number or a press chooses, V, Esc or a press beside it closes.
+        function test_the_places_and_the_views_while_you_walk_data() { return [{ tag: "960", w: 960, h: 680 }, { tag: "1280", w: 1280, h: 720 }] }           // (no larger than the test's own window: it presses a row)
+        function test_the_places_and_the_views_while_you_walk(way) {
+            var reader = start("ready"); reader.width = way.w; reader.height = way.h
+            var room = reader.shelf.roomView.item, rail = find(room, "door.rail"), frame = find(room, "hero.room"), nav = find(room, "roomNav"), end = find(room, "door.rail.end"), looker = find(room, "looker")
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            room.chooseRoom(true); tryVerify(function () { return !room.still }, 10000)
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000); compare(room.roomKind, "full"); verify(rail.visible, "the lines at the doorway of the room view")
+            room.go("roam"); compare(room.mode, "roam")
+            tryVerify(function () { return nav.opacity === 1 && rail.opacity === 1 && frame.lift === 0 }, 5000)
+            verify(rail.visible && frame.visible); compare(find(room, "hero.room.now").text, "Room view"); verify(looker.free)
+            var name = find(room, "roomName"); verify(nav.x > name.x + name.implicitWidth + 24, "clear of the app's name")
+            var at = frame.mapToItem(room, 0, 0), x = end.x + 4, y = end.y + 4
+            verify(Math.abs(x - at.x) <= 1 && y > at.y && y < at.y + frame.height || Math.abs(y - at.y) <= 1 && x > at.x && x < at.x + frame.width, "the lines end on the button: " + [x, y, at.x, at.y])
+            verify(!nav.enabled && !frame.enabled, "a click in the room is not a click up there")
+            function press(k, t) { room.key({ key: k, text: t, modifiers: Qt.NoModifier, isAutoRepeat: false, accepted: false }) }
+            press(Qt.Key_V, "v"); verify(room.viewAsked && !looker.free && nav.enabled && frame.enabled); tryCompare(frame, "lift", 1, 3000)
+            press(Qt.Key_Escape, ""); verify(!room.viewAsked); compare(room.mode, "roam", "Esc closed the choice, not the walk"); verify(looker.free)
+            press(Qt.Key_V, "v"); press(Qt.Key_V, "v"); verify(!room.viewAsked)
+            press(Qt.Key_V, "v"); press(Qt.Key_2, "2"); verify(!room.viewAsked); compare([room.mode, room.roomKind].join(), "roam,full", "the view you have")
+            press(Qt.Key_V, "v"); room.panel = "chain"; verify(!room.viewAsked); tryVerify(function () { return !rail.visible }, 3000, "not over a page"); room.panel = ""
+            tryVerify(function () { return frame.opacity > 0.8 }, 3000); wait(500)          // (the page has faded away: while it does it still takes a press)
+            press(Qt.Key_V, "v"); tryCompare(frame, "lift", 1, 3000); mouseClick(find(room, "hero.room.still"))
+            tryCompare(room, "still", true, 5000); compare(room.roomKind, "still"); compare(room.mode, "menu"); verify(!room.viewAsked)
         }
         // Under the places: the words stand over the middle of the button they lead on to, and the buttons end where the rows end.
         function test_the_buttons_line_up_with_the_places_data() { return [{ tag: "960", w: 960, h: 680 }, { tag: "1300", w: 1300, h: 800 }, { tag: "1700", w: 1700, h: 950 }, { tag: "sr", w: 1300, h: 800, sr: true }] }

@@ -22,8 +22,6 @@ export function file(names, at) {
     + `    readonly property string day: "${day}"\n    readonly property var names: ${JSON.stringify(names)}\n}\n`
 }
 
-const namesIn = (text) => (/names: (\[.*\])/.exec(text) || [])[1]
-
 async function main() {
   const headers = { Accept: "application/vnd.github+json" }, token = process.env.GITHUB_TOKEN
   if (token) headers.Authorization = "Bearer " + token
@@ -34,7 +32,7 @@ async function main() {
     const names = board(await r.json())
     if (!names.length) throw new Error("GitHub listed nobody")
     const to = new URL("../src/qml/room/Contributors.qml", import.meta.url), text = file(names, new Date())
-    const changed = !existsSync(to) || namesIn(readFileSync(to, "utf8")) !== namesIn(text)            // (the day alone is no change)
+    const changed = !existsSync(to) || readFileSync(to, "utf8") !== text            // (the day too: the board shows when GitHub was last asked)
     if (changed) writeFileSync(to, text)
     console.log(names.length + " names, " + (changed ? "written" : "as before"))
     return

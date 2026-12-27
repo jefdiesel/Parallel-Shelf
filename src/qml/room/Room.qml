@@ -5019,7 +5019,7 @@ Item {
             }
             Rectangle { width: parent.width; height: 1; color: root.rule }
             Item { width: 1; height: 9; visible: doorKeys.visible }
-            Label { id: doorKeys; objectName: "hero.keys"; visible: root.height >= 480; size: 11; color: root.grey; text: Lang.t("Use the numbers") }      // (a window lower than that keeps the room for the rows)
+            Label { id: doorKeys; objectName: "hero.keys"; visible: root.height >= 480; size: 11; color: root.signal; text: Lang.t("Use the numbers or") }      // (a window lower than that keeps the room for the rows)
         }
         Row {
             id: doorButtons

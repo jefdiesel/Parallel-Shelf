@@ -112,9 +112,9 @@ export const SPOTS = {
   // (DUNKS): a run-up and a turn in the air, off the painter's chair, from the top of the bookcases. Each mark is where
   // that dunk is best seen from: the place she starts from and the ring are both before you.
   dunk:    { x: -0.95,  z: 0.75,  yaw: -2.54, pitch: -0.12, full: true },   // to one side of her run-up to the hoop
-  dunkC:   { x: 0.10,   z: -0.15, yaw: 3.95,  pitch: -0.10, full: true },   // her run-up passes before you, to the painter's chair; the door is beyond it on the left
+  dunkC:   { x: -0.40,  z: -0.10, yaw: 4.40,  pitch: -0.18, full: true },   // well out of her way: her run-up passes before you, from the armchair to the painter's chair; the door is on the right
   dunkPick: { x: 0.50,  z: 1.52,  yaw: 0.50,  pitch: -0.30, full: true },   // with the ball in your hand, turned to the room: the three marks before you
-  dunkS:   { x: -0.30,  z: -0.40, yaw: 1.92,  pitch: 0.22,  full: true },   // in the middle of the room, looking up to the top of the last bookcase: her whole way to the ring crosses before you
+  dunkS:   { x: -1.15,  z: 0.05,  yaw: 1.85,  pitch: 0.30,  full: true },   // before the bookcases, looking up to the top of the last bookcase: her whole way to the ring crosses before you
   desk:    { x: -0.68, z: 0.05,  yaw: 0,     pitch: -0.04, show: "desk" },
   chair:   { x: 0.75,  z: -0.03,  yaw: -0.63, pitch: -0.20, show: "chair" },
 };
@@ -191,10 +191,17 @@ export function newPlayer() { return { x: 0, y: 0, z: SPOTS.door.z, vx: 0, vz: 0
 
 // keep you inside the room and out of the furniture, sliding along whatever you walk into
 // Is the floor clear for you, in a straight line? (You are wider than she is.)
+// How far you go toward the door (x across it): your boots reach further than you are wide, and the posts of its frame stand
+// out into the room. No corner in it, so you slide along and nothing holds you.
+export function doorEdge(x) {
+  const a = Math.abs(x);
+  return a < 0.90 ? 1.85 - 0.07 * smooth01((a - 0.10) / 0.20) : Math.min(ROOM.z1 - RADIUS, 1.78 + (a - 0.90) * 2);
+}
 function footClear(ax, az, bx, bz, R = RADIUS - 0.01) {
   const n = Math.max(2, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.06));
   for (let i = 0; i <= n; i++) {
     const x = ax + (bx - ax) * i / n, z = az + (bz - az) * i / n;
+    if (z > doorEdge(x) + RADIUS - R) return false;
     for (const s of SOLIDS) if (x > s[0] - R && x < s[1] + R && z > s[2] - R && z < s[3] + R) return false;
     for (const t of TURNED) {
       const lx = t.c * (x - t.x) - t.s * (z - t.z), lz = t.s * (x - t.x) + t.c * (z - t.z);
@@ -257,6 +264,8 @@ export function collide(p) {
       p.vx = t.c * vx + t.s * vz; p.vz = -t.s * vx + t.c * vz;
     }
   }
+  const edge = doorEdge(p.x);
+  if (p.z > edge) { p.z = edge; p.vz = Math.min(0, p.vz); }
 }
 
 // one frame of walking. keys: { fwd, back, left, right, turnL, turnR, slow } (true / false)
@@ -641,7 +650,7 @@ function catRounds(cat, from, path, you) {
 }
 // She speaks of it once, and to somebody who stands there: not to one who is walking past, and not again for a minute.
 const WAY_REST = 60, ROUNDS = 2;
-function catSays(cat, how) { if (cat.wayRest > 0 || cat.still < 0.2) return; cat.wayRest = WAY_REST; cat.inWay = how; }
+function catSays(cat, how) { if (cat.heeds || cat.dunks || cat.wayRest > 0 || cat.still < 0.2) return; cat.wayRest = WAY_REST; cat.inWay = how; }
 // You keep coming in her way: after ROUNDS times round you she leaves it at that. For a while she does not come to you then, and goes
 // where you are not: a place of hers that is not near you, by a way that is not either. [] where there is none: she stays where she is.
 function catGivesUp(cat) { cat.leg = null; cat.path = []; cat.leaves = true; cat.shy = 25; }
@@ -1743,6 +1752,7 @@ export function catPut(cat, place, pose, wait = 30) {
 // Send her somewhere (the tour she leads, and the times she comes to ask for something). She must be
 // settled; false if she is not, or there is no way there. "you" is your feet, wherever you stand.
 export function catSend(cat, place, you) {
+  if (cat.heeds && cat.still < 0.12) return false;             // (for a dunk you walk to your mark first: her way there would cross yours)
   if (cat.mode !== "rest") return false;
   if (place === "you") { if (cat.place === "you" || !catVisit(cat, you)) return false; }
   if (cat.place === place) return true;

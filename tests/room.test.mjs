@@ -708,6 +708,42 @@ test("her leap at the ring is thrown, held by the rim, and dropped: nothing in i
     assert.equal(cat.paws, null, "her paws are her own again"); assert.ok(!cat.dunks); assert.equal(room.catLeap(cat), null)
   }
 })
+test("the frame of the door stays clear of you, and you slide along it", () => {
+  const toPost = (x, z) => Math.min(...room.DOORWAY.slice(0, 2).map((s) => Math.hypot(Math.max(s[0] - x, 0, x - s[3]), Math.max(s[2] - z, 0))))
+  let free = 0
+  for (let x = room.ROOM.x0; x <= room.ROOM.x1; x += 0.03) for (let z = 1.2; z <= room.ROOM.z1; z += 0.03) {
+    const p = { x, z, vx: 0, vz: 0 }; for (let i = 0; i < 4; i++) room.collide(p)
+    free++; assert.ok(toPost(p.x, p.z) > 0.28, `at ${p.x.toFixed(2)}, ${p.z.toFixed(2)} your boots are ${toPost(p.x, p.z).toFixed(3)} m from a post`)
+  }
+  assert.ok(free > 1000)
+  const door = { ...room.SPOTS.door, vx: 0, vz: 0 }; room.collide(door); assert.equal(door.z, room.SPOTS.door.z, "your place at the door is where it was"); assert.equal(door.x, 0)
+  // pressed against the wall of the door and walking along it, both ways: never held, and never thrown
+  for (const dir of [1, -1]) {
+    const p = { x: -0.95 * dir, z: 1.9, vx: 0, vz: 0 }
+    for (let i = 0; i < 200; i++) { const x = p.x; p.x += 0.012 * dir; p.z += 0.012; room.collide(p); assert.ok((p.x - x) * dir > 0.011, "held at " + p.x.toFixed(2)); if (p.x * dir > 0.95) break }
+    assert.ok(p.x * dir > 0.95, "past the door")
+  }
+  for (const n of Object.keys(room.SPOTS)) if (n !== "door") assert.ok(room.wayFound(0, 1.85, room.SPOTS[n].x, room.SPOTS[n].z) || room.SPOTS[n].seat || !room.wayFound(0, 1.5, room.SPOTS[n].x, room.SPOTS[n].z), "from the door to " + n)
+})
+test("for a dunk she waits until you are on your mark, and never asks you to move", () => {
+  const dt = 1 / 50, starts = Object.keys(room.CAT_PLACES).filter((n) => { const p = room.CAT_PLACES[n]; return p.rest && !p.visit && !p.lap && !p.top && n !== "you" && n !== "here" })
+  for (const how of Object.keys(room.DUNKS)) for (const s of [...starts, "feet"]) {
+    const d = room.DUNKS[how], you = { x: 0.50, z: 1.52, yaw: 0.5, pitch: -0.3, vx: 0, vz: 0, y: 0, sit: 0, low: 0 }, cat = room.newCat("rug"), at = room.SPOTS[d.spot]
+    if (s === "feet") { room.CAT_PLACES.here.at = [0.25, 0, 1.05]; room.catPut(cat, "here", "sit") } else room.catPut(cat, s, room.CAT_PLACES[s].rest[0])
+    cat.tour = cat.heeds = true
+    const was = [cat.x, cat.z]; let now = 1e6, walk = room.glideTo(you, d.spot, now, null), ask = 0, t = 0
+    for (; t < 20 && !(!walk && cat.mode === "rest" && cat.place === (d.warm || d.wait)); t += dt) {
+      now += dt * 1000; if (walk && room.glideStep(you, walk, now)) walk = null
+      ask -= dt; if (cat.mode === "rest" && ask <= 0) { ask = 0.6; cat.hurry = cat.fast = true; room.catSend(cat, d.warm || d.wait, you) }
+      room.catStep(cat, dt, you, "", () => 0.5)
+      assert.equal(cat.inWay, "", `${how} from ${s}: she asks you to move after ${t.toFixed(1)} s`)
+      if (walk) assert.ok(Math.hypot(cat.x - was[0], cat.z - was[1]) < 0.05, `${how} from ${s}: she waits while you walk`)
+    }
+    assert.ok(t < 14, `${how} from ${s}: she gets there: ${t.toFixed(1)} s`); assert.ok(Math.hypot(you.x - at.x, you.z - at.z) < 0.01)
+  }
+  const c = room.SPOTS.dunkC, w = room.CAT_PLACES[room.DUNKS.chair.wait].at
+  assert.ok(Math.hypot(c.x - w[0], c.z - w[2]) > 1.2, "you do not stand where she starts")
+})
 test("off the chair she runs, jumps and goes through the ring herself, the ball first, and touches neither chair, ring nor door", () => {
   const dt = 1 / 240, R = room.RIM, G = room.LEAP_G, d = room.DUNKS.chair, sp = room.SPOTS[d.spot], you = { x: sp.x, z: sp.z, yaw: sp.yaw, vx: 0, vz: 0, y: 0, sit: 0, low: 0 }
   const world = (cat, x, y, z) => { const cp = Math.cos(cat.pitch), sq = Math.sin(cat.pitch), u = cp * x - sq * (y - 0.17), v = sq * x + cp * (y - 0.17) + 0.17, ca = Math.cos(cat.a), sa = Math.sin(cat.a); return [cat.x + ca * u - sa * z, cat.y + v, cat.z + sa * u + ca * z] }

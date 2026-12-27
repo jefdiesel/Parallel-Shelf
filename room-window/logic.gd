@@ -67,7 +67,7 @@ var REACH = 0.164
 var SHX = 0.098
 var SHY = 0.184
 var LEAP_TURN = [0.10, 0.88]
-var SPOTS = {"door": {"x": 0, "z": 1.85, "yaw": 0, "pitch": (-0.02)}, "shelves": {"x": (-1.3), "z": (-0.70), "yaw": 1.5708, "pitch": (-0.05), "show": "shelves"}, "hatch": {"x": (-1.18), "z": 0.0, "yaw": 0, "pitch": (-0.46), "show": "delivery"}, "easel": {"x": 0.56, "z": 1.04, "yaw": (-1.39), "pitch": (-0.15), "show": "collection"}, "darts": {"x": (-0.46), "z": 1.575, "yaw": 1.5708, "pitch": 0.080, "show": "darts"}, "hoop": {"x": 0, "z": 0.05, "yaw": PI, "pitch": 0.045, "show": "hoop", "full": true}, "dunk": {"x": (-0.95), "z": 0.75, "yaw": (-2.54), "pitch": (-0.12), "full": true}, "dunkC": {"x": 0.10, "z": (-0.15), "yaw": 3.95, "pitch": (-0.10), "full": true}, "dunkPick": {"x": 0.50, "z": 1.52, "yaw": 0.50, "pitch": (-0.30), "full": true}, "dunkS": {"x": (-0.30), "z": (-0.40), "yaw": 1.92, "pitch": 0.22, "full": true}, "desk": {"x": (-0.68), "z": 0.05, "yaw": 0, "pitch": (-0.04), "show": "desk"}, "chair": {"x": 0.75, "z": (-0.03), "yaw": (-0.63), "pitch": (-0.20), "show": "chair"}}
+var SPOTS = {"door": {"x": 0, "z": 1.85, "yaw": 0, "pitch": (-0.02)}, "shelves": {"x": (-1.3), "z": (-0.70), "yaw": 1.5708, "pitch": (-0.05), "show": "shelves"}, "hatch": {"x": (-1.18), "z": 0.0, "yaw": 0, "pitch": (-0.46), "show": "delivery"}, "easel": {"x": 0.56, "z": 1.04, "yaw": (-1.39), "pitch": (-0.15), "show": "collection"}, "darts": {"x": (-0.46), "z": 1.575, "yaw": 1.5708, "pitch": 0.080, "show": "darts"}, "hoop": {"x": 0, "z": 0.05, "yaw": PI, "pitch": 0.045, "show": "hoop", "full": true}, "dunk": {"x": (-0.95), "z": 0.75, "yaw": (-2.54), "pitch": (-0.12), "full": true}, "dunkC": {"x": (-0.40), "z": (-0.10), "yaw": 4.40, "pitch": (-0.18), "full": true}, "dunkPick": {"x": 0.50, "z": 1.52, "yaw": 0.50, "pitch": (-0.30), "full": true}, "dunkS": {"x": (-1.15), "z": 0.05, "yaw": 1.85, "pitch": 0.30, "full": true}, "desk": {"x": (-0.68), "z": 0.05, "yaw": 0, "pitch": (-0.04), "show": "desk"}, "chair": {"x": 0.75, "z": (-0.03), "yaw": (-0.63), "pitch": (-0.20), "show": "chair"}}
 var SEATS = {"easel": {"x": 1.05, "z": 1.18, "yaw": (-1.309), "pitch": 0.09, "drop": 0.30, "up": {"x": 0.50, "z": 1.18}}, "chair": {"x": 1.479, "z": (-1.047), "yaw": 2.44, "pitch": (-0.16), "drop": 0.36, "up": {"x": 0.94, "z": (-0.40)}, "listen": {"yaw": (-2.84), "pitch": (-0.34)}}, "desk": {"x": (-0.52), "z": (-1.03), "yaw": 0, "pitch": (-0.20), "drop": 0.30, "up": {"x": (-0.52), "z": (-0.42)}}}
 func glideToSeat(p = null, s = null, now = null, look_ = null) -> Variant:
 	var yaw = (look_.get("yaw") if look_ else s.get("yaw"))
@@ -84,12 +84,17 @@ func glideUp(p = null, s = null, now = null) -> Variant:
 	return {"name": "", "t0": now, "dur": 520, "from": {"x": p.get("x"), "z": p.get("z"), "yaw": p.get("yaw"), "pitch": p.get("pitch")}, "to": {"x": s.get("up").get("x"), "z": s.get("up").get("z"), "yaw": p.get("yaw"), "pitch": p.get("pitch")}}
 func newPlayer() -> Variant:
 	return {"x": 0, "y": 0, "z": SPOTS.get("door").get("z"), "vx": 0, "vz": 0, "vy": 0, "yaw": 0, "pitch": SPOTS.get("door").get("pitch")}
+func doorEdge(x = null) -> Variant:
+	var a = abs(x)
+	return ((1.85 - (0.07 * smooth01(((a - 0.10) / 0.20)))) if (a < 0.90) else min((ROOM.get("z1") - RADIUS), (1.78 + ((a - 0.90) * 2))))
 func footClear(ax = null, az = null, bx = null, bz = null, R = (RADIUS - 0.01)) -> Variant:
 	var n = max(2, ceil((sqrt(_sq((bx - ax)) + _sq((bz - az))) / 0.06)))
 	var i = 0
 	while (i <= n):
 		var x = (ax + (1.0 * ((bx - ax) * i) / n))
 		var z = (az + (1.0 * ((bz - az) * i) / n))
+		if (z > ((doorEdge(x) + RADIUS) - R)):
+			return false
 		for s in SOLIDS:
 			if ((((x > (s[0] - R)) and (x < (s[1] + R))) and (z > (s[2] - R))) and (z < (s[3] + R))):
 				return false
@@ -188,6 +193,10 @@ func collide(p = null) -> Variant:
 			p.z = ((t.get("z") - (t.get("s") * lx)) + (t.get("c") * lz))
 			p.vx = ((t.get("c") * vx) + (t.get("s") * vz))
 			p.vz = (((-t.get("s")) * vx) + (t.get("c") * vz))
+	var edge = doorEdge(p.get("x"))
+	if (_n(p.get("z")) > edge):
+		p.z = edge
+		p.vz = min(0, p.get("vz"))
 	return null
 func walk(p = null, keys = null, dt = null, turn = 1) -> Variant:
 	var f = ((1 if keys.get("fwd") else 0) - (1 if keys.get("back") else 0))
@@ -541,7 +550,7 @@ func catRounds(cat = null, from = null, path = null, you = null) -> Variant:
 var WAY_REST = 60
 var ROUNDS = 2
 func catSays(cat = null, how = null) -> Variant:
-	if ((cat.wayRest > 0) or (cat.still < 0.2)):
+	if (((cat.heeds or cat.get("dunks")) or (cat.wayRest > 0)) or (cat.still < 0.2)):
 		return null
 	cat.wayRest = WAY_REST
 	cat.inWay = how
@@ -2627,6 +2636,8 @@ func catPut(cat = null, place = null, pose = null, wait = 30) -> Variant:
 		cat.a = p.get("face")
 	return null
 func catSend(cat = null, place = null, you = null) -> Variant:
+	if (cat.heeds and (cat.still < 0.12)):
+		return false
 	if (cat.mode != "rest"):
 		return false
 	if (place == "you"):

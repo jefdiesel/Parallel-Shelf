@@ -215,7 +215,7 @@ Item {
 
         function test_every_card_opens_and_you_stay_at_the_door() {
             var room = start("ready").shelf.roomView.item, still = find(room, "stillView").item
-            var opens = { easel: "studio", canvases: "collection" }, view = find(room, "still.view")
+            var opens = { easel: "collection", canvases: "collection" }, view = find(room, "still.view")
             compare(view.source.toString(), "", "no second picture while no card is open")
             Object.keys(Logic.SPOTS).slice(1).forEach(function (name) {
                 if (Logic.SPOTS[name].full) { room.panel = ""; room.go(name); compare(room.panel, "", name + " is for the room you walk in"); return }
@@ -329,7 +329,7 @@ Item {
         function test_every_menu_of_the_3d_view_opens_over_the_picture() {
             var reader = start("ready"), room = reader.shelf.roomView.item
             tryCompare(room, "fade", 1, 5000)
-            var card = { easel: "studio", canvases: "collection", liked: "collection" }
+            var card = { easel: "collection", canvases: "collection", liked: "collection" }
             for (var what of room.outsideRoom.menus) {
                 if (["privacy", "mixnet", "weblink"].indexOf(what) >= 0) continue
                 room.outsideRoom.hear({ did: "open", what: what })

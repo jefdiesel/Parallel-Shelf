@@ -888,7 +888,7 @@ test("the two extras are pinned, and the app says how large they are", () => {
   const voice = readFileSync(new URL("../core/src/recorded_voice.h", import.meta.url), "utf8")
   const room = readFileSync(new URL("../src/qml/room/Room.qml", import.meta.url), "utf8")
   assert.match(extras, /"https:\/\/github\.com\/uNexpectedR\/Parallel-Shelf\/releases\/download\/extras-\d+\/"/)
-  const window = extras.match(/"room-window-macos-arm64\.tar\.xz", "[0-9a-f]{64}", (\d+)/), said = room.match(/property int getSize: (\d+)/)
+  const window = extras.match(/"room-window-macos-arm64-\d+\.tar\.xz", "[0-9a-f]{64}", (\d+)/), said = room.match(/property int getSize: (\d+)/)
   assert.equal(Number(said[1]), Math.round(window[1] / 1e6))
   const sound = voice.match(/"bagira-serbian-voice\.zip",\s*"[0-9a-f]{64}",\s*(\d+)/)
   assert.ok(room.includes("Her voice, about " + Math.round(sound[1] / 1e6) + " MB"))

@@ -70,6 +70,23 @@ Item {
             return reader
         }
 
+        // The room's file takes seconds to read: beside the window's own work, never in it.
+        function test_the_window_stays_alive_while_the_room_is_read() {
+            var reader = createTemporaryObject(installMaker, bench, { network: network, width: bench.width, height: bench.height }), shelf = reader.shelf
+            var coming = findChild(shelf, "shelf.roomComing")
+            verify(!coming.visible)
+            shelf.canDrawRoom = true
+            shelf.openRoom()
+            compare(shelf.roomView.status, Loader.Loading); compare(shelf.roomView.item, null, "asking for it does not wait for it")
+            verify(coming.visible, "its ground and the name stand there meanwhile"); compare(coming.width, shelf.width); compare(coming.height, shelf.height)
+            shelf.roomOpen = false                                   // turned away before it is there: nothing is left behind
+            verify(!coming.visible); compare(shelf.roomView.item, null)
+            shelf.openRoom()
+            tryVerify(function () { return shelf.roomView.item }, 25000)
+            compare(shelf.roomView.status, Loader.Ready); verify(!coming.visible)
+            compare(shelf.roomView.item.shelf, shelf)
+        }
+
         // The doorway in every window: what can be pressed or read in it stands inside the window, and clear of the rest.
         // What the picture does not show (it is behind you, or this window cuts it off) has a plain line under the list of
         // places, and what it does show has its small lamp: one or the other, and never a line across a lamp.

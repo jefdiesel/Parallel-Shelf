@@ -2,6 +2,33 @@
 
 What changed in each version of Parallel Shelf, newest first.
 
+## 0.4.2: Bagira - The Guardian of the Parallel Shelf Multiverse
+
+### Better
+
+- **Opening the room no longer holds up the window.** It is made in the background, and you see its ground and the name meanwhile.
+- **The Art.** The easel and the pictures by the door open one page: paint, follow a lesson, and see the pictures readers shared.
+- **A tidier doorway.** Five places, with gold lines that lead from their numbers to the chosen view. Bagira's four offers stand on both sides of her.
+- **Places and views while you walk.** In Room view they stand along the top. Press `V` to choose another view, or a number to go to a place.
+- **`M` mutes every sound**, here and in the 3D view. All sounds are quieter than before, and the hatch has a sound of its own.
+- **Bagira's dunk.** She waits until you are on your mark, then runs, jumps and goes through the ring with the ball.
+- **Twelve recommendations** for each source on the Get books computer.
+- **Suggested titles leave out the year of publication.** A year that belongs to the title stays, as in *1984*.
+- **The node page says how long the node still waits** before it is online.
+- **The Contributors** are counted from the history of the code, without generated lock files.
+
+### Changed
+
+- **The Privacy switch is off until you switch it on.** If you used an earlier version and never touched it, it stays on.
+- **The 3D view is a new download** (141 MB). It takes the place of the one you have, and it is needed to open the 3D view again.
+
+### Fixed
+
+- **Walk around** works from an open page in Static view.
+- Closing a page in the room leaves you free to walk.
+- With the hatch right after a purr, its sound was left out.
+- Fewer lines in Basecamp's log while the LNS Browser module does not answer, and none for the check of small covers.
+
 ## 0.4.1: Bagira - The Guardian of the Parallel Shelf Multiverse
 
 ### Better

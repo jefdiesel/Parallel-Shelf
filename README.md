@@ -13,13 +13,13 @@ There are two shelves:
 
 ## What's new
 
-**Bagira - The Guardian of the Parallel Shelf Multiverse**, version 0.4.1
+**Bagira - The Guardian of the Parallel Shelf Multiverse**, version 0.4.2
 
 - **[Bagira](#the-room):** the cat who guards the shelf. She shows you around, recommends books, plays darts and basketball with you, and teaches you to draw.
 - **[The room](#the-room):** your library as a place. Books stand on the shelves, and computers on the desk find new ones.
 - **Three ways to see it:** a still picture, the room itself, or an optional [3D view](#three-views) in its own window.
 - **[Another copy](#available-books):** a book that cannot be fetched offers a copy somebody else shares.
-- **[Private covers](#covers-and-privacy):** small covers come in packs through the mixnet, and no single cover is fetched.
+- **[Private covers](#covers-and-privacy):** with the **Privacy** switch on, small covers come in packs through the mixnet, and no single cover is fetched.
 - **[Papers by name](#find-a-free-book):** the computer on the desk finds open-access papers by title or author. The Internet Archive and Parallel Wiki are there too.
 - **[A calmer reader](#open-and-read):** a screen like the room's computers, a bigger light page, and a line that shows how far you are.
 - **Serbian:** the whole app in English or Serbian, with a switch.
@@ -67,7 +67,7 @@ Parallel Shelf opens in the doorway of a room. Choose a place from the list, or 
 | Darts, Bagira's hoop | Play alone or against Bagira. A finished game of 501 can go on the leaderboard |
 | Privacy switch, Party switch | [Privacy](#covers-and-privacy), and music with lights |
 
-**Bagira** is the cat. She gives a tour, recommends books from your shelves, plays with wool, and takes a treat. She talks through your computer's own voice; press `M` to mute her. In Serbian she has a recorded voice, an optional download of 34 MB.
+**Bagira** is the cat. She gives a tour, recommends books from your shelves, plays with wool, and takes a treat. She talks through your computer's own voice; press `M` to mute every sound. In Serbian she has a recorded voice, an optional download of 34 MB.
 
 | Key | What it does in the room |
 | --- | --- |

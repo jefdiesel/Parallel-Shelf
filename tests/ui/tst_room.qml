@@ -2366,6 +2366,7 @@ Item {
             room.catTalks(["Mrr. I am Bagira.", "Two."])
             tryVerify(function () { run(0.5); return room.catSaid === "Mrr. I am Bagira." }, 8000)
             compare(reader.basecamp.wordsSpoken[reader.basecamp.wordsSpoken.length - 1], "I am Bagheera.")
+            room.catAloud("Rakija? You have had five rakijas."); compare(reader.basecamp.wordsSpoken[reader.basecamp.wordsSpoken.length - 1], "Rakiya? You have had five rakiyas.")
             tryVerify(function () { run(0.3); return room.voiceHeard }, 3000)
             run(room.lineSecs(room.catSaid) + 1.5); wait(60); run(0.5)
             compare(room.catSaid, "Mrr. I am Bagira.", "the voice is still on it")
@@ -2719,7 +2720,7 @@ Item {
 
         // Bagira asks for your favourite book and looks for it in the lists this machine has: nothing is asked of
         // the network. She asks now and then, never while you read or are away, and she notices when it turns up.
-        // The cassette player does not play. Its card says why in plain words; Bagira has her own account, about the
+        // The tape deck does not play. Its card says why in plain words; Bagira has her own account, about the
         // rakija, and it is one of four, never the one she gave last. She keeps it to herself while you read.
         function test_bagira_teases_you_about_the_radio() {
             var reader = install({})
@@ -2730,7 +2731,7 @@ Item {
             function run(seconds) { for (var t = 0; t < seconds; t += 0.05) room.step(0.05) }
             function said() { return room.catLines.length ? room.catLines[0] : "" }
             compare(room.radioJibes.length, 4)
-            for (var i = 0; i < 4; i++) verify(/rakija/i.test(room.radioJibes[i]) && /radio|player/i.test(room.radioJibes[i]), room.radioJibes[i])
+            for (var i = 0; i < 4; i++) verify(/rakija/i.test(room.radioJibes[i]) && /tape deck/.test(room.radioJibes[i]) && !/player/i.test(room.radioJibes[i]), room.radioJibes[i])
             var heard = [], last = ""
             for (var n = 0; n < 12 || heard.length < 4 && n < 40; n++) {               // (she picks by chance: a dozen visits leave one out three times in a hundred)
                 room.panel = "walkman"

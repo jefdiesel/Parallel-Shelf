@@ -1733,14 +1733,14 @@ Item {
          "He only comes out for the crumbs. They are your crumbs. I am not blaming anybody.",
          "He has never said a word to me. I put it down to respect."]
     ]
-    // The cassette player does not play: the Shelf carries no audiobooks yet, and its card says so plainly. Bagira has
+    // The tape deck does not play: the Shelf carries no audiobooks yet, and its card says so plainly. Bagira has
     // her own account of what happened to it, and of whose doing it was. One of the four each time you go to it, never
     // the one she gave last.
     readonly property var radioJibes: [
-        "The cassette player is dead. Somebody spilled rakija into it. I name no names. I also do not drink.",
-        "You gave the cassette player a rakija, and it has not said a word since. You could learn from it.",
-        "Audiobooks? Not today. The player drank your rakija and is drying out. So should you.",
-        "Rakija goes in the glass. The glass goes in you. Nothing goes in the player. You had one rule."
+        "The tape deck is dead. Somebody spilled rakija into it. I name no names. I also do not drink.",
+        "You gave the tape deck a rakija, and it has not said a word since. You could learn from it.",
+        "Audiobooks? Not today. The tape deck drank your rakija and is sleeping it off. You should do the same.",
+        "Rakija goes in the glass. The glass goes in you. Nothing goes in the tape deck. You had one rule."
     ]
     property int radioJibe: -1
     property real radioRest: 0          // seconds until she will say it again (turning the card's tabs to and fro is not asking her twice)
@@ -2071,7 +2071,7 @@ Item {
                     + (waiting > 0 ? waiting === 1 ? " 1 book is waiting now." : " " + waiting + " books are waiting now." : ""), ""]
              : key === "shelves" ? ["02  ·  The right-hand bookcases", "Parallel Shelf", (n(parallel, " book, put there by readers.", " books, put there by readers.") || "Every book other readers have told this machine they share.") + " The one in the light is the book this room was built around" + (!live ? "." : parallel.indexOf(westphalia) >= 0 && !added.some((w) => w.cid === westphalia.cid) ? ", and it stands here too." : westphalia ? ", and you share it." : ". Nobody shares it yet."), "2", true]
              : key === "desk" ? ["03  ·  Your end of the network", "The Desk", "Three computers: where new books are brought in, Parallel Wiki, and your node. The board beside them is for books you are looking for.", "3"]
-             : key === "chair" ? ["04  ·  What you mean to read", "The Corner", (n(readingList, " book on your Reading Shelf.", " books on your Reading Shelf.") || "Your Reading Shelf: the books you marked for reading.") + " The list never leaves this machine. Sit down here and read. The player beside you does not work yet.", "4"]
+             : key === "chair" ? ["04  ·  What you mean to read", "The Corner", (n(readingList, " book on your Reading Shelf.", " books on your Reading Shelf.") || "Your Reading Shelf: the books you marked for reading.") + " The list never leaves this machine. Sit down here and read. The tape deck beside you does not work yet.", "4"]
              : key === "painting" ? ["On the wall", "Farewell to Westphalia", "Jarrad Hope and Peter Ludlow. The book this room was built around.", "", true]
              : key === "easel" ? ["05  ·  Made by readers", "The Art", easelTold() + " Paint one of your own and hang it on the wall. A picture stays on this machine until you decide to share it.", "5"] : null
     }
@@ -2931,15 +2931,15 @@ Item {
     }
     Timer { id: catVoiceOff; interval: 1900; onTriggered: if (root.catLine < 0) root.catSaid = "" }
     function catHush() { if (catLine >= 0) catAloud(""); catLine = -1; catSaid = ""; catLines = []; Logic.catSpeak(kitty, 0) }     // you left the room for its menu: she keeps the rest to herself
-    // Said aloud as it is written, but for two things the voice gets wrong: her "Mrr" and "Meow" (she has
-    // her own voice for those) and her name, which it reads right in its English spelling. "" stops the voice.
+    // Said aloud as it is written, but for what the voice gets wrong: her "Mrr" and "Meow" (she has
+    // her own voice for those) her name, which it reads right in its English spelling, and rakija, which it reads with an English J. "" stops the voice.
     function catAloud(text) {
         if (catMuted && text) return
         // (a Serbian line is a recording, or it is only read: the system's English voice is never given one)
         const own = Lang.serbian && text ? Srpski.spoken(text) : null
         if (own && lib && lib.herVoice === "here") { lib.sayRecorded("sr/" + own.join(" ")); return }
         if (own || /^„/.test(text)) text = ""
-        if (lib && typeof lib.speak === "function") lib.speak(String(text).replace(/\b(?:Mrr+|Meow)\b[.,]?\s*/g, "").replace(/\bBagira\b/g, "Bagheera"))
+        if (lib && typeof lib.speak === "function") lib.speak(String(text).replace(/\b(?:Mrr+|Meow)\b[.,]?\s*/g, "").replace(/\bBagira\b/g, "Bagheera").replace(/\b([Rr])akija/g, "$1akiya"))
     }
     // What she says in Serbian where the app is in Serbian and she has a line of her own for it (serbian-lines.mjs); the others stay English.
     function her(line) { const own = Lang.serbian ? Srpski.serbian(line) : null; return own === null ? line : own }
@@ -5922,7 +5922,7 @@ Item {
                  : tab === "audio" ? (root.audiobooks.length ? root.audiobooks.length + (root.audiobooks.length === 1 ? " audiobook" : " audiobooks") + " on the two shelves" : "No audiobooks: the shelves carry books only.")
                  : tab === "liked" ? (root.likedList.length ? root.likedList.length + (root.likedList.length === 1 ? " book" : " books") + " you like" : "Nothing here yet. Choose a book on any shelf and press the heart beside its cover.")
                  : (root.readingList.length ? root.readingList.length + (root.readingList.length === 1 ? " book" : " books") + " on your Reading Shelf" : "Nothing here yet. Choose a book on either bookcase and press Add to Reading Shelf.")
-        steps: tab === "audio" ? [["Under construction", "The sign on the cassette player is honest: it does not play. Parallel Shelf cannot play an audiobook. The app plays the short sounds and the music in this room, but it keeps no place in a book."],
+        steps: tab === "audio" ? [["Under construction", "The sign on the tape deck is honest: it does not play. Parallel Shelf cannot play an audiobook. The app plays the short sounds and the music in this room, but it keeps no place in a book."],
                                   ["What there is", "Nothing to listen to. Only books can be added: PDF, EPUB, TXT, MD. A file of any other kind in a reader's list is left out of the shelves, so no audio file shows here either."]]
              : tab === "liked" ? [["How a book gets here", "Choose it on any shelf and press the heart beside its cover. Press the heart again and it leaves this list. The book itself stays where it is."],
                                   ["Who can see it", "Only you. The list stays on this machine and is not sent to anyone."],

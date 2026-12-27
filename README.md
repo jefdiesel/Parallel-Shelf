@@ -77,7 +77,7 @@ Parallel Shelf opens in the doorway of a room. Choose a place from the list, or 
 | `G`, `F` | Throw the wool, throw a treat |
 | `Shift`, `Space` | Walk slowly, jump |
 | `−` `+` | How fast you look around |
-| `M` | Mute Bagira, or hear her again |
+| `M` | Mute every sound, or turn them on again |
 | `V` | Choose the view, also while you walk |
 | `Esc` | Back, or close |
 

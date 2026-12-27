@@ -718,12 +718,11 @@ export const TEXTS = {
   "This one works. A book from another reader can come through several relays of the Logos mixnet, so it is hard for anyone, even that reader, to tell that you asked. Choose a book on the Parallel Shelf and fetch it privately.": "Ovo radi. Knjiga od drugog čitaoca može da stigne preko više posrednika u Logos mixnetu, pa je svakome, čak i tom čitaocu, teško da utvrdi da je tražiš ti. Izaberi knjigu na polici Parallel Shelf i preuzmi je privatno.",
   "Keeping “{}”. It will stand on Your Shelf.": "Zadržavam „{1}“. Stajaće na Tvojoj polici.",
   
-  "To the people who built Parallel Shelf in the open, as GitHub lists them, to everyone who tested it and said what broke, and to every reader who keeps a book: nobody owns this shelf, it stands because you hold it up.": "Ljudima koji su javno gradili Parallel Shelf, onako kako ih navodi GitHub, svima koji su ga isprobali i rekli šta ne radi, i svakom čitaocu koji čuva knjigu: ova polica nije ničija, stoji jer je ti držiš.",
   "To the people who built Parallel Shelf in the open, to everyone who tested it and said what broke, and to every reader who keeps a book: nobody owns this shelf, it stands because you hold it up.": "Ljudima koji su javno gradili Parallel Shelf, svima koji su ga isprobali i rekli šta ne radi, i svakom čitaocu koji čuva knjigu: ova polica nije ničija, stoji jer je ti držiš.",
   "Automated accounts are left out.": "Automatski nalozi nisu navedeni.",
   "{#} name": "{1|ime|imena|imena}",
   "{#} names": "{1|ime|imena|imena}",
-  "ordered by GitHub's own figures": "redosled po podacima s GitHuba",
+  "ordered by lines of code added": "redosled po dodatim linijama koda",
   "Basketball": "Košarka",
   "Against her, 301 or 501": "Protiv nje, 301 ili 501",
   "At her hoop, first to seven": "Na njen koš, do sedam",

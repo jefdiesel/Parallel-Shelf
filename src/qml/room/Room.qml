@@ -335,7 +335,7 @@ Item {
         { key: "chair",   no: "04", tense: "Future",  name: "The Corner", line: "What you mean to read." },
         { key: "easel",   no: "05", tense: "Making",  name: "The Art", line: "What you all paint." }
     ]
-    // The contributors' board: the accounts GitHub lists for the Shelf's repository, written into the package by
+    // The contributors' board: the people whose commits the Shelf is made of, written into the package by
     // scripts/contributors.mjs. In a package without them its lines stay empty.
     readonly property var thanked: { const c = Qt.createComponent("Contributors.qml"); return c.status === Component.Ready ? c.createObject(root) : null }
     property var contributors: thanked ? thanked.names : []
@@ -5591,7 +5591,7 @@ Item {
         Panel {
             id: namesPanel
             at: "contributors"; kicker: "Contributors  ·  with thanks"; title: Lang.t("Thank you"); width: 400
-            sub: "To the people who built Parallel Shelf in the open, " + (root.contributors.length ? "as GitHub lists them, " : "") + "to everyone who tested it and said what broke, and to every reader who keeps a book: nobody owns this shelf, it stands because you hold it up."
+            sub: "To the people who built Parallel Shelf in the open, to everyone who tested it and said what broke, and to every reader who keeps a book: nobody owns this shelf, it stands because you hold it up."
                  + (root.contributors.length ? " Automated accounts are left out." : " This copy came without the list of names, so the lines are empty.")
             Scroll {
                 id: namesView
@@ -5606,7 +5606,7 @@ Item {
                 }
             }
             Meta { id: namesMeta; objectName: "contributors.meta"; width: parent.width; wrapMode: Text.Wrap
-                   text: Lang.t(root.contributors.length ? root.contributors.length + (root.contributors.length === 1 ? " name" : " names") + "  ·  ordered by GitHub's own figures" + (root.thanked ? "  ·  " + root.thanked.day : "") : "") }
+                   text: Lang.t(root.contributors.length ? root.contributors.length + (root.contributors.length === 1 ? " name" : " names") + "  ·  ordered by lines of code added" + (root.thanked ? "  ·  " + root.thanked.day : "") : "") }
         }
         Panel {
             at: "artwork"; kicker: "Share Your Art"; title: Lang.t("This frame is yours")

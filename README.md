@@ -62,8 +62,8 @@ Parallel Shelf opens in the doorway of a room. Choose a place from the list, or 
 | System | This machine's own Logos blockchain node, the list of your books, and the log |
 | The hatch | Books you asked for arrive here |
 | Requests | A board for notes: ask other readers for a book |
-| Paint station | An easel. Paint freely, or follow a lesson in **Learn to draw** |
-| The collection, The most liked picture | Pictures readers shared, and the one most readers like |
+| The Art | The easel and the pictures by the door open one page: paint freely, follow a lesson in **Learn to draw**, and see the pictures readers shared |
+| The most liked picture | The picture most readers like |
 | Darts, Bagira's hoop | Play alone or against Bagira. A finished game of 501 can go on the leaderboard |
 | Privacy switch, Party switch | [Privacy](#covers-and-privacy), and music with lights |
 

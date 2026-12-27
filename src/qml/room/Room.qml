@@ -1259,7 +1259,7 @@ Item {
     property alias look: looker          // the mouse look, for the Shelf's tests
     function byTitle(pattern) { for (const w of others.concat(mine)) if (w && pattern.test(w.title || "")) return w; return null }
     Connections { target: root.shelf; ignoreUnknownSignals: true; function onNoticeChanged() { if (root.shelf.notice && !/^Removed /.test(root.shelf.notice)) root.say(root.shelf.notice) } }
-    readonly property var whereNames: ({ chair: "corner", delivery: "hatch", cat: "bagira", mine: "your-shelf", yours: "reading-shelf", pc: "get-books", node: "system", canvases: "art", walkman: "audiobooks", artwork: "share-your-art", easel: "easel" })
+    readonly property var whereNames: ({ chair: "corner", delivery: "hatch", cat: "bagira", mine: "your-shelf", yours: "reading-shelf", pc: "get-books", node: "system", canvases: "art", walkman: "audiobooks", artwork: "share-your-art", easel: "art" })
     readonly property var placeNames: ({ door: "doorway", shelves: "shelves", desk: "desk", chair: "corner", hatch: "hatch", easel: "art", darts: "dartboard" })
 
     // --- where you are ---------------------------------------------------------------------
@@ -1442,7 +1442,7 @@ Item {
         const walks = mode === "roam" && !panel && !there
         if (name === "privacy") { if (walks) press([-0.80, 1.33, 2.25], togglePrivacy); else togglePrivacy() }
         else if (name === "party") { if (walks) press([0.80, 1.33, 2.25], toggleParty); else toggleParty() }
-        else if (name === "rakija") { if (walks) comeTo(glassAt, 0.72, [1.20, -0.02], takeGlass); else drink() } else if (name === "cat") petCat(); else if (name === "easel") sitAt("easel", () => openStudio(false)); else if (name === "canvases") { const open = () => { panel = "collection"; held = ({}) }; if (walks) comeTo([2.12, 0.40, 1.80], 0.95, [1.42, 1.76], open); else open() }
+        else if (name === "rakija") { if (walks) comeTo(glassAt, 0.72, [1.20, -0.02], takeGlass); else drink() } else if (name === "cat") petCat(); else if (name === "easel") sitAt("easel", () => { panel = "collection"; held = ({}) }); else if (name === "canvases") { const open = () => { panel = "collection"; held = ({}) }; if (walks) comeTo([2.12, 0.40, 1.80], 0.95, [1.42, 1.76], open); else open() }
         else if (name === "liked") { const open = () => { const p = mostLiked || newestPictures[0]; if (p) picked = artAsked = p.id; panel = "collection"; held = ({}) }; if (walks) comeTo([1.62, 1.85, 2.24], 1.25, [1.42, 1.72], open); else open() }
         else if (name === "darts") { if (walks && !still) toGame("darts"); else go("darts") }
         else if (name === "hoop") tryHoop()
@@ -6901,7 +6901,7 @@ Item {
             BarLine { flat: studio.beside }
             Tap { objectName: "studio.large"; mark: studio.large ? "small" : "large"; name: studio.large ? "Back to the room" : "As large as the window"; onTapped: { studio.open = ""; studio.turned = false; studio.large = !studio.large } }
         }
-        Label { objectName: "studio.kicker"; visible: !studio.large; x: tray.x + tray.edge; y: Math.round((studio.stripH - height) / 2); size: 10; color: root.signal; text: Lang.t(tray.width < 110 ? "Paint" : "Paint Station") }
+        Label { objectName: "studio.kicker"; visible: !studio.large; x: tray.x + tray.edge; y: Math.round((studio.stripH - height) / 2); size: 10; color: root.signal; text: Lang.t("The Art") }
         CardClose {
             objectName: "studio.close"
             visible: !studio.large

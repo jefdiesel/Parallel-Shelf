@@ -2523,6 +2523,18 @@ Item {
             tryVerify(function () { return core.soundsPlayed.slice(had).indexOf("hatch") >= 0 }, 2000)
         }
 
+        // Inside the room the easel and the pictures by the door are one thing too: one name, and the same page.
+        function test_the_easel_and_the_pictures_open_the_same_page_data() { return [{ tag: "easel" }, { tag: "canvases" }] }
+        function test_the_easel_and_the_pictures_open_the_same_page(at) {
+            var room = openRoom(install()); tryCompare(room, "fade", 1, 5000)
+            compare(RoomLogic.NAMES[at.tag], "The Art")
+            room.setMode("roam"); room.me.x = 0.56; room.me.z = 1.70
+            room.use(at.tag)
+            for (var t = 0; t < 12 && room.panel === ""; t += 0.05) { room.step(0.05); wait(5) }
+            compare(room.panel, "collection")
+            if (at.tag === "easel") compare(room.seat, "easel", "and you sit before the sheet")
+            find(room, "easel.studio").clicked(); compare(room.panel, "studio"); compare(find(room, "studio.kicker").text, "The Art")
+        }
         // Painting and the collection are one page: the sheet with its tools and colours at the left, every picture at the
         // right, Bagira's lessons under them. The sheet, a tool, a colour and a lesson each sit you down at the easel with it.
         function test_the_art_is_one_page_to_paint_and_to_look_data() { return [{ tag: "1440 x 860", w: 1440, h: 860 }, { tag: "1100 x 720", w: 1100, h: 720 }, { tag: "900 x 560", w: 900, h: 560 }] }
@@ -3628,7 +3640,7 @@ Item {
         function test_what_she_asks_for_fits_a_narrow_window(way) {
             var room = asked(way.stop), was = Lang.serbian
             try {
-                Lang.serbian = way.sr; room.width = way.w; room.visible = true; room.aimed = ["easel", 0]; wait(30)       // (the paint station: a long name at the foot)
+                Lang.serbian = way.sr; room.width = way.w; room.visible = true; room.aimed = ["easel", 0]; wait(30)       // (a thing at the foot)
                 var bar = findChild(room, "tour.options"), keys = findChild(room, "keysHint"), party = findChild(room, "partyState"), state = findChild(room, "privacyState")
                 verify(bar.visible && bar.x >= 0 && bar.width <= way.w - 4, "the tour's line: " + bar.width + " of " + way.w)
                 verify(findChild(room, "statusLine").x + state.x + state.width <= keys.x, "privacy beside the keys")

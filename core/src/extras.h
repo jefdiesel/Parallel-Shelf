@@ -25,7 +25,7 @@ struct ParallelShelfExtra { const char *name, *sha256; qint64 size; };
 // The 3D view: Godot.app and the room it draws, packed by scripts/pack-room-window.sh.
 inline const ParallelShelfExtra &parallelShelfRoomExtra()
 {
-    static const ParallelShelfExtra f = { "room-window-macos-arm64-2.tar.xz", "fabfe30369e830c84a97804ac8634917591886f659c74e89de4a42c381815ffe", 141019188 };
+    static const ParallelShelfExtra f = { "room-window-macos-arm64-3.tar.xz", "65179f88477ee883bdc9d9d064d7cb0c362d6b902b6710fb00f1960fef74f500", 141019096 };
     return f;
 }
 

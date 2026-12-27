@@ -2038,7 +2038,7 @@ Item {
             var tabs = ["books", "archive", "doi"]
             tabs.forEach(function (tab) {
                 var few = room.pcSources[tab].picks
-                verify(few.length >= 4 && few.length <= 6, tab + " has " + few.length)
+                verify(few.length === 12, tab + " has " + few.length)
                 few.forEach(function (b) {
                     verify(!!b.title && !!b.authors && (tab === "doi" ? /^10\.\d{4,9}\/\S+$/.test(b.doi) && b.doi === b.doi.toLowerCase() : tab === "archive" ? /^[A-Za-z0-9._-]{1,100}$/.test(b.id) : b.id > 0), tab + ": " + JSON.stringify(b))
                 })

@@ -680,7 +680,13 @@ Item {
                     { id: 34901, title: "On Liberty", authors: "Mill, John Stuart, 1806-1873", language: "en", issued: "2011" },
                     { id: 608, title: "Areopagitica: A Speech for the Liberty of Unlicensed Printing", authors: "Milton, John, 1608-1674", language: "en", issued: "2006" },
                     { id: 2130, title: "Utopia", authors: "More, Thomas, Saint, 1478-1535", language: "en", issued: "2000" },
-                    { id: 3207, title: "Leviathan", authors: "Hobbes, Thomas, 1588-1679", language: "en", issued: "2002" }]
+                    { id: 3207, title: "Leviathan", authors: "Hobbes, Thomas, 1588-1679", language: "en", issued: "2002" },
+                    { id: 7370, title: "Second Treatise of Government", authors: "Locke, John, 1632-1704", language: "en", issued: "2005" },
+                    { id: 46333, title: "The social contract & discourses", authors: "Rousseau, Jean-Jacques, 1712-1778", language: "en", issued: "2014" },
+                    { id: 1404, title: "The Federalist Papers", authors: "Hamilton, Alexander; Jay, John; Madison, James", language: "en", issued: "1998" },
+                    { id: 4341, title: "Mutual Aid: A Factor of Evolution", authors: "Kropotkin, Peter, 1842-1921", language: "en", issued: "2003" },
+                    { id: 1232, title: "The Prince", authors: "Machiavelli, Niccolò, 1469-1527", language: "en", issued: "2006" },
+                    { id: 5827, title: "The Problems of Philosophy", authors: "Russell, Bertrand, 1872-1970", language: "en", issued: "2004" }]
         },
         archive: {
             name: "Internet Archive", noun: "book", ask: "A title or an author", failed: "Could not search the Internet Archive.",
@@ -697,7 +703,13 @@ Item {
                     { id: "wealthofnations00smituoft", title: "The Wealth of Nations", authors: "Smith, Adam", language: "eng", year: 1902 },
                     { id: "newsfromnowhere01morr", title: "News from Nowhere", authors: "Morris, William", language: "eng", year: 1893 },
                     { id: "cu31924030360717", title: "The Conquest of Bread", authors: "Kropotkin, Peter", language: "eng", year: 1906 },
-                    { id: "artofwaroldestmi00suntuoft", title: "The Art of War", authors: "Sun Tzu; Giles, Lionel", language: "eng", year: 1910 }]
+                    { id: "artofwaroldestmi00suntuoft", title: "The Art of War", authors: "Sun Tzu; Giles, Lionel", language: "eng", year: 1910 },
+                    { id: "waldenlifewoods00thorrich", title: "Walden: or, Life in the woods", authors: "Thoreau, Henry David", language: "eng", year: 1910 },
+                    { id: "anarchismotheres00gold", title: "Anarchism and other essays", authors: "Goldman, Emma", language: "eng", year: 1911 },
+                    { id: "commonsense00painrich", title: "Common sense", authors: "Paine, Thomas", language: "eng", year: 1920 },
+                    { id: "mutualaidfactoro1902krop", title: "Mutual aid; a factor of evolution", authors: "Kropotkin, Peter", language: "eng", year: 1902 },
+                    { id: "manifestoofcommu00marx_1", title: "Manifesto of the Communist party", authors: "Marx, Karl; Engels, Friedrich", language: "eng", year: 1898 },
+                    { id: "republic00plat_5", title: "The republic", authors: "Plato; Jowett, Benjamin", language: "eng", year: 1901 }]
         },
         doi: {
             name: "Papers", noun: "paper", ask: "A title, an author or a DOI", failed: "Could not search OpenAlex.",
@@ -714,7 +726,13 @@ Item {
                     { doi: "10.48550/arxiv.1407.3561", title: "IPFS - Content Addressed, Versioned, P2P File System", authors: "Juan Benet", year: 2014 },
                     { doi: "10.48550/arxiv.2007.02754", title: "GossipSub: Attack-Resilient Message Propagation in the Filecoin and ETH2.0 Networks", authors: "Dimitris Vyzovitis, Yusef Napora, Dirk McCormick et al.", year: 2020 },
                     { doi: "10.1371/journal.pmed.0020124", title: "Why Most Published Research Findings Are False", authors: "John P. A. Ioannidis", year: 2005 },
-                    { doi: "10.48550/arxiv.1706.03762", title: "Attention Is All You Need", authors: "Ashish Vaswani, Noam Shazeer, Niki Parmar et al.", year: 2017 }]
+                    { doi: "10.48550/arxiv.1706.03762", title: "Attention Is All You Need", authors: "Ashish Vaswani, Noam Shazeer, Niki Parmar et al.", year: 2017 },
+                    { doi: "10.48550/arxiv.2207.00116", title: "Privacy-Preserving Spam-Protected Gossip-Based Routing", authors: "Sanaz Taheri-Boshrooyeh, Oskar Thorén, Barry Whitehat et al.", year: 2022 },
+                    { doi: "10.48550/arxiv.1805.11060", title: "Dandelion++: Lightweight Cryptocurrency Networking with Formal Anonymity Guarantees", authors: "Giulia Fanti, Shaileshh Bojja Venkatakrishnan, Surya Bakshi et al.", year: 2018 },
+                    { doi: "10.48550/arxiv.1905.09274", title: "LazyLedger: A Distributed Data Availability Ledger With Client-Side Smart Contracts", authors: "Mustafa Al-Bassam", year: 2019 },
+                    { doi: "10.48550/arxiv.1803.05069", title: "HotStuff: BFT Consensus in the Lens of Blockchain", authors: "Maofan Yin, Dahlia Malkhi, Michael K. Reiter et al.", year: 2018 },
+                    { doi: "10.48550/arxiv.1311.0243", title: "Majority is not Enough: Bitcoin Mining is Vulnerable", authors: "Ittay Eyal, Emin Gün Sirer", year: 2013 },
+                    { doi: "10.1371/journal.pcbi.1003285", title: "Ten Simple Rules for Reproducible Computational Research", authors: "Geir Kjetil Sandve, Anton Nekrutenko, James Taylor et al.", year: 2013 }]
         }
     })
     readonly property var pcSrc: pcSources[pcTab] || pcSources.books
@@ -6336,6 +6354,22 @@ Item {
                     Row {
                         visible: pc.pages > 1; spacing: 8
                         Btn { objectName: "pc.earlier"; outlined: true; arrow: false; label: "←"; opacity: pc.page > 0 ? 1 : 0.35; onClicked: if (pc.page > 0) root.pcPage = pc.page - 1 }
+                        // a number for every page; where they are many, the ones about the page you are on
+                        Repeater {
+                            readonly property int most: pc.wide ? 7 : 4
+                            readonly property int from: Math.max(0, Math.min(pc.page - Math.floor(most / 2), pc.pages - most))
+                            model: Array.from({ length: Math.min(most, pc.pages) }, (x, i) => from + i)
+                            Rectangle {
+                                required property int modelData
+                                readonly property bool on: modelData === pc.page
+                                objectName: "pc.page." + (modelData + 1)
+                                anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                                width: 30; height: 30; color: on ? root.signal : pageHover.hovered ? root.thin(root.paper, 0.10) : "transparent"; border.color: on ? root.signal : root.outline
+                                Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: String(parent.modelData + 1); font.family: root.mono; font.pixelSize: 12; font.weight: root.labelWeight; color: parent.on ? root.ink : root.paper }
+                                HoverHandler { id: pageHover; cursorShape: Qt.PointingHandCursor }
+                                TapHandler { onTapped: root.pcPage = parent.modelData }
+                            }
+                        }
                         Btn { objectName: "pc.more"; outlined: true; arrow: false; label: "→"; opacity: pc.page + 1 < pc.pages ? 1 : 0.35; onClicked: if (pc.page + 1 < pc.pages) root.pcPage = pc.page + 1 }
                         Text { textFormat: Text.PlainText; objectName: "pc.paging"; anchors.verticalCenter: parent.verticalCenter; text: Lang.t("  " + (pc.page * pc.perPage + 1) + " to " + Math.min(root.pcShown.length, (pc.page + 1) * pc.perPage) + " of " + root.pcShown.length)
                                font.family: root.mono; font.pixelSize: 11; color: root.grey }

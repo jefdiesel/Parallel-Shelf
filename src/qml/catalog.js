@@ -3333,6 +3333,9 @@ var _bracketed = /\s*(?:\(([^()]*)(?:\)|$)|\[([^\[\]]*)(?:\]|$)|\{([^{}]*)(?:\}|
 var _fileWords = /\b(?:epub|pdf|mobi|azw3|djvu|retail|scan(?:ned)?|ocr|e-?book|library|isbn|converted|unabridged|(?:1[5-9]|20)\d\d)\b/i
 var _tail = /[\s,;_-]+(?:epub|pdf|mobi|azw3|djvu|retail|ocr|e-?book|[0-9a-f]{24,}|(?:isbn[\s:]*)?97[89][\d-]{10,14}|(?:www\.)?[\w-]+\.(?:com|org|net|info))$/i
 var _yearPress = /[\s,]+(?:1[5-9]|20)\d\d,?(?:\s+[A-Z][\w&.'-]*){0,2}\s+(?:[A-Z]{3,6}|Press|Publishing|Publishers|Publications|Books|Verlag)$/
+// A year between dashes, and one at the end after a dash where more than a name stands before it ("George Orwell - 1984" is a title).
+var _yearInside = /\s+[-\u2013\u2014]\s+(?:1[5-9]|20)\d\d\s+[-\u2013\u2014]\s+(?=\S)/
+var _yearLast = /^(\S+(?:\s+\S+){2,})\s+[-\u2013\u2014]\s+(?:1[5-9]|20)\d\d$/
 var _rankName = /(\S+)\s+(?:Sgt|Dr|Prof|Capt|Col|Lt|Rev)\.?(?:\s+[A-Z][\w'.-]*){2,3}$/
 var _joins = /^(?:of|and|&|the|a|an|for|to|with|on|from|about|in|is|am|was|my|meet|called)$/i
 var LONG_TITLE = 40
@@ -3372,6 +3375,7 @@ function tidyTitle(raw, author) {
     })
     var i
     for (i = 0; i < 4 && _tail.test(t); i++) t = t.replace(_tail, "")
+    t = t.replace(_yearInside, " - ").replace(_yearLast, "$1")
     if (t.length > LONG_TITLE && _yearPress.test(t)) {
         t = t.replace(_yearPress, "")
         var rank = _rankName.exec(t)
@@ -3402,7 +3406,9 @@ function titleFromFilename(raw) {
     if (!base) return ""
     var dot = base.lastIndexOf(".")
     if (dot > 0) base = base.substring(0, dot)
-    base = tidyTitle(base, "").replace(/[_-]+/g, " ")
+    base = tidyTitle(base.replace(/\s*\(\d{1,2}\)$/, ""), "")              // (a second download of one file: "(1)")
+    var named = /^\S+(?:\s+\S+)?\s+[-\u2013\u2014]\s+\d{4}$/.test(base)          // a name, a dash and a year: the year is the title
+    base = base.replace(/[_-]+/g, " ")
     var rawTokens = cleanText(base, 400).split(" ")
     var tokens = []
     var i
@@ -3414,8 +3420,9 @@ function titleFromFilename(raw) {
         if (/^pg\d+$/.test(low)) continue
         tokens.push(tok)
     }
-    while (tokens.length > 1 && /^\d+$/.test(tokens[tokens.length - 1]))
+    while (!named && tokens.length > 1 && /^\d+$/.test(tokens[tokens.length - 1]) && !_joins.test(tokens[tokens.length - 2]))       // ("The Class of 1984" keeps it)
         tokens.pop()
+    tokens[tokens.length - 1] = String(tokens[tokens.length - 1] || "").replace(/[,;:]+$/, "")
     var joined = tokens.join(" ")
     if (!joined) return ""
     if (joined === joined.toLowerCase() && joined !== joined.toUpperCase()) {

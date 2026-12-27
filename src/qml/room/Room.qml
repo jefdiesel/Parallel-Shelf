@@ -157,7 +157,8 @@ Item {
     readonly property bool atBook: live && !!(shelf.reading || shelf.listening)
     readonly property bool quiet: atBook || !inFront
     onQuietChanged: if (quiet && catLine >= 0) { catAloud(""); catSaid = ""; catLineT = -0.2 }
-    // Muted, she says all she has to say in writing: no voice, none of her own sounds. The Shelf keeps the choice.
+    // Muted, the Shelf makes no sound at all, here and in the 3D view: not Bagira, not the mice, no steps, no darts, no music,
+    // no hatch. She says what she has to say in writing. The Shelf keeps the choice (under the name it had when it was hers alone).
     readonly property bool catMuted: lib && lib.catMuted !== undefined ? lib.catMuted : mutedHere
     property bool mutedHere: false           // (the room on its own has nowhere to keep it)
     // How fast the view turns: minus and plus, nine steps, the fifth as the room was built. The Shelf keeps this too.
@@ -329,10 +330,10 @@ Item {
     }
     // the three places, read as past, present and future
     readonly property var places: [
-        { key: "shelves", no: "02", tense: "Past",    name: "The shelves",        line: "What was written." },
-        { key: "desk",    no: "03", tense: "Present", name: "The desk",           line: "What your node does." },
-        { key: "chair",   no: "04", tense: "Future",  name: "The reading corner", line: "What you mean to read." },
-        { key: "easel",   no: "05", tense: "Making",  name: "The paint station",  line: "What you add." }
+        { key: "shelves", no: "02", tense: "Past",    name: "The Shelves",        line: "What was written." },
+        { key: "desk",    no: "03", tense: "Present", name: "The Desk",           line: "What your node does." },
+        { key: "chair",   no: "04", tense: "Future",  name: "The Corner", line: "What you mean to read." },
+        { key: "easel",   no: "05", tense: "Making",  name: "The Art", line: "What you all paint." }
     ]
     // The contributors' board: the accounts GitHub lists for the Shelf's repository, written into the package by
     // scripts/contributors.mjs. In a package without them its lines stay empty.
@@ -1258,8 +1259,8 @@ Item {
     property alias look: looker          // the mouse look, for the Shelf's tests
     function byTitle(pattern) { for (const w of others.concat(mine)) if (w && pattern.test(w.title || "")) return w; return null }
     Connections { target: root.shelf; ignoreUnknownSignals: true; function onNoticeChanged() { if (root.shelf.notice && !/^Removed /.test(root.shelf.notice)) root.say(root.shelf.notice) } }
-    readonly property var whereNames: ({ chair: "reading-corner", delivery: "hatch", cat: "bagira", mine: "your-shelf", yours: "reading-shelf", pc: "get-books", node: "system", canvases: "collection", walkman: "audiobooks", artwork: "share-your-art", easel: "paint-station" })
-    readonly property var placeNames: ({ door: "doorway", shelves: "shelves", desk: "desk", chair: "reading-corner", hatch: "hatch", easel: "paint-station", darts: "dartboard" })
+    readonly property var whereNames: ({ chair: "corner", delivery: "hatch", cat: "bagira", mine: "your-shelf", yours: "reading-shelf", pc: "get-books", node: "system", canvases: "art", walkman: "audiobooks", artwork: "share-your-art", easel: "easel" })
+    readonly property var placeNames: ({ door: "doorway", shelves: "shelves", desk: "desk", chair: "corner", hatch: "hatch", easel: "art", darts: "dartboard" })
 
     // --- where you are ---------------------------------------------------------------------
     property var me: Logic.newPlayer()
@@ -1475,7 +1476,7 @@ Item {
         if (!panel || back) root.forceActiveFocus()        // typing in a card took the keys: give them back (a card you go back to must hear Esc too)
         else if ((panel === "pc" || panel === "wiki") && seat !== "desk" && !(glide && glide.seat === "desk")) sitAt("desk")        // however the computer was opened, you sit down to it
         else if (panel === "darts" && !still && !glide && !inPlace("darts")) toGame("darts")                               // and the darts are thrown from their line
-        if (panel === "easel" && lessonsAsked && Date.now() - lessonsAsked < 20000) Qt.callLater(function () { if (panel === "easel") { openStudio(false); studio.open = "learn" } })      // (the lessons were asked for at the doorway: you are at the easel now, and sit down to them)
+        if (panel === "collection" && lessonsAsked && Date.now() - lessonsAsked < 20000) Qt.callLater(function () { if (panel === "collection") { openStudio(false); studio.open = "learn" } })      // (the lessons were asked for at the doorway: you are at the easel now, and sit down to them)
         if (panel) lessonsAsked = 0
     }
 
@@ -1527,8 +1528,8 @@ Item {
         if (doorIdle.running) doorIdle.restart()
         if (getAsk) { e.accepted = true; if (e.key === Qt.Key_Escape && !e.isAutoRepeat) get3d.leave(); return }
         if (fetchAsk) { e.accepted = true; if (e.key === Qt.Key_Escape && !e.isAutoRepeat) fetchAsk = null; return }
-        if ((arrivalCard.shown || footLine.book) && !e.isAutoRepeat && !(e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {      // a book has come, and the card or the line at the foot says so: Y (or 6, the hatch's own key) takes you to it, N leaves it there
-            if (e.key === Qt.Key_Y || (e.text || "").toLowerCase() === "y" || (e.key === Qt.Key_6 || e.text === "6") && !arrivalCard.offer) { e.accepted = true; answerArrival(true); return }
+        if ((arrivalCard.shown || footLine.book) && !e.isAutoRepeat && !(e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {      // a book has come, and the card or the line at the foot says so: Y takes you to it, N leaves it there
+            if (e.key === Qt.Key_Y || (e.text || "").toLowerCase() === "y") { e.accepted = true; answerArrival(true); return }
             if (e.key === Qt.Key_N || (e.text || "").toLowerCase() === "n") { e.accepted = true; answerArrival(false); return }
         }
         if (dunk === 1 && mode === "roam" && !panel && !e.isAutoRepeat && !(e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {      // the ball is in your hand: a mark's number, and you walk to it
@@ -1541,8 +1542,6 @@ Item {
         if (!e.isAutoRepeat && door.shown && !(e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {       // the doorway's menu: the keys written beside Bagira
             if (e.key === Qt.Key_G || (e.text || "").toLowerCase() === "g") { e.accepted = true; woolFromDoor(); return }
             if (e.key === Qt.Key_T || (e.text || "").toLowerCase() === "t") { e.accepted = true; tourFromDoor(); return }
-            // (D is a walking key too. Pressed with W, A or S, as by someone who tries to walk here, it is one of them and starts no game.)
-            if (e.key === Qt.Key_D || (e.text || "").toLowerCase() === "d") { e.accepted = true; if (Date.now() - walkKeyAt > 1500 && !held.fwd && !held.back && !held.left) dartsFromDoor(); return }
             if (e.key === Qt.Key_B || (e.text || "").toLowerCase() === "b") { e.accepted = true; hoopFromDoor(); return }
             if (e.key === Qt.Key_L || (e.text || "").toLowerCase() === "l") { e.accepted = true; drawFromDoor(); return }
         }
@@ -1580,8 +1579,8 @@ Item {
                  && !(e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) { e.accepted = true; go(placeKeys[Number(t) - 1]) }
     }
     readonly property var shelfUp: othersScreen.shown ? othersScreen : mineScreen.shown ? mineScreen : tableScreen.shown ? tableScreen : null       // the shelf you stand at
-    // the number keys take you to the places of the menu, by the numbers written there: 1 the doorway … 6 the hatch
-    readonly property var placeKeys: ["door", "shelves", "desk", "chair", "easel", "hatch"]
+    // the number keys take you to the places of the menu, by the numbers written there: 1 the doorway … 5 the pictures
+    readonly property var placeKeys: ["door", "shelves", "desk", "chair", "easel"]
     // Basecamp shows an app inside a view that is only given the keyboard once it has been clicked. On the
     // doorway's menu nobody has clicked yet, so a key pressed there never reached the room. A Shortcut is heard
     // by the whole window, clicked or not: the number keys, and Esc for a card of the menu, are heard that way.
@@ -1658,7 +1657,7 @@ Item {
             onActivated: if (root.firstRun()) root.keyLent(modelData[1], name.length === 1 ? name.toLowerCase() : "")
         }
     }
-    Keys.onReleased: (e) => { if (!e.isAutoRepeat) beat(e); if (panel === "darts" && darts.keyUp(e) || panel === "hoop" && hoop.keyUp(e)) { e.accepted = true; return } keysReal = true; if (!e.isAutoRepeat) lentOver(e.key); const k = keyName(e.key); if (k && !e.isAutoRepeat) { held[k] = false; e.accepted = true } if (!e.isAutoRepeat && (e.key === Qt.Key_G || (e.text || "").toLowerCase() === "g")) held.wool = false }
+    Keys.onReleased: (e) => { if (!e.isAutoRepeat) beat(e); if (panel === "darts" && darts.keyUp(e) || panel === "hoop" && hoop.keyUp(e)) { e.accepted = true; return } keysReal = true; if (!e.isAutoRepeat) lentOver(e.key); const k = keyName(e.key); if (k && !e.isAutoRepeat) { held[k] = false; spent[k] = 0; e.accepted = true } if (!e.isAutoRepeat && (e.key === Qt.Key_G || (e.text || "").toLowerCase() === "g")) held.wool = false }
     // a key let go while the room can't hear it (another tab, another app) must not keep you turning or walking
     function letGo() { darts.letGo(); hoop.letGo(); held = ({}); looker.dragging = false; looker.gone() }
     onActiveFocusChanged: if (!activeFocus) letGo()
@@ -2067,13 +2066,13 @@ Item {
                     + (!privacy ? "A book is offered straight from a reader who has it: quicker, and they can see your network address."
                        : mixnetOff ? "The mixnet is switched off in Logos Storage on this machine, so for now a book comes directly."
                        : "A book is offered through several relays of the Logos mixnet first, so it is hard to tell who asked.") + " Flip it whenever you like.", "E"]
-             : key === "delivery" ? ["06  ·  What you sent for", "The hatch", "What you send for comes down here and waits until you take it. The lamp on it lights when a book has arrived."
-                    + (waiting > 0 ? waiting === 1 ? " 1 book is waiting now." : " " + waiting + " books are waiting now." : ""), "6"]
+             : key === "delivery" ? ["What you sent for", "The Hatch", "What you send for comes down here and waits until you take it. The lamp on it lights when a book has arrived."
+                    + (waiting > 0 ? waiting === 1 ? " 1 book is waiting now." : " " + waiting + " books are waiting now." : ""), ""]
              : key === "shelves" ? ["02  ·  The right-hand bookcases", "Parallel Shelf", (n(parallel, " book, put there by readers.", " books, put there by readers.") || "Every book other readers have told this machine they share.") + " The one in the light is the book this room was built around" + (!live ? "." : parallel.indexOf(westphalia) >= 0 && !added.some((w) => w.cid === westphalia.cid) ? ", and it stands here too." : westphalia ? ", and you share it." : ". Nobody shares it yet."), "2", true]
-             : key === "desk" ? ["03  ·  Your end of the network", "The desk", "Three computers: where new books are brought in, Parallel Wiki, and your node. The board beside them is for books you are looking for.", "3"]
-             : key === "chair" ? ["04  ·  What you mean to read", "The reading corner", (n(readingList, " book on your Reading Shelf.", " books on your Reading Shelf.") || "Your Reading Shelf: the books you marked for reading.") + " The list never leaves this machine. Sit down here and read. The player beside you does not work yet.", "4"]
+             : key === "desk" ? ["03  ·  Your end of the network", "The Desk", "Three computers: where new books are brought in, Parallel Wiki, and your node. The board beside them is for books you are looking for.", "3"]
+             : key === "chair" ? ["04  ·  What you mean to read", "The Corner", (n(readingList, " book on your Reading Shelf.", " books on your Reading Shelf.") || "Your Reading Shelf: the books you marked for reading.") + " The list never leaves this machine. Sit down here and read. The player beside you does not work yet.", "4"]
              : key === "painting" ? ["On the wall", "Farewell to Westphalia", "Jarrad Hope and Peter Ludlow. The book this room was built around.", "", true]
-             : key === "easel" ? ["05  ·  Made by readers", "The paint station", easelTold() + " Paint one of your own and hang it on the wall. A picture stays on this machine until you decide to share it.", "5"] : null
+             : key === "easel" ? ["05  ·  Made by readers", "The Art", easelTold() + " Paint one of your own and hang it on the wall. A picture stays on this machine until you decide to share it.", "5"] : null
     }
     // What the easel's card shows: the newest pictures of the collection, and where there are not three of them yet, some of
     // those Bagira teaches; and the sentence that says which they are.
@@ -2394,13 +2393,11 @@ Item {
         catHush(); catWant = ""; petT = petLen; touchT = touchLen; touchThen = null; idleT = 0
         if (mode !== "roam") go("roam")
     }
-    function dartsFromDoor() { if (still) { wantRoom("darts"); return } freeForHer(); dartsYes() }
     function hoopFromDoor() {           // (asked from the menu she plays at once: nobody has to wait for her to offer)
         if (still) { wantRoom("hoop"); return }
         freeForHer()
         if (hoop.open) toGame("hoop"); else invite()
     }
-    property double walkKeyAt: 0        // when a walking key was last pressed in the doorway (see D there)
     property double lessonsAsked: 0     // when the doorway asked for the lessons: once you are at the easel, the studio opens with their drawer out
     function drawFromDoor() { if (panel === "studio") { studio.open = "learn"; return } lessonsAsked = Date.now(); go("easel") }
     // From the doorway's menu: into the room, to the wool wherever it lies, and the first throw goes where you look.
@@ -3853,7 +3850,7 @@ Item {
         wanted = ""; still = false; stillFor = -0.8; awakeFor = 0
         if (notice === readying) notice = ""
         if (then === "roam") go("roam"); else if (then === "tour") tourFromDoor(); else if (then === "wool") woolFromDoor()
-        else if (then === "darts") dartsFromDoor(); else if (then === "hoop") hoopFromDoor()
+        else if (then === "hoop") hoopFromDoor()
     }
     // The third way: walking about happens in a window of its own (../RoomWindow.qml), and here the picture stays.
     readonly property bool inWindow: !!lib && lib.roomWindow === true
@@ -4143,7 +4140,8 @@ Item {
         objectName: "stillView"
         anchors.fill: parent
         active: root.still
-        sourceComponent: Still { room: root; picture: doorway; words: door; more: [tourWords, leftWords, tourOver]; moreAt: bagira.x + leftWords.x + leftWords.visible + bagira.y + tourWords.x + tourWords.y + tourWords.width + tourWords.height + tourOver.x + tourOver.y + tourOver.width; glows: door.glows }
+        sourceComponent: Still { room: root; picture: doorway; words: door; numbers: navNumbers; numbersAt: nav.x * 7.3 + nav.y;          // (not with its width: it ends at the right, so the two would cancel out)
+                              clearFrom: roomKinds.x - 8; clearTo: roomKinds.y + roomKinds.folded + 10; more: [tourWords, leftWords]; moreAt: bagira.x + leftWords.x + leftWords.visible + bagira.y + tourWords.x + tourWords.y + tourWords.width + tourWords.height; glows: door.glows }
     }
 
     Darts {
@@ -4256,16 +4254,20 @@ Item {
         visible: opacity > 0.01
         Behavior on opacity { NumberAnimation { duration: 400 } }
         Repeater {
-            model: [["door", "01", "Doorway"], ["shelves", "02", "Shelves"], ["desk", "03", "Desk"], ["chair", "04", "Reading corner"], ["easel", "05", "Paint station"], ["hatch", "06", "Hatch"]]
+            id: navNumbers
+            model: [["door", "01", "Doorway"], ["shelves", "02", "Shelves"], ["desk", "03", "Desk"], ["chair", "04", "Corner"], ["easel", "05", "Art"]]
             delegate: Item {
                 required property var modelData
+                required property int index
                 readonly property bool on: root.at === modelData[0]
+                readonly property bool pointed: nh.hovered || (door.shown && door.lead && index > 0 && door.cur === index - 1)
+                readonly property real numberAt: number.width / 2          // the middle of its number
                 objectName: "nav." + modelData[0]
                 width: nr.implicitWidth; height: 36
                 Row {
                     id: nr
                     anchors.verticalCenter: parent.verticalCenter; spacing: 8
-                    Label { text: Lang.t(parent.parent.modelData[1]); color: parent.parent.on || nh.hovered ? root.signal : root.grey }
+                    Label { id: number; text: Lang.t(parent.parent.modelData[1]); color: parent.parent.on || parent.parent.pointed || (stillView.item && stillView.item.guided === parent.parent.modelData[0]) ? root.signal : root.grey }
                     Label { text: Lang.t(parent.parent.modelData[2]); visible: root.width >= 1060 || parent.parent.on; color: parent.parent.on || nh.hovered ? root.paper : root.fog }      // (in a narrow window the numbers do, or they run into the name on the left)
                 }
                 Rectangle { y: 28; height: 2; color: root.signal; width: parent.on ? parent.width : nh.hovered ? 16 : 0        // it draws itself under the place you are at
@@ -4662,40 +4664,34 @@ Item {
         property real past: door.x + doorButtons.width                                       // where the menu's buttons end (the privacy button has a longer word on it for a while: she makes way)
         Behavior on past { enabled: bagira.opacity === 1; NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
         readonly property bool tight: root.width < 760                                       // few words
-        // Her tour stands over her head, and what else there is to do with her on both sides of her: the wool and the
-        // darts left, the hoop and the lessons right, each with its picture on the far side. For that she stands in the
-        // middle of the room there is beside the menu. Where the window is too narrow for it all four stand right of her,
-        // and where not even the tour has room over her, it is the first row beside her; where her picture does not fit
-        // at all, the rows stand alone. Rows that would rise into the menu's column or into the choice of views are left
-        // out, from the bottom: their keys work all the same.
-        readonly property real tourW: Math.ceil(wayTour.needs)
+        // What there is to do with her stands on both sides of her, two and two: her tour and the wool left, the hoop and
+        // the lessons right, each with its picture on the far side. For that she stands in the middle of the room there is
+        // beside the menu. Where the window is too narrow for it all four stand right of her, one under the other, the tour
+        // first; where her picture does not fit at all, the rows stand alone. Rows that would rise into the menu's column or
+        // into the choice of views are left out, from the bottom: their keys work all the same.
         readonly property real beside: Math.round(wide * 0.86) + 18                           // beside her cheek
-        readonly property real besideOver: Math.max(beside, Math.round(wide / 2 + tourW / 2) + 18)      // and clear of the tour's row over her head
         // (her hat stands higher than her ears: where the line of keys under the menu ends over her head she moves on past its end, as far as the rows leave her room)
         readonly property real hatClear: root.festive && doorKeys.visible ? Math.min(door.x + doorKeys.x + doorKeys.width + 8 + wide * 0.08, root.width - 26 - rowsNeed - beside + wide / 2) : 0
         readonly property real midPlain: Math.max(root.width * 0.524, past + 16 + wide / 2, hatClear)
-        readonly property real midOver: Math.max(midPlain, door.x + door.width + 12 + tourW / 2)
-        readonly property real rowsNeed: Math.ceil(Math.max(wayWool.needs, wayDarts.needs, wayHoop.needs, wayDraw.needs))      // (their words are the same with her and without: the tour's are not, in a narrow window)
+        readonly property real rowsNeed: Math.ceil(Math.max(wayTour.needs, wayWool.needs, wayHoop.needs, wayDraw.needs))
         readonly property real cheek: Math.round(wide * 0.36) + 18                            // from the middle of her to the rows on either side
         readonly property real halfNeed: cheek + rowsNeed + 12                                // (a ball rolls 12 further)
         readonly property real sidesTop: root.height - 49 - 2 * rowH - 26 - pictureMost       // the top of the pictures there: where the menu's list ends lower, they keep clear of the list too
         readonly property real leftFree: 18 + Math.max(past, sidesTop < door.y + doorButtons.y ? door.x + Math.max(doorList.width, doorKeys.visible ? doorKeys.x + doorKeys.width : 0) : 0)
-        readonly property real midLeast: Math.max(midOver, leftFree + halfNeed)
+        readonly property real midLeast: Math.max(midPlain, leftFree + halfNeed)
         readonly property bool fitsSides: !tight && midLeast + halfNeed <= root.width - 26
         readonly property real midSides: Math.max(midLeast, Math.min(root.width - 26 - halfNeed, (leftFree + root.width - 26) / 2))
-        readonly property bool fitsOver: !tight && midOver - wide / 2 + besideOver + rowsNeed + 26 <= root.width        // (the ball rolls 12 further)
-        readonly property bool fits: fitsSides || fitsOver || midPlain - wide / 2 + beside + rowsNeed + 26 <= root.width
+        readonly property bool fits: fitsSides || midPlain - wide / 2 + beside + rowsNeed + 26 <= root.width
         readonly property bool there: fits && herFace.status !== Image.Error                    // (without her the words do it alone)
         readonly property bool sides: there && fitsSides
-        readonly property bool overHead: there && (fitsSides || fitsOver)
-        readonly property real mid: sides ? midSides : overHead ? midOver : midPlain                               // where the middle of her is
-        readonly property real gamesX: sides ? Math.round(wide / 2 + cheek) : overHead ? besideOver : beside
+        readonly property real mid: sides ? midSides : midPlain                               // where the middle of her is
+        readonly property real gamesX: sides ? Math.round(wide / 2 + cheek) : beside
         readonly property real colLeft: x + tourWords.x
         readonly property real colTop: {                                                     // no row may stand higher than this
             let top = shelfName.y + shelfName.height + 12
             if (colLeft < door.x + door.width + 12) top = Math.max(top, door.y + doorButtons.y)        // (under the menu's rows; its buttons end before her)
-            if (roomKinds.visible && colLeft + tourWords.wide + 24 > roomKinds.x) top = Math.max(top, roomKinds.y + roomKinds.height + 12)
-            if (root.still) for (const n of ["darts", "painting", "artwork", "canvases", "contributors"]) {      // (the picture's lamp on a thing that no place of the menu leads to stays free: the rows end under it)
+            if (roomKinds.visible && colLeft + tourWords.wide + 24 > roomKinds.x) top = Math.max(top, roomKinds.y + roomKinds.folded + 12)
+            if (root.still) for (const n of ["darts", "painting", "artwork", "contributors"]) {      // (the picture's lamp on a thing that no place of the menu leads to stays free: the rows end under it)
                 const t = Logic.TARGETS.find((t) => t[0] === n), at = t ? Logic.fromDoor(t[2], root.width, root.height, root.doorUnit) : null
                 if (at && Logic.inWindow(at, root.width, root.height) && at[0] > colLeft - 16 && at[0] < colLeft + tourWords.wide + 40) top = Math.max(top, at[1] + 18)
             }
@@ -4703,17 +4699,14 @@ Item {
         }
         readonly property real rowH: wayWool.height
         readonly property int rows: Math.max(2, Math.floor((root.height - 49 - colTop + tourWords.gap) / (rowH + tourWords.gap)))
-        readonly property int first: overHead ? 0 : 1                                         // the wool's row in the column, counted from its top
-        function shows(slot) { return sides || first + slot < rows }                          // (0 the wool, 1 the darts, 2 the hoop, 3 the lessons)
+        function shows(slot) { return sides || slot < rows }                                   // (0 her tour, 1 the wool, 2 the hoop, 3 the lessons)
         readonly property bool waits: root.still && root.wanted === "tour"                   // asked for, and the full room is not ready yet
         readonly property bool woolWaits: root.still && root.wanted === "wool"
-        readonly property bool dartsWaits: root.still && root.wanted === "darts"
         readonly property bool hoopWaits: root.still && root.wanted === "hoop"
         readonly property bool hot: door.shown && !waits && door.lead && door.cur === door.catStop      // (one light on the menu: the hand puts it on her, the arrow keys take it away again)
         readonly property bool woolHot: door.shown && !woolWaits && door.lead && door.cur === door.catStop + 1      // (or on her ball of wool)
-        readonly property bool dartsHot: door.shown && !dartsWaits && door.lead && door.cur === door.catStop + 2
-        readonly property bool hoopHot: door.shown && !hoopWaits && door.lead && door.cur === door.catStop + 3
-        readonly property bool drawHot: door.shown && door.lead && door.cur === door.catStop + 4
+        readonly property bool hoopHot: door.shown && !hoopWaits && door.lead && door.cur === door.catStop + 2
+        readonly property bool drawHot: door.shown && door.lead && door.cur === door.catStop + 3
         readonly property bool told: !tight && root.height >= 640                             // room for a small line under each
         readonly property int pictureMost: !told ? 30 : root.width < 1160 ? 48 : 56           // how large the picture of a row is where two rows stand on each side of her,
         readonly property int picture: told && !sides ? 48 : pictureMost                      // and where they stand one under the other
@@ -4764,8 +4757,8 @@ Item {
             property bool waits: false
             property string pic: ""                                                          // tex/<pic>.png, and its light in tex/<pic>-glow.png
             property bool rolls: false
-            property int slot: -1                                                            // which of the four beside her (-1: her tour)
-            readonly property bool mirrored: bagira.sides && slot >= 0 && slot < 2           // left of her: the picture at the left end, the words up against her
+            property int slot: -1                                                            // which of the four beside her
+            readonly property bool mirrored: bagira.sides && slot < 2           // left of her: the picture at the left end, the words up against her
             property int stop: 0                                                             // which of her stops in the doorway's round
             property string tapName: ""
             property real wide: tourWords.wide
@@ -4776,7 +4769,7 @@ Item {
             readonly property real line: rolls ? width - bagira.picture / 2 + wayPic.rolled : width      // (up to the middle of a ball, and with it: it is its yarn)
             width: wide; spacing: 6; z: 4 - slot                                             // (the light of a picture lies under the row over it)
             x: mirrored ? leftWords.x : tourWords.x
-            y: tourWords.y + (bagira.sides ? slot % 2 : slot < 0 ? 0 : bagira.first + slot) * (bagira.rowH + tourWords.gap)
+            y: tourWords.y + (bagira.sides ? slot % 2 : slot) * (bagira.rowH + tourWords.gap)
             Item {
                 id: wayHead
                 width: parent.width; height: Math.max(wayWords.implicitHeight, way.keyed ? wayKey.height : 0)
@@ -4848,9 +4841,9 @@ Item {
         Item {                                                                                // where the rows right of her stand (all of them, where there is no room for two sides)
             id: tourWords
             objectName: "hero.tour.words"
-            readonly property real wide: bagira.sides ? bagira.rowsNeed : Math.max(bagira.rowsNeed, Math.ceil(wayTour.needs))
+            readonly property real wide: bagira.rowsNeed
             readonly property real gap: bagira.sides && bagira.told ? 26 : bagira.told ? 13 : 11
-            readonly property int count: bagira.sides ? 2 : Math.min(bagira.rows, bagira.first + 4)
+            readonly property int count: bagira.sides ? 2 : Math.min(bagira.rows, 4)
             x: bagira.there ? bagira.gamesX : 18; y: parent.height - 49 - height
             width: wide; height: count * (bagira.rowH + gap) - gap
         }
@@ -4860,25 +4853,14 @@ Item {
             visible: bagira.sides
             x: Math.round(bagira.wide / 2 - bagira.cheek) - width; y: tourWords.y; width: tourWords.width; height: tourWords.height
         }
-        WayIn { id: wayTour; objectName: bagira.overHead ? "" : "hero.tour.way"; tapName: bagira.overHead ? "" : "hero.tour.tap"; visible: !bagira.overHead;      // (one of the two carries the name: this row, or the one over her head)
-                stop: 0; onChosen: root.tourFromDoor()
-                words: Lang.t(!bagira.tight ? "Tour with Bagira" : bagira.there ? "Tour" : "Bagira's tour"); cap: "T"; small: "90 seconds"; pic: "door-compass"; hot: bagira.hot; waits: bagira.waits }
-        WayIn { id: wayWool; objectName: "hero.wool.way"; tapName: "hero.wool"; slot: 0; visible: bagira.shows(0); stop: 1; onChosen: root.woolFromDoor()
+        WayIn { id: wayTour; objectName: "hero.tour.way"; tapName: "hero.tour.tap"; slot: 0; stop: 0; onChosen: root.tourFromDoor()
+                words: Lang.t(bagira.tight ? "Bagira's tour" : "Tour with Bagira"); cap: "T"; small: "90 seconds"; pic: "door-compass"; hot: bagira.hot; waits: bagira.waits }
+        WayIn { id: wayWool; objectName: "hero.wool.way"; tapName: "hero.wool"; slot: 1; visible: bagira.shows(1); stop: 1; onChosen: root.woolFromDoor()
                 words: Lang.t(bagira.tight ? "Throw wool" : "Throw her the wool"); cap: "G"; small: "Until she has had enough"; pic: "wool"; rolls: true; hot: bagira.woolHot; waits: bagira.woolWaits }
-        WayIn { id: wayDarts; objectName: "hero.darts.way"; tapName: "hero.darts"; slot: 1; visible: bagira.shows(1); stop: 2; onChosen: root.dartsFromDoor()
-                words: Lang.t("Darts"); cap: "D"; small: "Against her, 301 or 501"; pic: "door-darts"; hot: bagira.dartsHot; waits: bagira.dartsWaits }
-        WayIn { id: wayHoop; objectName: "hero.hoop.way"; tapName: "hero.hoop"; slot: 2; visible: bagira.shows(2); stop: 3; onChosen: root.hoopFromDoor()
+        WayIn { id: wayHoop; objectName: "hero.hoop.way"; tapName: "hero.hoop"; slot: 2; visible: bagira.shows(2); stop: 2; onChosen: root.hoopFromDoor()
                 words: Lang.t("Basketball"); cap: "B"; small: "At her hoop, first to seven"; pic: "door-ball"; rolls: true; hot: bagira.hoopHot; waits: bagira.hoopWaits }
-        WayIn { id: wayDraw; objectName: "hero.draw.way"; tapName: "hero.draw"; slot: 3; visible: bagira.shows(3); stop: 4; onChosen: root.drawFromDoor()
+        WayIn { id: wayDraw; objectName: "hero.draw.way"; tapName: "hero.draw"; slot: 3; visible: bagira.shows(3); stop: 3; onChosen: root.drawFromDoor()
                 words: Lang.t("Learn to draw"); cap: "L"; small: Lessons.ALL.length + " lessons, she teaches"; pic: "door-palette"; hot: bagira.drawHot }
-        WayIn {                                                                               // her tour, over her head
-            id: tourOver
-            objectName: bagira.overHead ? "hero.tour.way" : ""; tapName: bagira.overHead ? "hero.tour.tap" : ""
-            visible: bagira.overHead; stop: 0; onChosen: root.tourFromDoor()
-            wide: bagira.tourW
-            x: Math.round(bagira.wide / 2 - width / 2); y: Math.min(-10, bagira.sides ? tourWords.y - 12 : 0) - height          // (over the rows on both sides too, in a window where they stand as high as she does)
-            words: wayTour.words; cap: "T"; small: "90 seconds"; pic: "door-compass"; hot: bagira.hot; waits: bagira.waits
-        }
         MouseArea {                                                                            // a click on her is her tour, too
             id: paw
             x: bagira.sides ? leftWords.x + leftWords.width + 10 : 0; y: 0; width: bagira.there ? Math.min(bagira.wide, tourWords.x - 10) - x : 0; height: parent.height
@@ -4892,10 +4874,10 @@ Item {
         id: doorCard
         objectName: "hero.cat.says"
         readonly property real from: door.x + door.width + 20                              // right of the menu's column
-        readonly property bool besideKinds: roomKinds.visible && over - 14 - 110 < roomKinds.y + roomKinds.height + 10      // (it would reach up beside the choice of views, three lines of hers do: then it keeps left of it)
+        readonly property bool besideKinds: roomKinds.visible && over - 14 - 110 < roomKinds.y + roomKinds.folded + 10      // (it would reach up beside the choice of views, three lines of hers do: then it keeps left of it)
         readonly property real upTo: besideKinds ? roomKinds.x - 12 : root.width - 28
         readonly property real most: Math.min(430, upTo - from)
-        readonly property real over: bagira.y + Math.min(0, tourWords.y, bagira.overHead ? tourOver.y : 0)      // the top of her, of the rows beside her, or of her tour over her head: whichever stands highest
+        readonly property real over: bagira.y + Math.min(0, tourWords.y)      // the top of her or of the rows beside her: whichever stands highest
         width: Math.max(doorWho.implicitWidth, doorWords.width) + 44; height: doorWords.height + 52
         x: Math.round(Math.max(from, Math.min(bagira.mid - width / 2, upTo - width)))
         y: Math.round(over - 14 - height)
@@ -4943,24 +4925,23 @@ Item {
         // there. While you move it, the place itself lights up in the room behind (the glow of what you aim at).
         property int cur: 0
         property bool lead: false          // you have moved it: the room answers
-        readonly property bool many: unseen.length > 2         // (three plain lines in a low window: every row gives a little)
-        readonly property real row: Math.round(38 - (many ? 3 * (1 - ease) : 0) + 19 * ease)
-        readonly property real plain: Math.round(26 - (many ? 2 * (1 - ease) : 0) + 6 * ease)
+        readonly property real row: Math.round(34 + 23 * ease)
+        readonly property real plain: Math.round(24 + 8 * ease)
         // What no place of the list leads to, and what you do not see from the door either (it is behind you, or this
         // window cuts it off): each has a plain line under the places, and opens as it does in the room. (Left of
-        // where these words end counts as not seen. The four after the darts are on the right of the room.)
-        readonly property var unseen: ["darts", "painting", "artwork", "canvases", "contributors"].filter((n) => !root.seenFromDoor(n, x + width))
+        // where these words end counts as not seen.)
+        readonly property var unseen: ["painting", "artwork", "contributors"].filter((n) => !root.seenFromDoor(n, x + width))
         readonly property string unseenNames: unseen.join()
         onUnseenNamesChanged: if (cur >= root.places.length) { cur = 0; lead = false }        // (a stop below the places is another one now)
-        readonly property int catStop: root.places.length + unseen.length        // (the last five stops are Bagira's, at the foot of the page: her tour, and beside her the wool, the darts, the hoop and the lessons)
-        readonly property int stops: catStop + 5
+        readonly property int catStop: root.places.length + unseen.length        // (the last four stops are Bagira's, at the foot of the page: her tour, the wool, the hoop and the lessons)
+        readonly property int stops: catStop + 4
         readonly property int glows: !shown || !lead ? 0 : cur < root.places.length ? ({ shelves: 1, desk: 2, chair: 4, easel: 14 })[root.places[cur].key] || 0
                                    : cur < catStop ? Logic.TARGETS.find((t) => t[0] === unseen[cur - root.places.length])[1] : 0
         onShownChanged: if (!shown) lead = false
-        function stopShown(i) { return i <= catStop || bagira.shows(i - catStop - 1) }       // (a row of hers that this window has no room for is no stop)
+        function stopShown(i) { return i < catStop || bagira.shows(i - catStop) }       // (a row of hers that this window has no room for is no stop)
         function lightBy(by) { if (lead) { let n = cur; do n = (n + by + stops) % stops; while (!stopShown(n) && n !== cur); cur = n } lead = true }
         function light(stop, on) { if (on) { cur = stop; lead = true } else if (cur === stop) { cur = 0; lead = false } }      // the hand is on one of those two, or has left it
-        function enter() { if (cur < root.places.length) root.go(root.places[cur].key); else if (cur < catStop) root.use(unseen[cur - root.places.length]); else if (cur === catStop) root.tourFromDoor(); else if (cur === catStop + 1) root.woolFromDoor(); else if (cur === catStop + 2) root.dartsFromDoor(); else if (cur === catStop + 3) root.hoopFromDoor(); else root.drawFromDoor() }
+        function enter() { if (cur < root.places.length) root.go(root.places[cur].key); else if (cur < catStop) root.use(unseen[cur - root.places.length]); else if (cur === catStop) root.tourFromDoor(); else if (cur === catStop + 1) root.woolFromDoor(); else if (cur === catStop + 2) root.hoopFromDoor(); else root.drawFromDoor() }
         Shortcut { sequence: "Up"; enabled: root.heard && door.shown; onActivated: if (root.firstRun()) door.lightBy(-1) }
         Shortcut { sequence: "Down"; enabled: root.heard && door.shown; onActivated: if (root.firstRun()) door.lightBy(1) }
         Shortcut { sequences: ["Return", "Enter"]; enabled: root.heard && door.shown && door.lead; onActivated: if (root.firstRun()) door.enter() }
@@ -5036,7 +5017,7 @@ Item {
             }
             Rectangle { width: parent.width; height: 1; color: root.rule }
             Item { width: 1; height: 9; visible: doorKeys.visible }
-            Label { id: doorKeys; objectName: "hero.keys"; visible: root.height >= 480; size: 11; color: root.grey; text: Lang.t("Press a number to go there" + (door.least ? "" : "   ·   6 the hatch   ·   1 back to the door")) }      // (a window lower than that keeps the room for the rows)
+            Label { id: doorKeys; objectName: "hero.keys"; visible: root.height >= 480; size: 11; color: root.grey; text: Lang.t("Use the numbers") }      // (a window lower than that keeps the room for the rows)
         }
         Row {
             id: doorButtons
@@ -5068,19 +5049,31 @@ Item {
         readonly property string outer: "Godot, " + outerSize + " MB"
         readonly property int getSize: 141                                         // MB to download: the same, compressed
         anchors.right: nav.right; y: nav.y + nav.height + 12
-        width: kindRows.width; height: kindHead.height + kindRows.height; color: root.thin(root.ink, 0.72); border.color: root.outline
-        enabled: door.shown; opacity: door.opacity; visible: opacity > 0.01 && !root.filming
+        // Only its head shows, faded, until the pointer is on it (or a finger has touched the head): then it opens. It also
+        // stays open while the view you chose is made ready.
+        readonly property real folded: kindHead.height                               // how tall it is at rest: what stands near it keeps clear of that
+        property bool touched: false
+        readonly property bool open: kindsHover.hovered || kindsLinger.running || touched || !!root.wanted
+        property real lift: open ? 1 : 0
+        Behavior on lift { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+        HoverHandler { id: kindsHover; onHoveredChanged: if (hovered) roomKinds.touched = false; else kindsLinger.restart() }
+        Timer { id: kindsLinger; interval: 300 }
+        Timer { interval: 6000; running: roomKinds.touched; onTriggered: roomKinds.touched = false }
+        width: kindRows.width; height: folded + Math.round(kindRows.height * lift); clip: true
+        color: root.thin(root.ink, 0.72 + 0.2 * lift); border.color: root.outline
+        enabled: door.shown; opacity: door.opacity * (0.5 + 0.5 * lift); visible: opacity > 0.01 && !root.filming
         Item {
             id: kindHead
-            readonly property bool there: root.height >= 580                       // (in a lower window the choice would reach down to the lamp on the frame behind it: there the three rows do it alone)
-            visible: there; width: parent.width; height: !there ? 0 : door.low ? 24 : 28
-            Label { objectName: "hero.room.head"; x: 15; anchors.verticalCenter: parent.verticalCenter; size: 11; text: Lang.t("View"); color: root.signal }
+            width: parent.width; height: door.low ? 24 : 28
+            Label { id: kindTitle; objectName: "hero.room.head"; x: 15; anchors.verticalCenter: parent.verticalCenter; size: 11; text: Lang.t("View"); color: root.signal }
+            Label { id: kindNow; objectName: "hero.room.now"; anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; size: 11; font.capitalization: Font.MixedCase; text: Lang.t(roomKinds.label); color: root.paper; opacity: 1 - roomKinds.lift; visible: opacity > 0.01 }
+            TapHandler { onTapped: roomKinds.touched = !roomKinds.touched }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: root.outline }
         }
         Column {
             id: kindRows
-            y: kindHead.height
-            width: [0, 1, 2].reduce((w, i) => { const row = i < kindList.count ? kindList.itemAt(i) : null; return row ? Math.max(w, row.needs) : w }, 0)
+            y: kindHead.height; enabled: roomKinds.lift > 0.5
+            width: [0, 1, 2].reduce((w, i) => { const row = i < kindList.count ? kindList.itemAt(i) : null; return row ? Math.max(w, row.needs) : w }, Math.ceil(15 + kindTitle.implicitWidth + 16 + kindNow.implicitWidth + 12))
             Repeater {
                 id: kindList
                 model: [["still", "Static view", "Picture", "pictures"], ["full", "Room view", "QML", "room"]].concat(root.lib && root.lib.canWindow === false ? [] : [["window", "3D view", "", "window"]])
@@ -5092,7 +5085,7 @@ Item {
                     readonly property bool on: root.roomKind === modelData[0]
                     readonly property bool waits: on && (modelData[0] === "full" ? root.still : modelData[0] === "window" && outside.starting)
                     readonly property real needs: kindWords.x + Math.max(kindSays.implicitWidth, kindBy.implicitWidth) + 20
-                    width: kindRows.width; height: !kindHead.there ? 38 : door.low ? 42 : 52
+                    width: kindRows.width; height: door.low ? 42 : 52
                     Rectangle { anchors { fill: parent; margins: 1 } color: root.thin(root.paper, kindTap.pressed ? 0.26 : kindHover.hovered && !kind.on ? 0.10 : 0); Behavior on color { ColorAnimation { duration: 110 } } }
                     Rectangle { visible: kind.index > 0; width: parent.width; height: 1; color: root.outline }
                     Rectangle {                                          // the light on the chosen row: brass, in from the frame's edge and out before the row's end
@@ -5478,7 +5471,7 @@ Item {
         }
         Panel {
             id: hatchPanel
-            at: "delivery"; kicker: "06  ·  What you sent for"; title: Lang.t("The hatch"); sub: "Every book you send for from other readers comes down here, whichever way it comes. The lamp on it lights when one has arrived."; width: 400
+            at: "delivery"; kicker: "What you sent for"; title: Lang.t("The Hatch"); sub: "Every book you send for from other readers comes down here, whichever way it comes. The lamp on it lights when one has arrived."; width: 400
             why: "Fetching takes a moment, and through the mixnet it can take minutes. So a book is never opened under your hands: it is delivered here when it is whole, the lamp lights, you are told, and you carry on meanwhile. Through the mixnet or directly is your choice each time; the room asks before it fetches."
             full: deliveryModel.count > 1                                    // more than one book in it: the list comes first, and the reasons fold away as in a low window
             Scroll {
@@ -5568,16 +5561,7 @@ Item {
                    text: Lang.t(root.contributors.length ? root.contributors.length + (root.contributors.length === 1 ? " name" : " names") + "  ·  ordered by GitHub's own figures" + (root.thanked ? "  ·  " + root.thanked.day : "") : "") }
         }
         Panel {
-            at: "easel"; kicker: "Paint station"; title: Lang.t("Paint something")
-            sub: "An easel, a chair in front of it and a box of tools: brushes, pens, chalk, spray, shapes, words and any colour. Sit down and paint."
-            why: "A picture made here is not a photo file. It is the strokes themselves, written down as a short line of letters. That keeps it sharp at any size and small enough to hand to other readers in one message. It stays on this machine until you decide to share it."
-            Btn { objectName: "easel.studio"; label: Lang.t("Sit down at the easel"); onClicked: root.openStudio(false) }
-            Btn { objectName: "easel.pictures"; label: Lang.t("Your pictures"); outlined: true; onClicked: root.openStudio(true) }
-            Meta { objectName: "easel.meta"; width: parent.width; wrapMode: Text.Wrap
-                   text: Lang.t((root.easelStrokes.length ? "A picture is on the easel" : "The easel is empty") + "  ·  " + root.myPictures.length + " of yours kept") }
-        }
-        Panel {
-            at: "artwork"; kicker: "Share your art"; title: Lang.t("This frame is yours")
+            at: "artwork"; kicker: "Share Your Art"; title: Lang.t("This frame is yours")
             sub: "Paint a picture and hang it here. It stays on this machine until you choose to share it; then other readers can hang it on their own wall, with no name on it."
             why: "A shared picture carries no name and no key. Its id is the fingerprint of a secret that only this machine has, and showing that secret later is how you, and nobody else, take the picture down again. Other readers' apps remove it when they hear of it; a machine that was away lets it go after 30 days."
             Drawing { objectName: "artwork.now"; visible: root.hangingArt !== "" && root.height >= 760; width: parent.width; height: Math.round(width / 1.484); art: visible ? root.hangingArt : "" }
@@ -5606,7 +5590,7 @@ Item {
         id: deskCard
         objectName: "desk.card"
         enabled: shown                      // (while it fades away under the screen one of its buttons has opened, a press there is not a press on its rows)
-        at: "desk"; name: "desk"; kicker: "03  ·  Your end of the network"; title: Lang.t("The desk")
+        at: "desk"; name: "desk"; kicker: "03  ·  Your end of the network"; title: Lang.t("The Desk")
         sub: "Three computers. On the left, new books are brought in. In the middle, Parallel Wiki, read live from its website. On the right is System: the node running on this machine, and every book it holds."
         countLine: !root.live ? "Sample figures: the room is running on its own" : ""
         foot: [
@@ -5623,12 +5607,12 @@ Item {
         readonly property color ok: root.paper
         readonly property var facts: !root.live
             ? [["Logos Storage", "running", true], ["Logos Messaging", "running  ·  connected", true],
-               ["Privacy switch", root.switchSays, root.privacy]]
+               ["Privacy Switch", root.switchSays, root.privacy]]
             : !root.lib ? [] : [["Logos Storage", root.stateWord(root.lib.storageState), root.lib.storageState === "running"],
                ["Logos Messaging", root.stateWord(root.lib.deliveryState) + (root.lib.deliveryConnection ? "  ·  " + root.peersWord(root.lib.deliveryConnection) : ""), root.lib.deliveryState === "running"],
                ["Network", root.lib.deliveryNetwork || "not known yet", !!root.lib.deliveryNetwork],
                ["Requests", root.ledger ? (root.ledger.listening ? "listening" : "not listening yet") : "not in this version", !!root.ledger && root.ledger.listening],
-               ["Privacy switch", root.switchSays, root.privacy]]
+               ["Privacy Switch", root.switchSays, root.privacy]]
         // each way: what it is, the stations a book passes on its way here, what leaves this machine for it
         readonly property var ways: [
             { key: "readers", name: "Other readers", tag: "the Parallel Shelf", go: "Browse the Parallel Shelf",
@@ -5877,7 +5861,7 @@ Item {
         id: tableScreen
         objectName: "yours"
         at: "yours"; also: ["chair", "walkman"]; name: "table"; table: true
-        kicker: "04  ·  What you mean to read"; title: Lang.t("The reading corner")
+        kicker: "04  ·  What you mean to read"; title: Lang.t("The Corner")
         tabs: [["reading", "Reading Shelf", root.live ? root.readingList.length : root.localShelf.length], ["liked", "Liked books", root.live ? root.likedList.length : root.localLiked.length], ["audio", "Audiobooks", root.audiobooks.length]]
         sub: tab === "audio" ? "Under construction. Parallel Shelf cannot play audiobooks, and only books can be added: PDF, EPUB, TXT, MD."
            : tab === "liked" ? "The books you like, whether you have read them or not. They stand on the lower board of the small bookcase by the chair."
@@ -7761,13 +7745,15 @@ Item {
         }
     }
 
-    // The collection: every picture there is, yours and what other readers have shared, in one place. The
-    // canvases in the corner by the door open it; the newest three stand there. One is chosen and seen large.
+    // The art collection: you paint here, and here is every picture there is, yours and what other readers have shared. At the
+    // left the sheet on the easel, with the tools and the colours under it (each of them sits you down with it in your hand);
+    // a picture you choose at the right is seen large in its place. The easel, the canvases by the door and the most liked
+    // picture all open this page.
     Screen {
         id: collectionCard
         objectName: "collection"
-        at: "collection"; name: "collection"; kicker: "05  ·  Made by readers"; title: Lang.t("The collection")
-        sub: "Every picture on this machine: yours, and what other readers have shared. The one with the most likes hangs by the door. Pictures and likes go out without a name; the node that passes them on can see your network address. Nobody checks them: hide what you do not want to see."
+        at: "collection"; name: "collection"; kicker: "05  ·  Made by readers"; title: Lang.t("The Art")
+        sub: "Yours stay on this machine until you share them. Shared, they carry no name, but the node that passes them on can see your network address. Nobody checks what others share: hide what you do not like."
         countLine: root.pictures.length === 0 ? "" : root.myPictures.length + (root.myPictures.length === 1 ? " picture is" : " pictures are") + " yours  ·  " + root.otherPictures.length + " from other readers"
         readonly property var house: ({ id: "logos", art: Lessons.HOUSE, at: 0, mine: false, house: true })          // the one that hangs here from the start
         readonly property var seen: root.pickedPicture || (root.picked === house.id ? house : null)
@@ -7925,7 +7911,8 @@ Item {
                 Small { width: parent.width; font.pixelSize: 12; color: root.fog; text: Lang.t("One area at a time.") }
             }
             Row {
-                x: 14; spacing: 22; height: bare.height - 7; width: bare.width - 28
+                id: herLessons
+                anchors.right: parent.right; y: 20; spacing: 8
                 Repeater {
                     model: collectionCard.visible ? herStrip.fits : 0
                     Item {
@@ -8247,7 +8234,7 @@ Item {
                 x: dash.width + 40; width: dash.width; topPadding: 6
                 Label { text: Lang.t("What it is connected to"); color: root.grey; size: 11; bottomPadding: 10 }
                 Repeater {
-                    model: !root.live ? [["Logos Storage", "running", true], ["Logos Messaging", "running  ·  Connected", true], ["Network", "logos.dev", true], ["Privacy switch", root.switchSays, root.privacy]]
+                    model: !root.live ? [["Logos Storage", "running", true], ["Logos Messaging", "running  ·  Connected", true], ["Network", "logos.dev", true], ["Privacy Switch", root.switchSays, root.privacy]]
                         : !root.lib ? [] : [["Logos Storage", root.stateWord(root.lib.storageState), root.lib.storageState === "running"],
                            ["Logos Messaging", root.stateWord(root.lib.deliveryState) + (root.lib.deliveryConnection ? "  ·  " + root.peersWord(root.lib.deliveryConnection) : ""), root.lib.deliveryState === "running"],
                            ["Network", root.lib.deliveryNetwork || "not known yet", !!root.lib.deliveryNetwork],
@@ -8255,7 +8242,7 @@ Item {
                            ["Its Peer ID", root.shortId(root.lib.deliveryPeerId) || "not known yet", !!root.lib.deliveryPeerId],
                            ["Requests", root.ledger ? (root.ledger.listening ? "listening" : "not listening yet") : "not in this version", !!root.ledger && root.ledger.listening],
                            ["Logos Blockchain", root.chainSays, !!root.chain],
-                           ["Privacy switch", root.switchSays, root.privacy]]
+                           ["Privacy Switch", root.switchSays, root.privacy]]
                     delegate: Item {
                         required property var modelData
                         required property int index
@@ -8830,7 +8817,7 @@ Item {
         property alias text: closeWords.text
         property alias font: closeWords.font
         implicitWidth: closeWords.implicitWidth; implicitHeight: closeWords.implicitHeight
-        Text { id: closeWords; textFormat: Text.PlainText; text: Lang.t("CLOSE  ×"); font.family: root.mono; font.pixelSize: 11; font.weight: root.labelWeight; color: cardCloseOver.hovered ? root.signal : root.fog }
+        Text { id: closeWords; textFormat: Text.PlainText; text: Lang.t("CLOSE  ×"); font.family: root.mono; font.pixelSize: 11; font.weight: root.labelWeight; color: cardCloseOver.hovered ? root.signal : cardClose.tone }
         HoverHandler { id: cardCloseOver; margin: 9; cursorShape: Qt.PointingHandCursor }
         TapHandler { margin: 9; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: cardClose.closed() }
     }
@@ -10021,7 +10008,7 @@ Item {
         Display { x: 36; y: 54; size: scr.height >= 620 ? 46 : 30; text: scr.title }
         Text { textFormat: Text.PlainText; id: scrSub; x: 36; y: scr.height >= 620 ? 109 : 93; width: parent.width - 72 - (scrFigs.visible ? scrFigs.width + 56 : 0); wrapMode: Text.Wrap; maximumLineCount: scrFigs.visible ? 3 : 2; elide: Text.ElideRight; text: Lang.t(scr.sub); font.family: root.sans; font.pixelSize: 15; lineHeight: 1.35; lineHeightMode: Text.ProportionalHeight; color: root.fog }
         Rectangle { x: 36; y: scrBody.y - 16; width: parent.width - 72; height: 1; color: root.rule }
-        Scroll { id: scrBody; x: 36; y: (scr.height >= 620 ? 164 : 138) + scrSub.height * (scrSub.lineCount - 1) / Math.max(1, scrSub.lineCount); width: parent.width - 72 + gutter; height: parent.height - y - 82
+        Scroll { id: scrBody; objectName: scr.name + ".body"; x: 36; y: (scr.height >= 620 ? 164 : 138) + scrSub.height * (scrSub.lineCount - 1) / Math.max(1, scrSub.lineCount); width: parent.width - 72 + gutter; height: parent.height - y - 82
                  contentHeight: scr.tall }
         Rectangle { x: 36; y: parent.height - 68; width: parent.width - 72; height: 1; color: root.rule }
         Row { id: scrFoot; x: 36; y: parent.height - 52; spacing: 8 }

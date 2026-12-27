@@ -26,7 +26,7 @@ func _init() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	visible = false
 
-func word(n: String) -> String: return Slip.Lang.t("Hear her" if n == "bell" and muted else words[n])
+func word(n: String) -> String: return Slip.Lang.t("Unmute" if n == "bell" and muted else words[n])
 func _size_of(p: Array) -> Vector2:
 	var mono := Slip.face("FiraCode")
 	return Vector2(ceilf(12.0 + BIG + 12.0 + 24.0 + 9.0 + mono.get_string_size(word(p[0]).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 16.0), BIG + 14.0)

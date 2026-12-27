@@ -89,16 +89,23 @@ export const TARGETS = [
   // your view. (A wide place: anything else your eye is on comes before it.)
   ["rakija", 13, [1.40, 0.0, 0.06, 2.30, 1.75, 0.46], 0, true],
 ];
-export const NAMES = { hoop: "Bagira's hoop", darts: "Darts", privacy: "Privacy switch", party: "Party switch", contributors: "Contributors", rakija: "Rakija", shelves: "Parallel Shelf", mine: "Your Shelf", yours: "Reading Shelf", desk: "Desk", pc: "Get books", wiki: "Parallel Wiki", node: "System", painting: "Farewell to Westphalia", chair: "Reading corner",
-                       easel: "Paint station", canvases: "The collection", walkman: "Audiobooks", artwork: "Share your art", liked: "The most liked picture", requests: "Requests", delivery: "The hatch",
-                       mixnet: "Private P2P downloads", weblink: "Private downloads from the web: under construction" };
+export const NAMES = { hoop: "Bagira's hoop", darts: "Darts", privacy: "Privacy Switch", party: "Party Switch", contributors: "Contributors", rakija: "Rakija", shelves: "Parallel Shelf", mine: "Your Shelf", yours: "Reading Shelf", desk: "Desk", pc: "Get books", wiki: "Parallel Wiki", node: "System", painting: "Farewell to Westphalia", chair: "The Corner",
+                       easel: "Paint Station", canvases: "The Art", walkman: "Audiobooks", artwork: "Share Your Art", liked: "The Most Liked Picture", requests: "Requests", delivery: "The Hatch",
+                       mixnet: "Private P2P Downloads", weblink: "Private Downloads From the Web: under construction" };
+
+// Declared up here because functions further up than their own chapters use them (Qt warns of a constant used before it is declared).
+export const DOORWAY = [[-0.61, 0, 2.1, -0.49, 2.32, 2.3], [0.49, 0, 2.1, 0.61, 2.32, 2.3], [-0.61, 2.2, 2.1, 0.61, 2.32, 2.3], [-0.20, 1.705, 2.262, 0.20, 1.985, 2.3]];
+export const RIM = { x: 0, y: 1.72, z: 2.125, r: 0.105, wall: 2.262 };       // the ring, and the plate behind it (hoop.mjs RING and BOARD)
+export const LEAP_G = 9.8;
+const SLAM_CROUCH = 0.24, SWING = 7.5, GRIP = 0.35, REACH = 0.164, SHX = 0.098, SHY = 0.184;      // how long she gathers; how fast she swings; how far round the rim each paw holds; her foreleg, out; her shoulder, in her own frame
+export const LEAP_TURN = [0.10, 0.88];           // of her leap to the ring: where the turn in the air begins and ends
 
 // where each menu button takes you: position, and where you look
 export const SPOTS = {
   door:    { x: 0,     z: 1.85,  yaw: 0,     pitch: -0.02 },
   shelves: { x: -1.3,  z: -0.70, yaw: 1.5708, pitch: -0.05, show: "shelves" },
   hatch:   { x: -1.18, z: 0.0,   yaw: 0,     pitch: -0.46, show: "delivery" },
-  easel:   { x: 0.56,  z: 1.04,  yaw: -1.39, pitch: -0.15, show: "easel" },
+  easel:   { x: 0.56,  z: 1.04,  yaw: -1.39, pitch: -0.15, show: "collection" },
   darts:   { x: -0.46, z: 1.575, yaw: 1.5708, pitch: 0.080, show: "darts" },
   hoop:    { x: 0,     z: 0.05,  yaw: Math.PI, pitch: 0.045, show: "hoop", full: true },    // (full: only in the room you walk in, so there is no still picture of it)
   // The three marks you can carry the ball to, for the dunk that opens a game at the hoop. How she dunks goes by the mark
@@ -695,7 +702,6 @@ export const ABOVE = [
   [1.295, 0.55, 0.605, 1.375, 0.66, 0.685, -1, 0],           // the jar of brushes on the stool
 ];
 // The door's frame, which stands out into the room, and the plate of the hoop on the door (hoop.mjs has the same for its own ball).
-export const DOORWAY = [[-0.61, 0, 2.1, -0.49, 2.32, 2.3], [0.49, 0, 2.1, 0.61, 2.32, 2.3], [-0.61, 2.2, 2.1, 0.61, 2.32, 2.3], [-0.20, 1.705, 2.262, 0.20, 1.985, 2.3]];
 const DESK_CHAIR_BACK = [0, 0.46, 0, 0, 0.89, 0, -1, 0];     // the back of the desk's chair: it goes where the chair goes (see ballStep)
 // the same for what stands at an angle: where, cos and sin of its turn, the box in its own frame, the way off (in the room)
 export const ABOVE_TURNED = [
@@ -1743,9 +1749,6 @@ export const DUNKS = {
 // weight (LEAP_G), and nothing in it waits. At the ring she has something to hold: her forepaws come down on the rim, the
 // ball goes in from her mouth, and what is left of her leap swings her through under the ring, hanging from it by her
 // forelegs. At the far end of that swing she lets go, and falls to the floor.
-export const RIM = { x: 0, y: 1.72, z: 2.125, r: 0.105, wall: 2.262 };       // the ring, and the plate behind it (hoop.mjs RING and BOARD)
-export const LEAP_G = 9.8;
-const SLAM_CROUCH = 0.24, SWING = 7.5, GRIP = 0.35, REACH = 0.164, SHX = 0.098, SHY = 0.184;      // how long she gathers; how fast she swings; how far round the rim each paw holds; her foreleg, out; her shoulder, in her own frame
 // Where she is t seconds after her paws took hold: x, y, z, and her pitch. Her body hangs in a line from the rim, at
 // first far behind it (as she came), then swinging through under it; her forelegs let her down as they straighten.
 function slamAt(s, t) {
@@ -1790,7 +1793,6 @@ function slamPaws(cat, s, w) {
     p[0] = SHX + ex * k; p[1] = SHY + ey * k; p[2] = side * 0.034 + (lat - side * 0.034) * k; p[3] = w;
   }
 }
-export const LEAP_TURN = [0.10, 0.88];           // of her leap to the ring: where the turn in the air begins and ends
 // She warms up before a dunk: a long stretch where she stands, her front paws out and her back end up, and then she
 // settles again. (The stretch she has after a sleep: here she is told to.)
 export const WARM = 1.5;

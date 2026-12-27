@@ -84,16 +84,16 @@ Item {
             tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
             wait(400)          // (she makes way for the buttons)
             tryVerify(function () { return find(room, "hero.go.contributors") }, 3000, "the lines under the places are there")
-            var names = ["hero.roam", "hero.privacy", "hero.language", "hero.room", "hero.keys", "hero.tour.words", "hero.tour.words.left", "nav.door", "nav.shelves", "nav.desk", "nav.chair", "nav.easel", "nav.hatch", "nav.roam",
-                         "place.shelves", "place.desk", "place.chair", "place.easel", "hero.go.painting", "hero.go.artwork", "hero.go.canvases", "hero.go.contributors"], boxes = []
+            var names = ["hero.roam", "hero.privacy", "hero.language", "hero.room", "hero.keys", "hero.tour.words", "hero.tour.words.left", "nav.door", "nav.shelves", "nav.desk", "nav.chair", "nav.easel", "nav.roam",
+                         "place.shelves", "place.desk", "place.chair", "place.easel", "hero.go.painting", "hero.go.artwork", "hero.go.contributors"], boxes = []
             for (var i = 0; i < names.length; i++) {
                 var it = find(room, names[i])
                 if (names[i].indexOf("hero.go.") !== 0) verify(it, names[i] + " is there")          // (those only stand where the picture does not show the thing itself)
                 if (it && it.visible) { var p = it.mapToItem(room, 0, 0); boxes.push({ name: names[i], x: p.x, y: p.y, r: p.x + it.width, b: p.y + it.height }) }
             }
-            // a lamp or a line for each of the four that no place of the menu leads to, and the lamps clear of the lines
+            // a lamp or a line for each of the three that no place of the menu leads to, and the lamps clear of the lines
             var still = find(room, "stillView").item, door = find(room, "hero"), list = find(room, "hero.list"), lines = 0
-            ;["painting", "artwork", "canvases", "contributors"].forEach(function (name) {
+            ;["painting", "artwork", "contributors"].forEach(function (name) {
                 var lamp = find(room, "still." + name), line = find(room, "hero.go." + name)
                 var lit = !!lamp && lamp.visible, said = !!line && line.visible
                 verify(lit !== said, name + ": a lamp in the picture (" + lit + ") or a line under the places (" + said + "), one of the two")
@@ -101,7 +101,7 @@ Item {
                 if (said) { lines++; var at = line.mapToItem(room, 0, 0), edge = list.mapToItem(room, list.width, 0).x
                             verify(at.x + line.width <= edge + 0.5, name + " ends where the list ends: " + (at.x + line.width) + ", " + edge) }
             })
-            verify(lines >= 2 && find(room, "hero.go.canvases").visible && find(room, "hero.go.contributors").visible, "the collection and the contributors are behind you in every window")
+            verify(lines >= 1 && find(room, "hero.go.contributors").visible, "the contributors are behind you in every window")
             still.spots.forEach(function (spot) {
                 var lamp = find(room, "still." + spot[0])
                 if (!lamp || !lamp.visible) return
@@ -112,9 +112,8 @@ Item {
             })
             var face = find(room, "hero.tour.picture")
             if (face.visible) { var q = face.mapToItem(room, face.width * 0.12, 8); boxes.push({ name: "her face", x: q.x, y: q.y, r: q.x + face.width * 0.76, b: room.height }) }      // (a whisker may pass over a line)
-            var over = find(room, "hero.tour.way")                // her tour, where it stands over her head (beside her it is a row of the words counted above)
+            var over = find(room, "hero.tour.way")                // her tour: one of the rows counted above
             verify(over && over.visible, "her tour is offered in every window")
-            if (find(room, "hero.tour").overHead) { var o = over.mapToItem(room, 0, 0); boxes.push({ name: "her tour", x: o.x, y: o.y, r: o.x + over.width, b: o.y + over.height }) }
             verify(find(room, "hero.wool.way").visible, "and her wool")
             for (i = 0; i < boxes.length; i++) {
                 var a = boxes[i]
@@ -126,10 +125,17 @@ Item {
             }
         }
 
+        // The choice of views rests folded and faded; under the pointer it opens, and then a row can be pressed.
+        function pick(room, kind) {
+            var frame = find(room, "hero.room"), head = find(room, "hero.room.head")
+            mouseMove(room, 5, room.height / 2); mouseMove(head, head.width / 2, head.height / 2)
+            tryVerify(function () { return frame.lift === 1 }, 3000, "it opens under the pointer")
+            mouseClick(find(room, "hero.room." + kind))
+        }
         function press(room) {
             tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
             var label = find(room, "hero.room").label
-            mouseClick(find(room, room.still && !room.wanted ? "hero.room.full" : "hero.room.still"))
+            pick(room, room.still && !room.wanted ? "full" : "still")
             verify(find(room, "hero.room").label !== label, "the switch answers: " + label)
         }
 
@@ -214,12 +220,12 @@ Item {
             var door = find(room, "hero")
             tryVerify(function () { return room.fade === 1 && door.shown && door.opacity === 1 }, 5000, "the doorway is back")
             door.unseen.forEach(function (name) { verify(find(room, "hero.go." + name).visible, name) })
-            verify(door.unseen.indexOf("contributors") >= 0 && door.unseen.indexOf("canvases") >= 0, "what is behind you has a line under the places: " + door.unseen)
+            compare(door.unseen.join(), "contributors", "what is behind you, and is no place of the menu, has a line under the places")
             tryVerify(function () { mouseClick(find(room, "hero.go.contributors")); return room.panel === "contributors" }, 5000)      // (the last card is still fading out)
             room.panel = ""
             tryVerify(function () { return door.shown && door.opacity === 1 }, 5000)
-            mouseClick(find(room, "hero.go.canvases"))
-            compare(room.panel, "collection")
+            mouseClick(find(room, "place.easel"))
+            tryCompare(room, "panel", "collection", 5000, "and the pictures are a place of it")
         }
 
         // A card that has just opened lies over the doorway while that fades away under it. A press on the card is a
@@ -285,7 +291,7 @@ Item {
             tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
             function orders(what) { return fake.windowOrders.filter(function (o) { return o[0] === what }).length }
             compare(room.roomKind, "still")
-            mouseClick(find(room, "hero.room.window"))
+            pick(room, "window")
             tryVerify(function () { return room.outsideRoom.on }, 3000)
             verify(lib.roomWindow && !lib.roomFull && room.still && room.wanted === "")
             compare(find(room, "hero.room").label, "3D view")
@@ -296,7 +302,7 @@ Item {
             fake.windowOpen = false                       // its window was closed
             tryVerify(function () { return !room.outsideRoom.on }, 3000)
             compare(room.roomKind, "window", "the choice stays")
-            mouseClick(find(room, "hero.room.still"))
+            pick(room, "still")
             verify(!lib.roomWindow && !lib.roomFull)
             compare(room.roomKind, "still")
         }
@@ -329,6 +335,40 @@ Item {
             verify(!room.covered && !reader.shelf.reading)
             compare(room.panel, "wiki")
         }
+        // From every number along the top a thin line shows where that place is in the picture. Faint at rest; the one of what you
+        // point at lights up, in the picture, along the top or in the menu, and the name of the thing comes up only then.
+        function test_a_gold_line_leads_to_every_number() {
+            var reader = start("ready"), room = reader.shelf.roomView.item
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            var still = find(room, "stillView").item, keys = ["shelves", "desk", "chair", "easel"]
+            compare(still.guides.map(function (g) { return g.key }), keys)
+            mouseMove(room, 5, room.height / 2)
+            keys.forEach(function (k) {
+                var g = find(room, "still.guide." + k), n = find(room, "nav." + k), at = n.mapToItem(still, n.numberAt, 0)
+                verify(g.visible, k); verify(Math.abs(g.head.x - at.x) < 1, k + " begins under its number")
+                tryVerify(function () { return g.opacity < 0.3 }, 2000, k + " is faint at rest")
+            })
+            verify(!find(room, "still.name").visible || find(room, "still.name").opacity === 0, "no name without the pointer")
+            var lit = function () { return keys.filter(function (k) { return find(room, "still.guide." + k).lit }).join() }
+            compare(lit(), "")
+            keys.forEach(function (k) { var n = find(room, "nav." + k); mouseMove(n, n.width / 2, n.height / 2); compare(lit(), k, "at its number"); })
+            mouseMove(room, 5, room.height / 2)
+            still.aim = "node"; compare(lit(), "desk", "at a thing on the desk"); verify(find(room, "still.name").visible)
+            still.aim = ""; compare(lit(), "")
+            var frame = find(room, "hero.room")
+            tryVerify(function () { return frame.lift === 0 }, 3000); compare(frame.height, frame.folded, "the choice of views is folded")
+            verify(frame.opacity < 0.6, "and faded"); compare(find(room, "hero.room.now").text, "Static view")
+        }
+        // In the still view nobody walks: a page the menu brought up closes to the doorway, not to a picture you are stuck at.
+        function test_a_page_closes_to_the_doorway_data() { return ["shelves", "desk", "chair", "easel"].map(function (p) { return { tag: p } }) }
+        function test_a_page_closes_to_the_doorway(way) {
+            var room = start("ready").shelf.roomView.item
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            room.go(way.tag); tryVerify(function () { return room.panel !== "" }, 9000)
+            for (var i = 0; i < 3 && room.panel !== ""; i++) keyClick(Qt.Key_Escape)
+            compare(room.panel, ""); compare(room.at, "door"); verify(room.still)
+            tryVerify(function () { return find(room, "hero").shown && find(room, "hero").opacity === 1 }, 5000)
+        }
         function test_the_three_views_stand_on_the_right() {
             var reader = start("ready"), room = reader.shelf.roomView.item
             tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
@@ -339,7 +379,7 @@ Item {
             compare(["still", "full", "window"].map(function (k) { return find(room, "hero.room.by." + k).text }).join(), "Picture,QML,Godot, 233 MB")
             for (var key of ["still", "full", "window"]) { var row = find(room, "hero.room." + key); verify(row.width >= row.needs && row.width === frame.width && row.height === find(room, "hero.room.still").height, key) }
             // a head line that says what the three are, a small drawing on each, and the light on the chosen one alone
-            compare(find(room, "hero.room.head").text, "View"); compare(find(room, "hero.room.head").visible, room.height >= 580)
+            compare(find(room, "hero.room.head").text, "View"); verify(find(room, "hero.room.head").visible)
             for (key of ["still", "full", "window"]) { var sign = find(room, "hero.room.sign." + key); verify(sign && sign.width === 22 && sign.height === 22, key + " has its sign") }
             tryVerify(function () { return ["still", "full", "window"].filter(function (k) { return find(room, "hero.room.light." + k).opacity > 0.9 }).join() === "still" }, 2000, "the light is on the static view, and on no other")
             room.panel = "desk"
@@ -349,9 +389,9 @@ Item {
         function test_the_window_closes_with_another_choice() {
             var reader = start("ready"), room = reader.shelf.roomView.item, lib = reader.shelf.library, fake = reader.basecamp
             tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
-            mouseClick(find(room, "hero.room.window"))
+            pick(room, "window")
             tryVerify(function () { return room.outsideRoom.on }, 3000)
-            mouseClick(find(room, "hero.room.full"))
+            pick(room, "full")
             tryVerify(function () { return !fake.windowOpen }, 3000)
             verify(lib.roomFull && !lib.roomWindow)
             tryVerify(function () { return !room.still }, 20000)
@@ -362,7 +402,7 @@ Item {
             var reader = start("ready"), room = reader.shelf.roomView.item, lib = reader.shelf.library, fake = reader.basecamp
             tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
             fake.windowThere = false
-            function ask() { mouseClick(find(room, "hero.room.window")); tryVerify(function () { return room.getAsk && find(room, "get3d").opacity === 1 }, 3000) }
+            function ask() { pick(room, "window"); tryVerify(function () { return room.getAsk && find(room, "get3d").opacity === 1 }, 3000) }
             function gone(how) { tryVerify(function () { return !room.getAsk && !find(room, "get3d").visible }, 3000, how); compare(fake.windowGets, 0, how + ": nothing is downloaded") }
             ask()
             verify(!room.outsideRoom.on && !room.outsideRoom.starting && !lib.roomWindow)
@@ -395,7 +435,7 @@ Item {
             for (var k of ["yes", "cancel"]) { var b = find(room, "get3d." + k); verify(b.mapToItem(find(room, "get3d.card"), b.width, b.height).x <= find(room, "get3d.card").width) }
             tryVerify(function () { return find(room, "get3d").opacity === 1 }, 3000)
             mouseClick(yes); verify(!room.getAsk && extra.busy, "it goes on")
-            mouseClick(find(room, "hero.room.window")); verify(room.getAsk, "the row brings the card back"); compare(room.outsideRoom.on, false)
+            pick(room, "window"); verify(room.getAsk, "the row brings the card back"); compare(room.outsideRoom.on, false)
             tryVerify(function () { return find(room, "get3d").opacity === 1 }, 3000)
             mouseClick(stop); verify(!room.getAsk && !extra.busy); compare(by.text, "Godot, 233 MB")
             extra.ended("The download timed out."); verify(room.notice.indexOf("The 3D view did not come") === 0)
@@ -463,10 +503,10 @@ Item {
             tryVerify(function () { return room.goTo || room.touchT < room.touchLen || room.play === 3 }, 3000, "on your way to the wool")
         }
 
-        // Darts and the hoop need the room itself, as the wool does: asked for in the picture, the row says that the room
+        // The hoop needs the room itself, as the wool does: asked for in the picture, the row says that the room
         // is being made ready, and then you are on your way. The lessons do not: the easel's card opens over the picture.
-        function test_darts_and_the_hoop_bring_the_full_room_data() { return [{ tag: "darts", what: "darts" }, { tag: "hoop", what: "hoop" }] }
-        function test_darts_and_the_hoop_bring_the_full_room(way) {
+        function test_the_hoop_brings_the_full_room_data() { return [{ tag: "hoop", what: "hoop" }] }
+        function test_the_hoop_brings_the_full_room(way) {
             var reader = start("working", false), room = reader.shelf.roomView.item
             tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
             verify(room.still)
@@ -478,8 +518,7 @@ Item {
             ready()
             tryVerify(function () { return !room.still && room.mode === "roam" }, 25000)
             verify(!line.waits)
-            if (way.what === "darts") tryVerify(function () { return room.panel === "darts" || (room.glide && room.glide.show === "darts") }, 5000, "on your way to the line")
-            else tryVerify(function () { return room.dunk >= 1 || !!room.goTo }, 5000, "on your way to the ball")
+            tryVerify(function () { return room.dunk >= 1 || !!room.goTo }, 5000, "on your way to the ball")
         }
         function test_the_lessons_open_over_the_picture() {
             var reader = start("working", false), room = reader.shelf.roomView.item

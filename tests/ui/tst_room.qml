@@ -1031,8 +1031,8 @@ Item {
             compare(go.label, d.answer)
             compare(t.ben.shelf.otherCopy, null, "the reader is left as it was")
             verify(!room.fetchAsk && !t.ben.shelf.reading, "it does not switch by itself")
-            keyClick(Qt.Key_6)
-            compare(room.arrivals.length, 1, "6 is the hatch's key, no answer to this")
+            keyClick(Qt.Key_5)
+            compare(room.arrivals.length, 1, "5 is a place's key, no answer to this"); room.closeCard(); room.go("door")
             t.ben.basecamp.hangDownloadToUrl = false
             keyClick(Qt.Key_Y)
             compare(room.arrivals.length, 0)
@@ -1077,7 +1077,7 @@ Item {
             come("Utopia"); come("Leviathan")
             compare(kicker.text, "2 books have arrived")
             compare(findChild(room, "arrival.title").text, "Leviathan")
-            keyClick(Qt.Key_6)
+            keyClick(Qt.Key_Y)
             tryCompare(room, "panel", "delivery", 8000)
             verify(!card.shown)
             verify(!come("Walden"), "not at the open hatch: there you see it")
@@ -1486,7 +1486,7 @@ Item {
             tryVerify(function () { return large.parent.opacity === 1 }, 4000)
             compare(place(large.parent, large), [0, 0], "a large card: Close on the kicker's line, at the kicker's margin")
             var at = room.at, privacy = room.privacy
-            for (var name of ["painting", "delivery", "contributors", "easel", "artwork"]) {
+            for (var name of ["painting", "delivery", "contributors", "collection", "artwork"]) {
                 var what = name + " at " + size.tag, close = find(room, name + ".close")
                 verify(close, "Close on " + what)
                 var pan = close.parent
@@ -1523,7 +1523,7 @@ Item {
             tryVerify(function () { return find(room, "painting.close").parent.opacity === 1 && !find(room, "artwork.close").parent.visible }, 4000)
             mouseClick(bench, 640, 330)
             compare(room.panel, "", "beside the card the room hears the press")
-            // from the menu, where no line says Esc: the same Close, and you stay at the place
+            // from the menu: the same Close, and you stand there on your own feet
             room.go("hatch")
             tryCompare(room, "panel", "delivery", 8000)
             var shut = find(room, "delivery.close")
@@ -1604,8 +1604,8 @@ Item {
             room.panel = ""
         }
 
-        // Her tour stands over her head, and what else there is to do with her on both sides of her: the wool and the darts
-        // left, the hoop and the lessons right (or all four right of her in a narrower window), each by a click, by its key or by the arrow keys, each with one true line under it.
+        // What there is to do with her stands on both sides of her, two and two at one height: her tour and the wool left, the
+        // hoop and the lessons right (or all four right of her in a narrower window), each by a click, by its key or by the arrow keys, each with one true line under it.
         function doorAt(w, h) {          // the doorway in a window of another size (cleanup puts the bench back)
             var reader = install({}), room = openRoom(reader)
             tryCompare(room, "fade", 1, 5000)
@@ -1616,36 +1616,26 @@ Item {
             tryVerify(function () { return room.Window.window.width === w && room.Window.window.height === h }, 3000, "the window of the test is as large as the room")
             return room
         }
-        function test_her_tour_stands_over_her_head_and_four_things_beside_her_data() {
-            return [{ tag: "1440 x 860", w: 1440, h: 860, over: true, sides: true }, { tag: "1200 x 760", w: 1200, h: 760, over: true, sides: true }, { tag: "1100 x 720", w: 1100, h: 720, over: true }, { tag: "960 x 680", w: 960, h: 680 }, { tag: "820 x 600", w: 820, h: 600 }]
+        function test_four_things_stand_beside_her_two_and_two_data() {
+            return [{ tag: "1440 x 860", w: 1440, h: 860, sides: true }, { tag: "1200 x 760", w: 1200, h: 760, sides: true }, { tag: "1100 x 720", w: 1100, h: 720, sides: true }, { tag: "960 x 680", w: 960, h: 680 }, { tag: "820 x 600", w: 820, h: 600 }]
         }
-        function test_her_tour_stands_over_her_head_and_four_things_beside_her(size) {
+        function test_four_things_stand_beside_her_two_and_two(size) {
             var room = doorAt(size.w, size.h), away = { x: Math.min(600, size.w * 0.6), y: 90 }          // (a place where nothing answers the hand)
             var her = findChild(room, "hero.tour"), face = findChild(room, "hero.tour.picture"), tour = findChild(room, "hero.tour.way"), col = findChild(room, "hero.tour.words"), door = findChild(room, "hero")
             tryVerify(function () { return face.visible && face.opacity === 1 }, 5000)
             wait(300)          // (she makes way for the buttons)
-            if (size.over !== undefined) compare(her.overHead, size.over, "room over her head in this window")
             compare(her.sides, !!size.sides, "two on each side of her in this window")
             var boxOf = function (it) { var p = it.mapToItem(room, 0, 0); return { x: p.x, y: p.y, r: p.x + it.width, b: p.y + it.height } }
             var t = boxOf(tour), f = boxOf(face), c = boxOf(col), d = boxOf(door)
             verify(tour.visible && t.x >= 0 && t.r <= room.width && t.y >= 0, "her tour is offered, in the window: " + JSON.stringify(t))
-            if (her.overHead) {
-                verify(t.b <= f.y + 8 && t.b > f.y - 70, "the tour's row ends just over her: " + JSON.stringify([t, f]))
-                verify(Math.abs((t.x + t.r) / 2 - (f.x + f.r) / 2) < 2, "in the middle of her")
-                verify(t.x >= d.r + 10, "clear of the menu's column: " + t.x + ", " + d.r)
-                if (her.sides) verify(t.b <= c.y - 10, "over the rows on both sides: " + t.b + ", " + c.y)
-                else verify(c.x >= t.r + 10, "and the four rows clear of it: " + c.x + ", " + t.r)
-            } else {
-                verify(t.x === c.x && t.y === c.y, "no room over her: the tour is the first row beside her, as it was")
-                verify(t.y < boxOf(findChild(room, "hero.wool.way")).y, "over the wool")
-            }
-            var rows = ["hero.wool.way", "hero.darts.way", "hero.hoop.way", "hero.draw.way"], last = -1, shown = 0
+            verify(t.y < boxOf(findChild(room, "hero.wool.way")).y, "her tour comes first, over the wool")
+            var rows = ["hero.tour.way", "hero.wool.way", "hero.hoop.way", "hero.draw.way"], last = -1, shown = 0
             rows.forEach(function (n) {
                 var it = findChild(room, n); verify(it, n + " is there")
                 if (!it.visible) return
                 verify(shown === rows.indexOf(n), "a row is only left out after those above it: " + n); shown++
                 var b = boxOf(it), left = her.sides && shown <= 2
-                if (her.sides && shown === 3) { compare(b.y, boxOf(findChild(room, "hero.wool.way")).y, "the right side begins as high as the left"); last = -1 }
+                if (her.sides && shown === 3) { compare(b.y, boxOf(tour).y, "the right side begins as high as the left"); last = -1 }
                 verify(b.y > last, "one under the other: " + n); last = b.b
                 if (her.sides) verify(left ? b.r < f.x + (f.r - f.x) * 0.2 : b.x > f.x + (f.r - f.x) * 0.8, n + " stands on its side of her: " + JSON.stringify([b, f]))
                 if (left) verify(b.x >= d.x + findChild(room, "hero.list").width, "and clear of the menu")
@@ -1654,38 +1644,40 @@ Item {
                 tryCompare(pic, "status", Image.Ready, 5000, n + " has its picture")
                 verify(pic.visible && pic.width >= 30 && (left ? Math.abs(p.x - b.x) < 1 : Math.abs(p.x + pic.width - b.r) < 1), "at the end away from her")
             })
-            verify(shown >= (her.sides ? 4 : 1), "the wool at the least")
+            verify(shown >= (her.sides ? 4 : 2), "her tour and the wool at the least")
+            if (her.sides) {          // the same on both sides: as far from her, and pair by pair at one height
+                var l = [boxOf(findChild(room, rows[0])), boxOf(findChild(room, rows[1]))], r = [boxOf(findChild(room, rows[2])), boxOf(findChild(room, rows[3]))], mid = (f.x + f.r) / 2
+                for (var s = 0; s < 2; s++) { compare(l[s].y, r[s].y, "pair " + s + " at one height"); verify(Math.abs((mid - l[s].r) - (r[s].x - mid)) <= 2, "as far from her on both sides: " + JSON.stringify([mid, l[s], r[s]])) }
+            }
+            verify(!findChild(room, "hero.darts.way"), "the darts are in the room, not in the menu")
             if (size.h >= 760) compare(shown, 4, "all four in a window this tall")
-            compare(findChild(room, "hero.darts.way").small, "Against her, 301 or 501")
             compare(findChild(room, "hero.hoop.way").small, "At her hoop, first to seven")
             compare(findChild(room, "hero.draw.way").small, LessonBook.ALL.length + " lessons, she teaches"); verify(LessonBook.ALL.length >= 10)
             // the arrow keys stop at what is shown, and at nothing else
             mouseMove(bench, away.x, away.y)
             keyClick(Qt.Key_Down); for (var i = 0; i < door.catStop; i++) keyClick(Qt.Key_Down)
             verify(her.hot, "her tour (stop " + door.cur + ")")
-            for (var k = 0; k < shown; k++) { keyClick(Qt.Key_Down); compare(door.cur, door.catStop + 1 + k, "the row that is shown") }
+            for (var k = 0; k < shown - 1; k++) { keyClick(Qt.Key_Down); compare(door.cur, door.catStop + 1 + k, "the row that is shown") }
             keyClick(Qt.Key_Down); compare(door.cur, 0, "and round: a row that is left out is no stop")
-            keyClick(Qt.Key_Up); compare(door.cur, door.catStop + shown, "and back the same way")
+            keyClick(Qt.Key_Up); compare(door.cur, door.catStop + shown - 1, "and back the same way")
             // the hand: one light, on the row it is over
             if (findChild(room, "hero.hoop.way").visible) {
                 var spot = findChild(room, "hero.hoop"), at = spot.mapToItem(bench, spot.width / 2, spot.height / 2)
                 mouseMove(bench, away.x, away.y); mouseMove(bench, at.x, at.y)
-                verify(her.hoopHot && !her.hot && !her.woolHot && !her.dartsHot && !her.drawHot, "one light: on the hoop (stop " + door.cur + ")")
+                verify(her.hoopHot && !her.hot && !her.woolHot && !her.drawHot, "one light: on the hoop (stop " + door.cur + ")")
                 mouseMove(bench, away.x, away.y); verify(!her.hoopHot, "and it goes with the hand")
             }
             // a row that is left out still has its key
             if (!findChild(room, "hero.draw.way").visible) { keyClick(Qt.Key_L); tryVerify(function () { return room.panel === "studio" }, 15000, "L opens the lessons all the same") }
         }
-        // D is a walking key as well. Someone who tries W A S D in the doorway is not thrown into a game of darts:
-        // after W, A or S it counts as one of them; alone it is the darts.
-        function test_d_after_a_walking_key_starts_no_darts() {
+        // The darts are not in the menu, and D, a walking key, does nothing there.
+        function test_d_in_the_doorway_does_nothing() {
             var room = openRoom(install())
             tryVerify(function () { return room.fade === 1 && findChild(room, "hero").opacity === 1 }, 5000, "the doorway is up")
             keyClick(Qt.Key_W); keyClick(Qt.Key_A); keyClick(Qt.Key_S); keyClick(Qt.Key_D)
             compare(room.mode, "menu", "you are still in the doorway"); compare(room.at, "door"); verify(!room.glide)
-            room.walkKeyAt = 0                                  // (a moment later)
             keyClick(Qt.Key_D)
-            compare(room.mode, "roam", "D alone is the darts"); verify(room.glide && room.glide.name === "darts")
+            compare(room.mode, "menu", "nor alone"); verify(!room.glide)
         }
         // Her ball lies by the door, and you may ask her for a game before she has offered one: from the ball itself, and by the place's name.
         function test_you_may_ask_bagira_for_basketball_before_she_offers_data() { return [{ tag: "the ball", by: "use" }, { tag: "the place", by: "go" }, { tag: "the place, from the menu", by: "go", from: "menu" }] }
@@ -1698,21 +1690,18 @@ Item {
             tryVerify(function () { return room.dunk === 1 }, 20000, "you have the ball in your hand: " + room.notice)
             verify(room.hoopDue - room.hoopT > 1000, "and she does not offer the same game right after")
         }
-        function test_the_doorway_offers_darts_basketball_and_lessons_data() {
-            return [{ tag: "darts, key", what: "darts", key: Qt.Key_D }, { tag: "darts, click", what: "darts" }, { tag: "basketball, key", what: "hoop", key: Qt.Key_B }, { tag: "basketball, click", what: "hoop" },
+        function test_the_doorway_offers_basketball_and_lessons_data() {
+            return [{ tag: "basketball, key", what: "hoop", key: Qt.Key_B }, { tag: "basketball, click", what: "hoop" },
                     { tag: "lessons, key", what: "draw", key: Qt.Key_L }, { tag: "lessons, click", what: "draw" }, { tag: "lessons, arrows", what: "draw", arrows: true }]
         }
-        function test_the_doorway_offers_darts_basketball_and_lessons(way) {
-            var room = openRoom(install()), door = findChild(room, "hero"), darts = find(room, "darts"), hoop = find(room, "hoop"), studio = find(room, "studio")
+        function test_the_doorway_offers_basketball_and_lessons(way) {
+            var room = openRoom(install()), door = findChild(room, "hero"), hoop = find(room, "hoop"), studio = find(room, "studio")
             tryVerify(function () { return room.fade === 1 && door.opacity === 1 }, 5000, "the doorway is up")
             mouseMove(bench, 600, 90)
-            if (way.arrows) { for (var i = 0; i < door.catStop + 5; i++) keyClick(Qt.Key_Down); compare(door.cur, door.catStop + 4, "her lessons are the last stop"); keyClick(Qt.Key_Return) }
+            if (way.arrows) { for (var i = 0; i < door.catStop + 4; i++) keyClick(Qt.Key_Down); compare(door.cur, door.catStop + 3, "her lessons are the last stop"); keyClick(Qt.Key_Return) }
             else if (way.key) keyClick(way.key)
             else { var spot = findChild(room, "hero." + way.what); verify(spot && spot.visible); mouseClick(spot, spot.width / 2, spot.height / 2) }
-            if (way.what === "darts") {
-                compare(room.mode, "roam"); verify(darts.game.her, "a game against her")
-                tryVerify(function () { return room.panel === "darts" }, 15000, "and you are taken to the line")
-            } else if (way.what === "hoop") {
+            if (way.what === "hoop") {
                 compare(room.mode, "roam")
                 tryVerify(function () { return room.dunk >= 1 || hoop.open }, 20000, "you fetch the ball, and the game is on: " + room.dunk)
             } else {
@@ -2881,7 +2870,7 @@ Item {
             // with few notes this card reaches over the menu's top row: a press on BACK where a place of that row lies under it is BACK's alone
             ledger.list = hung; wait(100)
             var under = 0
-            for (var place of ["door", "shelves", "desk", "chair", "easel", "hatch", "roam"]) {
+            for (var place of ["door", "shelves", "desk", "chair", "easel", "roam"]) {
                 var nav = find(room, "nav." + place), n0 = nav.mapToItem(bench, 0, 0), b0 = back.mapToItem(bench, 0, 0)
                 var x0 = Math.max(n0.x, b0.x), x1 = Math.min(n0.x + nav.width, b0.x + back.width), y0 = Math.max(n0.y, b0.y), y1 = Math.min(n0.y + nav.height, b0.y + back.height)
                 if (!nav.visible || x1 - x0 < 4 || y1 - y0 < 4) continue                // (where the two lie on each other)
@@ -3205,7 +3194,7 @@ Item {
             var kids = ball.parent.children, order = []
             for (var i = 0; i < kids.length; i++) if (kids[i] === light || kids[i] === ball) order.push(kids[i] === light ? "light" : "ball")
             compare(order.join(" "), "light ball", "the light lies behind the ball")
-            var names = ["hero.tour.way", "hero.wool.way", "hero.darts.way", "hero.hoop.way", "hero.draw.way"]
+            var names = ["hero.tour.way", "hero.wool.way", "hero.hoop.way", "hero.draw.way"]
             for (var n = 0; n < names.length; n++) {
                 var glow = findChild(room, names[n] + ".glow"), words = findChild(room, names[n] + ".words")
                 verify(glow && words, names[n])
@@ -3260,25 +3249,24 @@ Item {
             tryCompare(door, "opacity", 1, 5000)
             wait(400)          // (Bagira makes way for the buttons)
             compare(room.width, size.w); compare(room.height, size.h)
-            var lines = ["darts", "canvases", "contributors"].map(function (n) { return findChild(room, "hero.go." + n) })
-            verify(lines.every(function (l) { return l && l.visible }), "a line for the darts, one for the collection and one for the contributors")
-            compare(door.unseen, ["darts", "canvases", "contributors"], "the three that are behind you or beside these words, and no other")
-            var first = lines.shift(); compare(saying(first), "Darts | \u2192")
-            compare(saying(lines[0]), "The collection | \u2192"); compare(saying(lines[1]), "Contributors | \u2192")
-            compare(everyOne(lines[0], function (it) { return it.cap !== undefined }).length + everyOne(lines[1], function (it) { return it.cap !== undefined }).length, 0, "plain lines: no key on them")
+            var lines = ["contributors"].map(function (n) { return findChild(room, "hero.go." + n) })
+            verify(lines.every(function (l) { return l && l.visible }), "a line for the contributors")
+            compare(door.unseen, ["contributors"], "the one behind you, and no other")
+            lines.unshift(findChild(room, "place.easel")); compare(room.places[room.places.length - 1].key, "easel", "to paint and to see the pictures is one place, the fifth")
+            verify(saying(lines[0]).indexOf("The Art") >= 0, saying(lines[0])); compare(saying(lines[1]), "Contributors | \u2192")
+            compare(everyOne(lines[1], function (it) { return it.cap !== undefined }).length, 0, "a plain line: no key on it")
 
             // under the places, one under the other, in the list's own width
-            var list = boxOf(room, findChild(room, "hero.list"), "the list"), last = boxOf(room, findChild(room, "place." + room.places[room.places.length - 1].key), "the last place")
-            verify(Math.abs(boxOf(room, first, "Darts").y - last.b) < 0.5); last = boxOf(room, first, "Darts")
-            var a = boxOf(room, lines[0], "The collection"), b = boxOf(room, lines[1], "Contributors")
+            var list = boxOf(room, findChild(room, "hero.list"), "the list"), last = boxOf(room, findChild(room, "place." + room.places[room.places.length - 2].key), "the place before it")
+            var a = boxOf(room, lines[0], "The Art"), b = boxOf(room, lines[1], "Contributors")
             verify(Math.abs(a.y - last.b) < 0.5 && Math.abs(b.y - a.b) < 0.5, "under the places, one under the other: " + JSON.stringify([last, a, b]))
             verify(a.x === list.x && a.r === list.r && b.x === list.x && b.r === list.r, "from the list's left edge to its right one: " + JSON.stringify([list, a, b]))
-            verify(a.b - a.y >= 24 && a.b - a.y === b.b - b.y, "two lines of one height, tall enough to press: " + (a.b - a.y))
+            verify(b.b - b.y >= 24, "tall enough to press: " + (b.b - b.y))
 
             // in the window, and clear of every other part of the page
             var parts = [], names = ["hero.kicker", "hero.heading", "hero.says", "hero.keys", "hero.roam", "hero.privacy", "hero.room", "hero.tour.words", "whereAmI",
-                                     "nav.door", "nav.shelves", "nav.desk", "nav.chair", "nav.easel", "nav.hatch"]
-            room.places.forEach(function (p) { names.push("place." + p.key) })
+                                     "nav.door", "nav.shelves", "nav.desk", "nav.chair", "nav.easel"]
+            room.places.slice(0, -1).forEach(function (p) { names.push("place." + p.key) })
             names.forEach(function (n) { var it = findChild(room, n); verify(it, n + " is there"); if (it.visible) parts.push(boxOf(room, it, n)) })
             parts.push(boxOf(room, appName(room), "the app's name"))
             var face = findChild(room, "hero.tour.picture")
@@ -3289,31 +3277,31 @@ Item {
                 parts.forEach(function (other) { verify(apart(line, other), line.name + " lies on " + other.name + ": " + JSON.stringify([line, other])) })
             })
 
-            // the arrow keys: the places, then these three, then Bagira's five: her tour, her wool, her darts, her hoop, her lessons
-            compare(door.stops, room.places.length + 8)
+            // the arrow keys: the places, then the contributors, then Bagira's four: her tour, her wool, her hoop, her lessons
+            compare(door.stops, room.places.length + 5)
             mouseMove(bench, 600, 90)
             keyClick(Qt.Key_Down)          // (the first press wakes the light where it rests)
             verify(door.lead && door.cur === 0)
-            for (var i = 0; i <= room.places.length; i++) keyClick(Qt.Key_Down)          // (the darts are the first of the three)
-            verify(lines[0].on && !lines[1].on && door.cur === room.places.length + 1, "the light is on The collection (stop " + door.cur + ")")
+            for (var i = 0; i < room.places.length - 1; i++) keyClick(Qt.Key_Down)
+            verify(!lines[1].on && door.cur === room.places.length - 1, "the light is on The Art (stop " + door.cur + ")")
             keyClick(Qt.Key_Return)
             tryCompare(room, "panel", "collection", 8000, "Return takes you to the collection")
             room.closeCard(); keyClick(Qt.Key_Escape)        // (you stand at the pictures, free to walk: Esc is the menu)
             tryVerify(function () { return door.shown && door.opacity === 1 }, 5000, "back on the doorway")
-            verify(!door.lead && door.cur === room.places.length + 1, "the light rests where it was")
+            verify(!door.lead && door.cur === room.places.length - 1, "the light rests where it was")
             keyClick(Qt.Key_Down); keyClick(Qt.Key_Down)
-            verify(lines[1].on && !lines[0].on, "and goes on to Contributors (stop " + door.cur + ")")
+            verify(lines[1].on, "and goes on to Contributors (stop " + door.cur + ")")
             keyClick(Qt.Key_Return)
             compare(room.panel, "contributors", "Return opens the contributors")
             room.closeCard()
             tryVerify(function () { return door.shown && door.opacity === 1 }, 5000)
             keyClick(Qt.Key_Up); keyClick(Qt.Key_Up)
-            verify(lines[0].on, "Up comes back the same way")
+            compare(door.cur, room.places.length - 1, "Up comes back the same way")
             keyClick(Qt.Key_Down); keyClick(Qt.Key_Down)
             verify(findChild(room, "hero.tour").hot, "after the two lines the light is on Bagira (stop " + door.cur + ")")
             keyClick(Qt.Key_Down)
             verify(findChild(room, "hero.tour").woolHot, "and then on her wool")
-            var hers = findChild(room, "hero.tour"), more = [["hero.darts.way", "dartsHot"], ["hero.hoop.way", "hoopHot"], ["hero.draw.way", "drawHot"]]
+            var hers = findChild(room, "hero.tour"), more = [["hero.hoop.way", "hoopHot"], ["hero.draw.way", "drawHot"]]
             for (var m = 0; m < more.length; m++) if (findChild(room, more[m][0]).visible) { keyClick(Qt.Key_Down); verify(hers[more[m][1]], "then " + more[m][0] + " (stop " + door.cur + ")") }
             keyClick(Qt.Key_Down)
             compare(door.cur, 0, "and round to the first place: a row the window has no room for is no stop")
@@ -3331,7 +3319,7 @@ Item {
             tryVerify(function () { return door.shown && door.opacity === 1 }, 5000)
             mouseMove(bench, 600, 90); mouseMove(bench, at.x, at.y)
             mouseClick(bench, at.x, at.y)
-            compare(room.panel, "collection")
+            tryCompare(room, "panel", "collection", 8000)
         }
 
         // The doorway in a low window. At 900 x 560 its first line stood under the app's name and its buttons on the status
@@ -3365,7 +3353,7 @@ Item {
             verify(Math.abs(over - under) <= 2, "as much over the page as under it: " + over + " and " + under)
             // and nothing of the top row or of Bagira's corner on a row of the page
             var others = [status, name]
-            ;["nav.door", "nav.shelves", "nav.desk", "nav.chair", "nav.easel", "nav.hatch", "hero.tour.words"].forEach(function (n) { var it = findChild(room, n); if (it && it.visible) others.push(boxOf(room, it, n)) })
+            ;["nav.door", "nav.shelves", "nav.desk", "nav.chair", "nav.easel", "hero.tour.words"].forEach(function (n) { var it = findChild(room, n); if (it && it.visible) others.push(boxOf(room, it, n)) })
             rows.forEach(function (r) {
                 verify(r.x >= 0 && r.y >= 0 && r.r <= room.width && r.b <= room.height, r.name + " is in the window: " + JSON.stringify(r))
                 others.forEach(function (o) { verify(apart(r, o), r.name + " lies on " + o.name + ": " + JSON.stringify([r, o])) })
@@ -3386,7 +3374,7 @@ Item {
             compare(privacies(), ["Privacy: on"], "and the privacy switch, once")
             verify(findChild(room, "hero.roam").visible && !findChild(room, "nav.roam").visible, "the page's own button is the one")
             verify(findChild(room, "hero.privacy").visible && !findChild(room, "privacyState").visible)
-            var first = findChild(room, "nav.door"), hatch = findChild(room, "nav.hatch"), roam = findChild(room, "nav.roam")
+            var first = findChild(room, "nav.door"), hatch = findChild(room, "nav.easel"), roam = findChild(room, "nav.roam")
             function stand() { return [first.mapToItem(room, 0, 0).x, hatch.mapToItem(room, hatch.width, 0).x] }      // (where the six places begin and end)
             var stood = stand()
             verify(stood[0] > 0 && stood[1] < room.width - roam.width, "the place of the top row's button is kept: " + stood[1] + " of " + room.width)
@@ -3510,7 +3498,7 @@ Item {
             compare(keysOf(findChild(room, "hero.list")), ["2 Past", "3 Present", "4 Future", "5 Making"])
             compare(keysOf(findChild(room, "hero.tour.way")), ["T Tour with Bagira"])
             compare(keysOf(findChild(room, "hero.wool.way")), ["G Throw her the wool"])
-            compare(keysOf(findChild(room, "hero.darts.way")), ["D Darts"]); compare(keysOf(findChild(room, "hero.hoop.way")), ["B Basketball"]); compare(keysOf(findChild(room, "hero.draw.way")), ["L Learn to draw"])
+            compare(keysOf(findChild(room, "hero.hoop.way")), ["B Basketball"]); compare(keysOf(findChild(room, "hero.draw.way")), ["L Learn to draw"])
             keyClick(Qt.Key_Down); keyClick(Qt.Key_Down); keyClick(Qt.Key_Down)
             compare(keysOf(findChild(room, "hero.list")), ["2 Past", "3 Present", "4 Future (lit)", "5 Making"], "the key of the row the light is on, and no other")
             for (var i = 0; i < door.catStop - 2; i++) keyClick(Qt.Key_Down)

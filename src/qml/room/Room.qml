@@ -1409,7 +1409,7 @@ Item {
     }
     function go(name) {
         if (still && name === "roam" && inWindow) { outside.open(); return }
-        if (still && name === "roam") { wantRoom("roam"); return }
+        if (still && name === "roam") { if (at !== "door" || panel) go("door"); wantRoom("roam"); return }        // (from a page: that closes first, as the room does not come while one is open)
         if (name === "roam") {
             const back = mode === "menu" && at === "door" ? leftAt : null
             setMode(mode === "roam" ? "menu" : "roam")

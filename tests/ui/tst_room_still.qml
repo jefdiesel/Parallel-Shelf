@@ -385,6 +385,16 @@ Item {
             compare(room.roomKind, "window"); tryCompare(rail, "row", 2, 2000); joined("the 3D view")
             reader.shelf.library.roomWindow = false
         }
+        // From a page of the still view too: Walk around closes it, and you walk.
+        function test_walk_around_from_a_page_of_the_still_view_data() { return [2, 3, 4, 5].map(function (n) { return { tag: String(n), key: String(n) } }) }
+        function test_walk_around_from_a_page_of_the_still_view(page) {
+            var reader = start("ready"), room = reader.shelf.roomView.item
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            keyClick(page.key); tryVerify(function () { return room.panel !== "" && room.still }, 3000, "its page is open")
+            var walk = find(room, "nav.roam"); tryVerify(function () { return walk.visible && find(room, "roomNav").opacity === 1 }, 3000); wait(300)
+            mouseClick(walk)
+            tryVerify(function () { return !room.still && room.mode === "roam" }, 10000, "you walk"); compare(room.panel, ""); compare(room.wanted, "")
+        }
         // Walking about, the places and the choice of views stand along the top too, with the lines between them. The pointer
         // is hidden there: V opens the choice and lets it go, a number or a press chooses, V, Esc or a press beside it closes.
         function test_the_places_and_the_views_while_you_walk_data() { return [{ tag: "960", w: 960, h: 680 }, { tag: "1280", w: 1280, h: 720 }] }           // (no larger than the test's own window: it presses a row)

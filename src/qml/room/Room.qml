@@ -4748,8 +4748,8 @@ Item {
                 Hat { objectName: "hero.tour.hat" }
             }
         }
-        // What there is to do with her. Each has its key before its words, as wherever a key is named, and its picture on
-        // the far side, in lamplight like hers, standing on the row's line. When the light comes to a row its picture
+        // What there is to do with her. Each has its key right beside her, its words next to it and its picture on
+        // the far side, the left a mirror of the right, in lamplight like hers, standing on the row's line. When the light comes to a row its picture
         // comes forward; the ball of wool rolls outwards and pays out more yarn, the basketball rolls too. While the full
         // room is made ready for one of them, it turns on the spot.
         component WayIn: Column {
@@ -4768,7 +4768,7 @@ Item {
             readonly property bool keyed: !bagira.tight && !waits                           // (asked of the row, not of the key: a row that is not shown still knows how wide it would be)
             readonly property real needs: Math.max(wayWords.implicitWidth + (keyed ? 12 + wayKey.width : 0) + 12 + bagira.pictureMost, bagira.told ? waySmall.implicitWidth : 0)      // (the small line too: in another language it can be the longer one)
             readonly property real lineY: wayHead.height + spacing
-            readonly property real line: rolls ? width - bagira.picture / 2 + wayPic.rolled : width      // (up to the middle of a ball, and with it: it is its yarn)
+            readonly property real line: width + (rolls ? wayPic.rolled : 0)      // (as long in every row, and longer as a ball rolls: it is its yarn)
             width: wide; spacing: 6; z: 4 - slot                                             // (the light of a picture lies under the row over it)
             x: mirrored ? leftWords.x : tourWords.x
             y: tourWords.y + (bagira.sides ? slot % 2 : slot) * (bagira.rowH + tourWords.gap)
@@ -4824,8 +4824,8 @@ Item {
                     opacity: lamplight.rise * glow
                     fragmentShader: Qt.resolvedUrl("glow.frag.qsb")
                 }
-                Key { id: wayKey; objectName: way.objectName + ".key"; visible: way.keyed; x: way.mirrored ? wayWords.x - 12 - width : 0; anchors.verticalCenter: parent.verticalCenter; cap: way.cap; hot: false; lit: way.hot }
-                Label { id: wayWords; objectName: way.objectName + ".words"; x: way.mirrored ? way.width - implicitWidth : way.keyed ? wayKey.width + 12 : 0; anchors.verticalCenter: parent.verticalCenter; size: 13; text: Lang.t(way.waits ? (bagira.tight ? "One moment" : "Getting the room ready") : way.words) }
+                Key { id: wayKey; objectName: way.objectName + ".key"; visible: way.keyed; x: way.mirrored ? way.width - width : 0; anchors.verticalCenter: parent.verticalCenter; cap: way.cap; hot: false; lit: way.hot }
+                Label { id: wayWords; objectName: way.objectName + ".words"; readonly property real from: way.keyed ? wayKey.width + 12 : 0; x: way.mirrored ? way.width - from - implicitWidth : from; anchors.verticalCenter: parent.verticalCenter; size: 13; text: Lang.t(way.waits ? (bagira.tight ? "One moment" : "Getting the room ready") : way.words) }
                 MouseArea {                                                                  // the row, and what stands at its end
                     objectName: way.tapName
                     x: way.mirrored ? -12 : -8; y: -5; width: way.width + 20; height: way.height + 10

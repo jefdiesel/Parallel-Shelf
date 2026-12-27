@@ -89,7 +89,7 @@ export const TARGETS = [
   // your view. (A wide place: anything else your eye is on comes before it.)
   ["rakija", 13, [1.40, 0.0, 0.06, 2.30, 1.75, 0.46], 0, true],
 ];
-export const NAMES = { hoop: "Bagira's hoop", darts: "Darts", privacy: "Privacy Switch", party: "Party Switch", contributors: "Contributors", rakija: "Rakija", shelves: "Parallel Shelf", mine: "Your Shelf", yours: "Reading Shelf", desk: "Desk", pc: "Get books", wiki: "Parallel Wiki", node: "System", painting: "Farewell to Westphalia", chair: "The Corner",
+export const NAMES = { hoop: "Bagira's hoop", darts: "Darts", privacy: "Privacy Switch", party: "Party Switch", contributors: "The Contributors", rakija: "Rakija", shelves: "Parallel Shelf", mine: "Your Shelf", yours: "Reading Shelf", desk: "Desk", pc: "Get books", wiki: "Parallel Wiki", node: "System", painting: "Farewell to Westphalia", chair: "The Corner",
                        easel: "The Art", canvases: "The Art", walkman: "Audiobooks", artwork: "Share Your Art", liked: "The Most Liked Picture", requests: "Requests", delivery: "The Hatch",
                        mixnet: "Private P2P Downloads", weblink: "Private Downloads From the Web: under construction" };
 

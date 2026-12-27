@@ -3270,12 +3270,12 @@ Item {
             verify(lines.every(function (l) { return l && l.visible }), "a line for the contributors")
             compare(door.unseen, ["contributors"], "the one behind you, and no other")
             lines.unshift(findChild(room, "place.easel")); compare(room.places[room.places.length - 1].key, "easel", "to paint and to see the pictures is one place, the fifth")
-            verify(saying(lines[0]).indexOf("The Art") >= 0, saying(lines[0])); compare(saying(lines[1]), "Contributors | \u2192")
+            verify(saying(lines[0]).indexOf("The Art") >= 0, saying(lines[0])); compare(saying(lines[1]), "The Contributors | \u2192")
             compare(everyOne(lines[1], function (it) { return it.cap !== undefined }).length, 0, "a plain line: no key on it")
 
             // under the places, one under the other, in the list's own width
             var list = boxOf(room, findChild(room, "hero.list"), "the list"), last = boxOf(room, findChild(room, "place." + room.places[room.places.length - 2].key), "the place before it")
-            var a = boxOf(room, lines[0], "The Art"), b = boxOf(room, lines[1], "Contributors")
+            var a = boxOf(room, lines[0], "The Art"), b = boxOf(room, lines[1], "The Contributors")
             verify(Math.abs(a.y - last.b) < 0.5 && Math.abs(b.y - a.b) < 0.5, "under the places, one under the other: " + JSON.stringify([last, a, b]))
             verify(a.x === list.x && a.r === list.r && b.x === list.x && b.r === list.r, "from the list's left edge to its right one: " + JSON.stringify([list, a, b]))
             verify(b.b - b.y >= 24, "tall enough to press: " + (b.b - b.y))

@@ -368,6 +368,25 @@ Item {
             if (room.roomKind !== "still") verify(!rail.visible, "another view: no lines")
             reader.shelf.library.roomWindow = false
         }
+        // The two rows left of Bagira are a mirror of the two on her right: keys, words, lines and pictures.
+        function test_the_rows_beside_her_are_a_mirror() {
+            var reader = start("ready"); reader.width = 1500; reader.height = 900
+            var room = reader.shelf.roomView.item
+            tryVerify(function () { return room.fade === 1 && find(room, "hero").opacity === 1 }, 5000)
+            var left = find(room, "hero.tour.words.left"); tryVerify(function () { return left.visible }, 3000)
+            function at(name) { var i = find(room, name), p = i.mapToItem(room, 0, 0); return { x: p.x, r: p.x + i.width, y: p.y, w: i.width } }
+            var mid = (at("hero.tour.way").r + at("hero.hoop.way").x) / 2
+            ;[["hero.tour.way", "hero.hoop.way"], ["hero.wool.way", "hero.draw.way"]].forEach(function (two) {
+                ["", ".key", ".picture"].forEach(function (part) {
+                    var l = at(two[0] + part), r = at(two[1] + part)
+                    verify(Math.abs((mid - l.r) - (r.x - mid)) < 1, two + part + ": as far from her on both sides: " + [mid - l.r, r.x - mid])
+                    verify(Math.abs(l.y - r.y) < 1, two + part + ": as high")
+                })
+                verify(Math.abs((mid - at(two[0] + ".words").r) - (at(two[1] + ".words").x - mid)) < 1, two + ": the words begin as far from her")
+                compare(find(room, two[0]).line, find(room, two[1]).line, "the lines are as long")
+            })
+            compare(at("hero.tour.way.key").r, at("hero.wool.way.key").r, "the left keys stand one under the other")
+        }
         // In the still view nobody walks: a page the menu brought up closes to the doorway, not to a picture you are stuck at.
         function test_a_page_closes_to_the_doorway_data() { return ["shelves", "desk", "chair", "easel"].map(function (p) { return { tag: p } }) }
         function test_a_page_closes_to_the_doorway(way) {

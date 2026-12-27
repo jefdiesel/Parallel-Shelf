@@ -173,7 +173,7 @@ On the bookcases, opening a book fetches it directly. To get one privately there
 
 ### Covers and privacy
 
-The **Privacy** switch, in the doorway, by the door of the room and in the List of Books under **Settings**, is about covers. Whoever sends you a cover can see your address. So with the switch on, as it comes, no single cover is fetched: small covers come in packs of up to 100 through the mixnet, and until then you see a card with the title. When you share a book on, its small cover goes along in a pack of your own, so it stays available when the first sharer is offline. If the mixnet is switched off in Logos Storage on your computer (its setting `mix-enabled`), the List of Books and the download question say so. Off, covers and packs are fetched the direct way. A whole book is never fetched just for its cover.
+The **Privacy** switch, in the doorway, by the door of the room and in the List of Books under **Settings**, is about covers. Whoever sends you a cover can see your address. It is off until you switch it on (if you used an earlier version and never touched it, it stays on). With it on, no single cover is fetched: small covers come in packs of up to 100 through the mixnet, and until then you see a card with the title. When you share a book on, its small cover goes along in a pack of your own, so it stays available when the first sharer is offline. If the mixnet is switched off in Logos Storage on your computer (its setting `mix-enabled`), the List of Books and the download question say so. Off, covers and packs are fetched the direct way. A whole book is never fetched just for its cover.
 
 ### Edit
 

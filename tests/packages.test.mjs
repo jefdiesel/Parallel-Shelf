@@ -249,7 +249,7 @@ test("Open retrieves with downloadToUrl, Share uses uploadUrl like muster", () =
   // Cancelled only: a private download (Stop in its popup), a cover (stopDownload),
   // and one over the size limit.
   assert.equal(library.match(/"storage_module", "downloadCancel"/g).length, 3)
-  assert.match(library, /property bool privacy: true/)
+  assert.match(library, /property bool privacy: false/)
   assert.match(library, /function cancelPrivate\(cid, why\) \{\n\s+call\("storage_module", "downloadCancel"/)
   const main = readFileSync(new URL("../src/qml/Main.qml", import.meta.url), "utf8")
   const bookcase = readFileSync(new URL("../src/qml/Bookcase.qml", import.meta.url), "utf8")

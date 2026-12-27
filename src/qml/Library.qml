@@ -464,7 +464,9 @@ Item {
         // Cover packs sent from here: [[CID, size, [book CIDs]], …]. JSON.
         property string packs: ""
         // On: nothing is fetched in the open that you did not ask for (covers).
-        property bool privacy: true
+        // Off until it is switched on.
+        property bool privacy: false
+        property bool privacySettled: false  // settlePrivacy has run on this computer
         // The room opens as a picture, unless the full room was chosen.
         property bool roomFull: false
         property bool roomWindow: false     // the room in a window of its own (RoomWindow.qml)
@@ -6551,6 +6553,17 @@ Item {
     readonly property bool privacy: saved.privacy
     property var coversHeld: ({})       // cover CIDs not fetched because of it
 
+    // Privacy used to be on from the start, and a setting nobody touched is not stored. Where the Shelf was used
+    // before, one that was never touched stays on: an update must not begin to fetch covers in the open.
+    function settlePrivacy() {
+        if (saved.privacySettled) return
+        var known = typeof saved.value === "function" ? saved.value("privacy", undefined) : undefined
+        var used = [saved.catalog, saved.shelf, saved.locals, saved.epoch, saved.kept, saved.readingPositions].some(function (s) { return s !== "" })
+        if ((known === undefined || known === null) && used) saved.privacy = true
+        saved.privacySettled = true
+        try { saved.sync() } catch (e) {}
+    }
+
     function setPrivacy(on) {
         if (saved.privacy === !!on) return
         saved.privacy = !!on
@@ -10472,6 +10485,7 @@ Item {
 
     Component.onCompleted: {
         pinSettingsToDataFolder()
+        settlePrivacy()
         loadPublisherFromDisk()
         restoreShelf()
         dropFolder.load(saved.dropFolderSeen, saved.dropFolderPlan)

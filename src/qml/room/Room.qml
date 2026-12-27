@@ -1286,11 +1286,18 @@ Item {
         panelBack = true; panel = to
         return true
     }
+    // A card is closed and nothing is under it: you are free to go. At a place the menu took you to you stand on your own feet
+    // now, and W A S D walk; in the still view, where nobody walks, it is the doorway again.
+    function setFree() {
+        if (panel || mode !== "menu" || at === "door") return
+        if (still) go("door"); else { setMode("roam"); forceActiveFocus() }
+    }
+    function shut() { panel = ""; setFree() }
     function closeCard() {
         if (panel === "studio" && studio.backOut()) return
         if (panel === "darts" && darts.boardOpen) { darts.boardOpen = false; root.forceActiveFocus(); return }
         if (shelfUp && shelfUp.backToList()) return
-        if (!backCard()) panel = ""
+        if (!backCard()) shut()
     }
     property var aimed: null            // [name, id] under the crosshair
     property var glide: null
@@ -1353,6 +1360,7 @@ Item {
         if (seat === name && !glide && !look) { if (then) then(); return }
         if (glide && glide.seat === name) return                        // (already on your way to it)
         if (touring && kitty.place && Logic.CAT_PLACES[kitty.place].seat === name) { say("Bagira is sitting there. It is yours when she has finished talking."); return }
+        if (seat !== name && offLap(() => sitAt(name, then, listen))) return
         held = ({})
         const g = Logic.glideToSeat(me, s, Date.now(), look)
         if (kitty.place && Logic.CAT_PLACES[kitty.place].seat === name) { g.dur += 900; g.turn += 900; kitty.hurry = true }      // (she is on it: you stand before it a moment, and she gets off)
@@ -1367,7 +1375,25 @@ Item {
         me.x = s.x; me.z = s.z; me.yaw = look.yaw; me.pitch = look.pitch; me.vx = me.vz = 0
         seat = name; sit = s.drop; sync()
     }
-    function standUp() { const s = Logic.SEATS[seat]; if (!s) return; seat = ""; glide = Logic.glideUp(me, s, Date.now()) }
+    // With Bagira in your lap you do not get up through her: she jumps down first, and you follow once she is clear of you.
+    // Says whether you have to wait; `then` is what you were about to do.
+    property var upThen: null
+    property real upWait: 0
+    function offLap(then) {
+        if (upThen) { upThen = then; return true }
+        if (seat !== "desk" || kitty.place !== "lap" || still) return false
+        if (kitty.mode === "rest" && !Logic.catSend(kitty, "desk0", me)) return false
+        kitty.hurry = true; kitty.lapIn = 12; upThen = then; upWait = 0
+        if (petT < petLen) petT = petLen
+        return true
+    }
+    function offLapStep(dt) {
+        upWait += dt
+        if (kitty.place === "lap" && kitty.x > -0.86 && upWait < 2.2) return
+        const then = upThen; upThen = null; then()
+    }
+    function standUp(then) { const s = Logic.SEATS[seat]; if (!s) return; if (offLap(() => standUp(then))) return; if (then) { getUp(s); glide.then = then } else getUp(s) }
+    function getUp(s) { seat = ""; glide = Logic.glideUp(me, s, Date.now()) }
     property var leftAt: null           // where you stood when you went to the menu: "Walk around" puts you back there
     function setMode(m) {
         if (m === "menu" && mode === "roam" && !seat) leftAt = { x: me.x, z: me.z, yaw: me.yaw, pitch: me.pitch }
@@ -1391,6 +1417,7 @@ Item {
         if (still && Logic.SPOTS[name].full) return
         if (name === "hoop") { if (mode !== "roam") go("roam"); tryHoop(); return }      // (you walk to the ball, on your own feet)
         if (mode !== "menu") setMode("menu")
+        if (offLap(() => go(name))) { panel = ""; return }
         panel = ""; at = name
         if (still) { panel = Logic.SPOTS[name].show || ""; return }   // (the picture stays, its card opens)
         if (name !== "door") leftAt = null                            // (you chose a place: you walk on from there)
@@ -1433,6 +1460,7 @@ Item {
         if (pictures && myPictures.length && !pickedPicture) picked = myPictures[0].id
     }
     onPanelChanged: {
+        if (panel) { spend(); me.vx = me.vz = 0 }
         const back = panelBack
         if (panelBack) panelBack = false
         else if (!panel) panelTrail = []
@@ -1471,6 +1499,20 @@ Item {
         const name = e.isAutoRepeat ? keyName(e.key) : ""
         beatEvery = name && name === beatKey ? beatGap : 0
         beatKey = name; beatGap = 0
+    }
+    // Setting off to a thing, or a card that opens, uses up the walking keys that are down: they are let go, and as long as
+    // the same press goes on (whether its repeats are marked as repeats or not: not every host marks them) it does nothing
+    // more. Else it would call the walk off half way, and you would walk on against the bookcase, or on behind its card.
+    property var spent: ({})            // key: when it was last heard since then
+    function spend() {
+        for (const k of ["fwd", "back", "left", "right"]) if (held[k]) spent[k] = Date.now()
+        held = held.wool ? { wool: true } : ({})
+    }
+    function isSpent(k) {
+        if (!spent[k]) return false
+        if (Date.now() - spent[k] > 700) { spent[k] = 0; return false }
+        spent[k] = Date.now()
+        return true
     }
     function beatStep(dt) {
         if (!beatKey) return
@@ -1523,12 +1565,11 @@ Item {
         if (!e.isAutoRepeat && mode === "roam" && !panel && (touring || tourWanted) && (guided || !(aimed && aimed[0] === "cat")) && (e.key === Qt.Key_T || (e.text || "").toLowerCase() === "t")) { e.accepted = true; stopTour(); return }
         if (shelfUp && shelfUp.key(e)) { e.accepted = true; return }                  // at a shelf the arrows go from book to book
         const k = keyName(e.key)
-        if (door.shown && (e.key === Qt.Key_W || e.key === Qt.Key_A || e.key === Qt.Key_S)) walkKeyAt = Date.now()      // (not the arrow keys: in the doorway they move the menu's light)
-        if (k) { e.accepted = true; if (!e.isAutoRepeat) { held[k] = true; if (k !== "slow") { petGo = null; goTo = null; tourHand = 0 } if (guided && k !== "slow" && mode === "roam") freeRoam() } return }
+        if (k) { e.accepted = true; if (isSpent(k)) return; if (!e.isAutoRepeat) { held[k] = true; if (k !== "slow") { petGo = null; goTo = null; tourHand = 0 } if (guided && k !== "slow" && mode === "roam") freeRoam() } return }
         if (e.isAutoRepeat) return
         const t = (e.text || "").toLowerCase()       // some keyboards and tools send only the letter
         if ((e.key === Qt.Key_E || e.key === Qt.Key_Return || t === "e") && mode === "roam") { e.accepted = true; const had = panel !== ""; if (had) closeCard(); if (panel) return; if (tourSwitch) tourPress(); else if (!had && handOn) use(handOn) }
-        else if (e.key === Qt.Key_Escape) { e.accepted = true; if (panel) closeCard(); else if (mode === "roam") go("roam") }
+        else if (e.key === Qt.Key_Escape) { e.accepted = true; if (panel) closeCard(); else if (mode === "roam") go("roam"); else setFree() }
         else if ((e.key === Qt.Key_Space || t === " ") && mode === "roam" && !panel && guided && touring) { e.accepted = true; if (catLine >= 0 && catSaid !== "" && tourStage === "talk") catLineT = 999      // on the tour: her next line
                                                                                                          else if ((tourStage === "go" || tourStage === "wait") && notice === "") say("She is on her way. Space brings her next line once she talks.") }
         else if ((e.key === Qt.Key_Space || t === " ") && mode === "roam" && !panel) { e.accepted = true; if (seat) standUp(); else if (!glide && !goTo && !petGo && crouch < 0.1 && !handBusy) Logic.jump(me) }      // (not on your heels, and not with something in your hand)
@@ -3004,10 +3045,11 @@ Item {
     function comeTo(look, reach, stand, then) {
         petGo = null
         if (Math.hypot(me.x - look[0], me.z - look[2]) <= reach) { then(); return }
-        if (seat) { standUp(); if (glide) glide.then = () => comeTo(look, reach, stand, then); return }      // too far to reach from your seat: you get up first
+        if (seat) { standUp(() => comeTo(look, reach, stand, then)); return }      // too far to reach from your seat: you get up first
         if (glide) return
         const way = Logic.wayFound(me.x, me.z, stand[0], stand[1])
         if (!way) { say("Something stands in the way."); return }
+        spend()
         goTo = { way: way, look: look, reach: reach, then: then, t: 0, last: 99, slow: 0 }
         catWatch = false
     }
@@ -3158,6 +3200,7 @@ Item {
         beatStep(dt)
         if (held.fwd && mode !== "intro" && (mode !== "roam" || panel || seat) && !questioned) { walkHold += dt; if (walkHold >= 5) { walkHold = 0; walkOff() } } else walkHold = 0
         frameMs += (dt * 1000 - frameMs) * 0.05
+        if (upThen) offLapStep(dt)
         if (goTo && (seat || glide || panel || mode !== "roam")) goTo = null
         if (touchT < touchLen) touchStep(dt)
         if (petGo && (seat || glide || panel || mode !== "roam")) petGo = null      // you turned to something else: you do not set off to her again after it
@@ -3171,7 +3214,7 @@ Item {
                 if (g.then) g.then()
             }
         } else if (mode === "roam" && !panel) {
-            if (seat) { if (held.fwd || held.back || held.left || held.right) standUp() }
+            if (seat) { if (!upThen && (held.fwd || held.back || held.left || held.right)) standUp() }
             else if (goTo) goStep(dt)
             else if (petGo) petWalk(dt)
             else if (guided && (touring || tourWanted)) guideStep(dt)
@@ -3289,7 +3332,7 @@ Item {
         } else if (lapHad) {
             lapHad = false
             lapWord = false
-            if (kitty.place === "office" && !lapTold && notice === "") { lapTold = true; say("Bagira stays where it is warm. The chair is hers again.") }
+            if (!lapTold && notice === "") { lapTold = true; say(kitty.place === "office" ? "Bagira stays where it is warm. The chair is hers again." : "Bagira gets down first. You were only the furniture.") }
         }
         // Bagira, the wool and a treat are small things in a still view, and it stays sharp for them. Only when
         // she walks or plays in front of you, and a sharp picture takes this machine too long, is it drawn as if you moved.
@@ -6033,13 +6076,11 @@ Item {
             Text { textFormat: Text.PlainText; visible: pinboard.pages > 1 && !pinboard.small; anchors.right: parent.right; y: cork.y + cork.height + 27
                    text: Lang.t("page " + (pinboard.page + 1) + " of " + pinboard.pages); font.family: root.mono; font.pixelSize: 11; color: root.grey }
         }
-        Text { textFormat: Text.PlainText
+        CardClose {
             id: notesClose
             objectName: "notes.close"
             anchors.right: parent.right; anchors.rightMargin: 36; y: 30
-            text: Lang.t("CLOSE  ×"); font.family: root.mono; font.pixelSize: 11; font.weight: root.labelWeight; color: closeHover.hovered ? root.signal : root.fog
-            HoverHandler { id: closeHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: root.panel = "" }
+            onClosed: root.shut()
             Back { id: notesBack }
         }
     }
@@ -6088,12 +6129,10 @@ Item {
         Lamplit { }
         MouseArea { anchors.fill: parent; onWheel: (w) => { w.accepted = true }; onPressed: if (!root.tip) bookField.forceActiveFocus() }
         Label { x: 36; y: 30; text: Lang.t(root.tip ? "Bagira recommends" : "Bagira asks"); color: root.signal }
-        Text { textFormat: Text.PlainText
+        CardClose {
             objectName: "favourite.close"
             anchors.right: parent.right; anchors.rightMargin: 36; y: 30
-            text: Lang.t("CLOSE  ×"); font.family: root.mono; font.pixelSize: 11; font.weight: root.labelWeight; color: favClose.hovered ? root.signal : root.fog
-            HoverHandler { id: favClose; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: root.panel = "" }
+            onClosed: root.shut()
             Back { }
         }
         Item {
@@ -6274,13 +6313,11 @@ Item {
                 }
                 function look() { if (root.pcStage === "") root.pcSearch(pcField.text) }
                 Btn { id: pcGo; objectName: "pc.searchButton"; anchors.right: pcShut.left; anchors.rightMargin: pc.wide ? 22 : 12; anchors.verticalCenter: parent.verticalCenter; height: 34; label: Lang.t("Search"); arrow: false; opacity: pcBar.free ? 1 : 0.4; onClicked: { pcBar.look(); pcField.forceActiveFocus() } }
-                Text { textFormat: Text.PlainText
+                CardClose {
                     id: pcShut
                     objectName: "pc.close"
                     anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                    text: Lang.t("CLOSE  ×"); font.family: root.mono; font.pixelSize: 11; font.weight: root.labelWeight; color: pcCloseHover.hovered ? root.signal : root.fog
-                    HoverHandler { id: pcCloseHover; margin: 8; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { margin: 8; onTapped: root.panel = "" }
+                    onClosed: root.shut()
                 }
             }
             Rectangle { y: pcBar.height; width: parent.width; height: 1; color: pc.dim }
@@ -6875,14 +6912,12 @@ Item {
             BarLine { flat: studio.beside }
             Tap { objectName: "studio.large"; mark: studio.large ? "small" : "large"; name: studio.large ? "Back to the room" : "As large as the window"; onTapped: { studio.open = ""; studio.turned = false; studio.large = !studio.large } }
         }
-        Label { objectName: "studio.kicker"; visible: !studio.large; x: tray.x + tray.edge; y: Math.round((studio.stripH - height) / 2); size: 10; color: root.signal; text: Lang.t(tray.width < 110 ? "Paint" : "Paint station") }
-        Text { textFormat: Text.PlainText
+        Label { objectName: "studio.kicker"; visible: !studio.large; x: tray.x + tray.edge; y: Math.round((studio.stripH - height) / 2); size: 10; color: root.signal; text: Lang.t(tray.width < 110 ? "Paint" : "Paint Station") }
+        CardClose {
             objectName: "studio.close"
             visible: !studio.large
             y: Math.round((studio.stripH - height) / 2); x: paints.x + paints.width - tray.edge - width
-            text: Lang.t("CLOSE  ×"); font.family: root.mono; font.pixelSize: 11; font.weight: root.labelWeight; color: studioCloseHover.hovered ? root.signal : studio.clear
-            HoverHandler { id: studioCloseHover; margin: 9; cursorShape: Qt.PointingHandCursor }
-            TapHandler { margin: 9; onTapped: root.panel = "" }
+            tone: studio.clear; onClosed: root.shut()
         }
 
         // --- a palette: a column of the card beside the sheet, as tall as what is in it. Large, it is a drawer.
@@ -7828,7 +7863,7 @@ Item {
         Shade { }
         Lamplit { }
         MouseArea { anchors.fill: parent; onPressed: root.forceActiveFocus(); onWheel: (w) => { w.accepted = true } }
-        CardClose { objectName: "hoop.close"; anchors.right: parent.right; anchors.rightMargin: 20; y: hoopWords.y; onClosed: root.panel = ""; Back { } }
+        CardClose { objectName: "hoop.close"; anchors.right: parent.right; anchors.rightMargin: 20; y: hoopWords.y; onClosed: root.shut(); Back { } }
         Column {
             id: hoopWords
             x: 20; y: dartsCard.low ? 12 : 16; width: parent.width - 40; spacing: dartsCard.low ? 6 : 10
@@ -7869,7 +7904,7 @@ Item {
         Shade { }
         Lamplit { }
         MouseArea { anchors.fill: parent; onPressed: root.forceActiveFocus(); onWheel: (w) => { w.accepted = true } }
-        CardClose { objectName: "darts.close"; anchors.right: parent.right; anchors.rightMargin: 20; y: dartsWords.y; onClosed: root.panel = ""; Back { } }
+        CardClose { objectName: "darts.close"; anchors.right: parent.right; anchors.rightMargin: 20; y: dartsWords.y; onClosed: root.shut(); Back { } }
         component Score: Row {                 // whose it is, and what is left
             id: score
             property string who
@@ -8012,7 +8047,7 @@ Item {
     }
 
     // The desk's middle computer, the black one, up close: Parallel Wiki, whole and live (Wiki.qml).
-    Wiki { id: wiki; room: root; lib: root.live ? root.lib : null; shown: root.panel === "wiki"; onClosed: root.panel = "" }
+    Wiki { id: wiki; room: root; lib: root.live ? root.lib : null; shown: root.panel === "wiki"; onClosed: root.shut() }
 
     // The desk's right computer, up close: the system. What this machine holds and is connected to, and the
     // app's own log, line by line.
@@ -8061,12 +8096,10 @@ Item {
                     }
                 }
             }
-            Text { textFormat: Text.PlainText
+            CardClose {
                 objectName: "node.close"
                 anchors.right: parent.right; anchors.rightMargin: 22; y: 18
-                text: Lang.t("CLOSE  ×"); font.family: root.mono; font.pixelSize: 11; font.weight: root.labelWeight; color: nodeCloseHover.hovered ? root.signal : root.fog
-                HoverHandler { id: nodeCloseHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: root.panel = "" }
+                onClosed: root.shut()
                 Back { }
             }
             Rectangle { x: 24; y: 46; width: parent.width - 48; height: 1; color: node.dim }
@@ -8690,6 +8723,7 @@ Item {
     component CardClose: Item {
         id: cardClose
         signal closed()
+        property color tone: root.fog
         property alias text: closeWords.text
         property alias font: closeWords.font
         implicitWidth: closeWords.implicitWidth; implicitHeight: closeWords.implicitHeight
@@ -9470,12 +9504,10 @@ Item {
         MouseArea { anchors.fill: parent; onWheel: (w) => { w.accepted = true } }            // a click here is not a click on the room
         Label { x: 36; y: 30; text: Lang.t(sc.kicker); color: root.signal }
         Figures { id: scFigs; visible: sc.wide && sc.height >= 620 && root.lineFigures(sc.countLine).length > 0; anchors.right: parent.right; anchors.rightMargin: 36; y: 58; line: Lang.t(sc.countLine) }
-        Text { textFormat: Text.PlainText
+        CardClose {
             objectName: sc.name + ".close"
             anchors.right: parent.right; anchors.rightMargin: 36; y: 30
-            text: Lang.t("CLOSE  ×"); font.family: root.mono; font.pixelSize: 11; font.weight: root.labelWeight; color: scClose.hovered ? root.signal : root.fog
-            HoverHandler { id: scClose; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: root.panel = "" }
+            onClosed: root.shut()
             Back { }
         }
         Display { id: scTitle; x: 36; y: 54; size: sc.height >= 620 ? 46 : 30; text: sc.title }
@@ -9877,12 +9909,10 @@ Item {
         MouseArea { anchors.fill: parent; onWheel: (w) => { w.accepted = true } }            // a click here is not a click on the room
         Label { x: 36; y: 30; text: Lang.t(scr.kicker); color: root.signal }
         Figures { id: scrFigs; visible: scr.wide && scr.height >= 620 && root.lineFigures(scr.countLine).length > 0; anchors.right: parent.right; anchors.rightMargin: 36; y: 58; line: Lang.t(scr.countLine) }
-        Text { textFormat: Text.PlainText
+        CardClose {
             objectName: scr.name + ".close"
             anchors.right: parent.right; anchors.rightMargin: 36; y: 30
-            text: Lang.t("CLOSE  ×"); font.family: root.mono; font.pixelSize: 11; font.weight: root.labelWeight; color: scrClose.hovered ? root.signal : root.fog
-            HoverHandler { id: scrClose; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: root.panel = "" }
+            onClosed: root.shut()
             Back { }
         }
         Display { x: 36; y: 54; size: scr.height >= 620 ? 46 : 30; text: scr.title }
@@ -9923,7 +9953,7 @@ Item {
         Shade { }                                                            // it hangs before the room, not in it
         Lamplit { }
         MouseArea { anchors.fill: parent; onPressed: root.forceActiveFocus(); onWheel: (w) => { w.accepted = true } }      // a click here is not a click on the room
-        CardClose { objectName: pan.at + ".close"; anchors.right: parent.right; anchors.rightMargin: col.x; y: col.y; onClosed: root.panel = "" }
+        CardClose { objectName: pan.at + ".close"; anchors.right: parent.right; anchors.rightMargin: col.x; y: col.y; onClosed: root.shut() }
         Column {
             id: col
             x: 20; y: 20

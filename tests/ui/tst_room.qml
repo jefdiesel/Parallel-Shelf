@@ -1468,9 +1468,9 @@ Item {
             return [{ tag: "1440x860", w: 1440, h: 860 }, { tag: "1100x720", w: 1100, h: 720 }, { tag: "900x560", w: 900, h: 560 }]
         }
         function test_the_small_cards_have_the_close_of_the_large_ones(size) {
-            var room = openRoom(install({}))
+            var reader = install({}), room = openRoom(reader)
             tryCompare(room, "fade", 1, 5000)
-            room.width = size.w; room.height = size.h
+            sized(reader, room, size.w, size.h)
             room.setMode("roam"); room.forceActiveFocus()
             // where Close stands on a card, against its kicker: [what it has to the card's right edge less what the kicker has to the left, how much lower than the kicker it stands]
             function place(card, close) {
@@ -1530,7 +1530,7 @@ Item {
             tryVerify(function () { return shut.parent.opacity === 1 && !room.glide }, 8000)
             compare(room.mode, "menu")
             pressAt(shut)
-            compare([room.panel, room.mode, room.at, room.privacy], ["", "menu", "hatch", privacy], "from the menu: shut, and still at the hatch")
+            compare([room.panel, room.mode, room.at, room.privacy], ["", "roam", "", privacy], "from the menu: shut, and free to walk")
         }
 
         // Before a book is fetched the room asks how it should come. The question has the Close of every card in its corner
@@ -2304,10 +2304,11 @@ Item {
             pressAt(close)
             compare(room.panel, "", "Close")
             wait(150)
-            compare([room.mode, room.at], ["menu", "desk"], "and nothing behind it was pressed")
-            tryVerify(function () { return name.visible && nav.visible && nav.enabled && status.visible && keys.visible && name.opacity === 1 && nav.opacity === 1 }, 3000, "shut: they are back")
-            pressAt(find(room, "nav.roam"))
-            compare(room.mode, "roam", "and the row works again")
+            compare([room.mode, room.at], ["roam", ""], "you are free to walk, and nothing behind it was pressed")
+            keyClick(Qt.Key_Escape); compare([room.mode, room.at], ["menu", "door"])
+            tryVerify(function () { return name.visible && nav.visible && nav.enabled && status.visible && keys.visible && name.opacity === 1 && nav.opacity === 1 }, 3000, "in the menu they are back")
+            pressAt(find(room, "nav.desk"))
+            tryCompare(room, "panel", "desk", 8000, "and the row works again")
         }
 
         // A treat flies where you look: to her when you look at her, else to that place; she fetches it there.
@@ -3191,8 +3192,8 @@ Item {
             for (var i = 0; i <= room.places.length; i++) keyClick(Qt.Key_Down)          // (the darts are the first of the three)
             verify(lines[0].on && !lines[1].on && door.cur === room.places.length + 1, "the light is on The collection (stop " + door.cur + ")")
             keyClick(Qt.Key_Return)
-            compare(room.panel, "collection", "Return opens the collection")
-            room.closeCard()
+            tryCompare(room, "panel", "collection", 8000, "Return takes you to the collection")
+            room.closeCard(); keyClick(Qt.Key_Escape)        // (you stand at the pictures, free to walk: Esc is the menu)
             tryVerify(function () { return door.shown && door.opacity === 1 }, 5000, "back on the doorway")
             verify(!door.lead && door.cur === room.places.length + 1, "the light rests where it was")
             keyClick(Qt.Key_Down); keyClick(Qt.Key_Down)
@@ -4324,6 +4325,35 @@ Item {
             keyRelease(Qt.Key_W); verify(!room.held.fwd)
         }
 
+        // You walk up to a bookcase with W down, press E, and its card opens while W is still held: with the card open and after
+        // it is closed you stand, whether the host marks the repeats of a held key or not, and even if it loses its release.
+        function test_a_held_key_does_not_walk_on_behind_a_card_data() {
+            var out = []
+            ;["shelves", "mine", "yours"].forEach(function (c) {
+                [true, false].forEach(function (marked) { [true, false].forEach(function (up) { out.push({ tag: c + (marked ? ", repeats marked" : ", repeats not marked") + (up ? "" : ", release lost"), what: c, marked: marked, up: up }) }) })
+            })
+            return out
+        }
+        function test_a_held_key_does_not_walk_on_behind_a_card(way) {
+            var room = openRoom(install({})); tryCompare(room, "fade", 1, 5000); ownPace(room); room.setMode("roam")
+            function on(s) { for (var t = 0; t < s; t += 0.03) room.step(0.03) }
+            function hear(again) { room.beat({ key: Qt.Key_W, isAutoRepeat: again }); room.key({ key: Qt.Key_W, text: "w", modifiers: Qt.NoModifier, isAutoRepeat: again, accepted: false }) }
+            hear(false); on(0.4); verify(room.held.fwd, "you walk")
+            for (var i = 0; i < 4; i++) { hear(way.marked); on(0.06) }
+            room.use(way.what)
+            verify(!room.held.fwd, "you are led there now")
+            for (i = 0; i < 200 && room.panel === ""; i++) { hear(way.marked); on(0.06) }
+            compare(room.panel, way.what, "the same press does not call it off")
+            for (i = 0; i < 10; i++) { hear(way.marked); on(0.06) }
+            compare(room.panel, way.what, "nor close the card"); verify(!room.held.fwd)
+            var at = [room.me.x, room.me.z]
+            if (way.up) keyRelease(Qt.Key_W)
+            room.closeCard(); on(1.5)
+            verify(!room.held.fwd && Math.hypot(room.me.x - at[0], room.me.z - at[1]) < 0.05, "you stand where you stood: " + JSON.stringify([at, room.me.x, room.me.z]))
+            wait(750)
+            hear(false); on(0.3); verify(room.held.fwd, "and a new press walks")
+        }
+
         // The host can lose the moment a key comes up. Its repeats end then, and so does the walk.
         function test_a_lost_release_ends_the_walk() {
             var room = openRoom(install({})); tryCompare(room, "fade", 1, 5000); ownPace(room); room.setMode("roam")
@@ -4477,11 +4507,18 @@ Item {
             room.toggleMute(); verify(!room.catMuted)
             live(13)
             verify(purrs() > quiet, "and heard again when she may be")
-            // you get up: she is left on the chair, and it is said (once)
+            // you get up: she jumps down first, and you rise only once she is clear of you, never through her
             room.notice = ""
             room.standUp()
-            verify(run(2, function () { return room.notice === "Bagira stays where it is warm. The chair is hers again." }), room.notice)
-            compare(room.kitty.place, "office")
+            compare(room.seat, "desk", "you wait for her"); verify(room.upThen !== null)
+            var through = false, rose = -1
+            for (var s = 0; s < 4; s += 1 / 60) {
+                room.step(1 / 60)
+                if (rose < 0 && room.seat !== "desk") { rose = s; through = room.kitty.x > -0.80 && room.kitty.y > 0.25 }
+            }
+            verify(rose > 0 && rose < 2.3, "not long: " + rose); verify(!through, "she was beside the chair by then")
+            verify(room.kitty.place !== "lap" && room.kitty.y < 0.05, "she is on the floor: " + room.kitty.place + " " + room.kitty.y)
+            compare(room.notice, "Bagira gets down first. You were only the furniture.")
             verify(!room.lapHad)
         }
         function test_the_wool_goes_back_and_forth() {
